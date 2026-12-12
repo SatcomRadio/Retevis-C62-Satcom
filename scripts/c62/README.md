@@ -18,6 +18,8 @@ Retevis C62.
 > 2. **[Channel Editor](https://ralfstingervip.github.io/Retevis-C62-Ultra62/#channels)** — Visual table editor for all 8 modes + talkgroup aliases; read from radio (`0x2C0000`), import/export `.h`, `.bin`, CHIRP CSV, or RadioID CSV, and flash in one click.
 > 3. **[Live Monitor](https://ralfstingervip.github.io/Retevis-C62-Ultra62/#monitor)** — Connect in normal power-on mode for live 160×128 screen mirror (+ PNG screenshot), 8 kHz speaker audio (+ WAV recording), live Radio Settings editor, virtual keypad, and call/APRS log.
 >
+> **Prefer a desktop app?** **[C62 Programmer](https://github.com/ralfstingervip/Retevis-C62-Programmer)** is a Windows program for Ultra 62: flash & backup, radio settings, APRS (heard frames to aprs.fi, packets sent from the PC) and a live remote view with keypad.
+>
 > **[Releases](https://github.com/ralfstingervip/Retevis-C62-Ultra62/releases)** · **[Changelog](CHANGELOG.md)** · **[Flashing Guide](FLASHING.md)** · **[First-Flash Checklist](FIRST_FLASH.md)** · **[TETRA Manual](TETRA.md)** · **[Source Repo](https://github.com/ralfstingervip/Retevis-C62-Ultra62)**
 
 ---
@@ -377,6 +379,7 @@ shortcut mode; press again to unlatch):
 | Tool | Purpose | Install / Run |
 |---|---|---|
 | **[Browser Suite](https://ralfstingervip.github.io/Retevis-C62-Ultra62/)** | Flash firmware, edit/read/flash channel lists, live screen/audio/settings monitor | Desktop Chrome or Edge (zero install) |
+| **[C62 Programmer](https://github.com/ralfstingervip/Retevis-C62-Programmer)** | Windows desktop app: flash & backup, radio settings, APRS (aprs.fi gating + TX from the PC), live remote view with keypad | Rust: `cargo run --release` |
 | **`scripts/chlist.py`** | Compile `.h` channel lists into `channels.bin` (`0x2C0000`) or inspect with `--show` | Python 3 stdlib only (no extra packages) |
 | **`scripts/c62_kiss.py`** | APRS KISS-over-TCP bridge (`localhost:8001`) + TNC2 monitor + `--send-test` | `pip install -r scripts/requirements.txt` |
 | **`scripts/c62_log.py`** | Live timestamped serial receive log capture (115200 baud) | `pip install -r scripts/requirements.txt` |
