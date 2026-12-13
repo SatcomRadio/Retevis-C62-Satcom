@@ -79,6 +79,26 @@ void dstarTx_callsign8(const char *setting, const char *fallback, char out[8]);
 void dstarTx_formatRpt(const char *in, char out[9]);
 
 /**
+ * \brief Resolve the TX RPT1/RPT2 header fields. RPT1 is rpt1Set, or when
+ *        empty derived from a channel name "<CALL> <A-D>"; RPT2 is rpt2Set,
+ *        or when empty on a repeater RPT1 with 'G' at column 8.
+ *
+ * @param rpt1Set: configured RPT1 (may be NULL or empty).
+ * @param rpt2Set: configured RPT2 (may be NULL or empty).
+ * @param chName: channel name (may be NULL).
+ * @param rpt1: 8-byte destination, space-padded (not NUL-terminated).
+ * @param rpt2: 8-byte destination, space-padded (not NUL-terminated).
+ */
+void dstarTx_resolveRpt(const char *rpt1Set, const char *rpt2Set,
+                        const char *chName, char rpt1[8], char rpt2[8]);
+
+/**
+ * \brief Whether an 8-char RPT1 field names a repeater (not blank, not
+ *        "DIRECT").
+ */
+bool dstarTx_isRpt(const char rpt1[8]);
+
+/**
  * \brief Format a 4-char MY2 suffix (uppercase, space-padded; default "    ").
  *
  * @param setting: input suffix string (may be NULL).

@@ -191,7 +191,7 @@ enum settingsItems
 #ifdef CONFIG_P25
     S_P25,
 #endif
-#ifdef CONFIG_YSF
+#ifdef CONFIG_YSF_TX
     S_YSF,
 #endif
 #ifdef CONFIG_DSTAR
@@ -388,15 +388,11 @@ enum settingsP25Items
 };
 #endif
 
-#ifdef CONFIG_YSF
+#ifdef CONFIG_YSF_TX
 enum settingsYsfItems
 {
-    S_YSF_DGID = 0,
-#ifdef CONFIG_YSF_TX
-    S_YSF_TX_DGID,
-    S_YSF_CALLSIGN,
+    S_YSF_CALLSIGN = 0,
     S_YSF_RADIO_ID,
-#endif
 };
 #endif
 
@@ -836,7 +832,7 @@ extern const uint8_t settings_nxdn_num;
 extern const char *settings_p25_items[];
 extern const uint8_t settings_p25_num;
 #endif
-#ifdef CONFIG_YSF
+#ifdef CONFIG_YSF_TX
 extern const char *settings_ysf_items[];
 extern const uint8_t settings_ysf_num;
 #endif

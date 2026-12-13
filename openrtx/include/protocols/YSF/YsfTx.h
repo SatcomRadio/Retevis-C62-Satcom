@@ -61,18 +61,29 @@ struct ysfTxCall {
 uint8_t ysfTx_dgId(uint8_t setting);
 
 /**
- * \brief Effective YSF TX DG-ID: per-channel override if set, else global setting.
+ * \brief Effective YSF TX DG-ID, from the channel only (0 = DG-ID 00).
  *
  * @param ch: active channel (may be NULL).
- * @param s: global settings (may be NULL).
  * @return DG-ID in 0..99.
  */
-static inline uint8_t ysfTx_effectiveDgId(const channel_t *ch,
-                                          const settings_t *s)
+static inline uint8_t ysfTx_effectiveDgId(const channel_t *ch)
 {
     if (ch != NULL && ch->mode == OPMODE_YSF && ch->ysf.txDgId != 0u)
         return (uint8_t)((ch->ysf.txDgId - 1u) % 100u);
-    return (s != NULL) ? ysfTx_dgId(s->ysfTxDgId) : 0u;
+    return 0u;
+}
+
+/**
+ * \brief Effective YSF RX DG-ID filter, from the channel only.
+ *
+ * @param ch: active channel (may be NULL).
+ * @return 0 = Any, 1..99 = match DG-ID.
+ */
+static inline uint8_t ysfRx_effectiveDgId(const channel_t *ch)
+{
+    if (ch != NULL && ch->mode == OPMODE_YSF && ch->ysf.rxDgId <= 99u)
+        return ch->ysf.rxDgId;
+    return 0u;
 }
 
 /**

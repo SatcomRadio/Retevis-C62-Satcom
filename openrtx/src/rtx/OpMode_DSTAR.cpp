@@ -373,55 +373,6 @@ static bool txWanted(const rtxStatus_t *rtx)
     return true;
 }
 
-static bool deriveRptFromChannelName(const char *name, char rpt1Out[9])
-{
-    if (name == NULL || rpt1Out == NULL)
-        return false;
-
-    while (*name == ' ')
-        name++;
-    size_t len = strlen(name);
-    while (len > 0u && name[len - 1u] == ' ')
-        len--;
-    if (len < 5u || len > 8u)
-        return false;
-
-    char mod = name[len - 1u];
-    if (mod >= 'a' && mod <= 'z')
-        mod = (char)(mod - 'a' + 'A');
-    if (mod != 'A' && mod != 'B' && mod != 'C' && mod != 'D')
-        return false;
-    if (name[len - 2u] != ' ')
-        return false;
-
-    size_t baseLen = len - 2u;
-    while (baseLen > 0u && name[baseLen - 1u] == ' ')
-        baseLen--;
-    if (baseLen < 3u || baseLen > 6u)
-        return false;
-
-    bool hasDigit = false;
-    char base[7];
-    for (size_t i = 0u; i < baseLen; i++) {
-        char c = name[i];
-        if (c >= 'a' && c <= 'z')
-            c = (char)(c - 'a' + 'A');
-        if (c >= '0' && c <= '9')
-            hasDigit = true;
-        else if (c < 'A' || c > 'Z')
-            return false;
-        base[i] = c;
-    }
-    if (!hasDigit)
-        return false;
-
-    memset(rpt1Out, ' ', 8u);
-    memcpy(rpt1Out, base, baseLen);
-    rpt1Out[7] = mod;
-    rpt1Out[8] = '\0';
-    return true;
-}
-
 static bool txBegin(const rtxStatus_t *rtx)
 {
     float dc = 0.0f;
@@ -484,24 +435,12 @@ static bool txBegin(const rtxStatus_t *rtx)
     txUrCommand = (txCall.ur[7] == 'U' || txCall.ur[7] == 'I'
                    || txCall.ur[7] == 'E' || txCall.ur[7] == 'L');
 
-    /* Format RPT1 (or derive from channel name "<CALL> <A-D>" if empty) */
-    char rpt1Fmt[9];
-    dstarTx_formatRpt(state.settings.dstarTxRpt1, rpt1Fmt);
-    if (rpt1Fmt[0] == '\0')
-        (void)deriveRptFromChannelName(state.channel.name, rpt1Fmt);
-    dstarTx_callsign8(rpt1Fmt, "        ", txCall.rpt1);
-
-    char rpt2Fmt[9];
-    dstarTx_formatRpt(state.settings.dstarTxRpt2, rpt2Fmt);
-    dstarTx_callsign8(rpt2Fmt, "        ", txCall.rpt2);
+    /* RPT1 (or from the channel name), RPT2 (or RPT1 + G) */
+    dstarTx_resolveRpt(state.settings.dstarTxRpt1, state.settings.dstarTxRpt2,
+                       state.channel.name, txCall.rpt1, txCall.rpt2);
 
     /* JARL D-STAR §4.2.2.1: Flag 1 bit 6 (0x40) = Repeater Communication */
-    bool isRpt = (memcmp(txCall.rpt1, "        ", 8u) != 0
-                  && memcmp(txCall.rpt1, "DIRECT  ", 8u) != 0);
-    if (isRpt && memcmp(txCall.rpt2, "        ", 8u) == 0) {
-        memcpy(txCall.rpt2, txCall.rpt1, 7u);
-        txCall.rpt2[7] = 'G';
-    }
+    bool isRpt = dstarTx_isRpt(txCall.rpt1);
     txCall.flag1 = isRpt ? 0x40u : 0x00u;
 
     const char *txt = state.settings.M17_meta_text;

@@ -347,7 +347,7 @@ static bool txBegin(const rtxStatus_t *rtx)
     memset(txCall.down, ' ', 10u);
     memset(txCall.up, ' ', 10u);
     ysfTx_radioId(state.settings.ysfRadioId, txCall.radioId);
-    txCall.dgId = ysfTx_effectiveDgId(&state.channel, &state.settings);
+    txCall.dgId = ysfTx_effectiveDgId(&state.channel);
 
     txHalf = 0u;
     txSeq = 0u;

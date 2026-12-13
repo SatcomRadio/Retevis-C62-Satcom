@@ -265,7 +265,7 @@ __attribute__((packed)) p25Info_t; // 4B
 typedef struct
 {
     uint8_t rxDgId;             //< 0 = Any (DG-ID 00), 1..99 = match DG-ID
-    uint8_t txDgId;             //< 0 = Settings, 1..100 = DG-ID 00..99
+    uint8_t txDgId;             //< 0 = DG-ID 00, 1..100 = DG-ID 00..99
     uint8_t _pad[2];
 }
 __attribute__((packed)) ysfInfo_t; // 4B
