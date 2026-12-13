@@ -33,8 +33,18 @@ TEST_CASE("Built-in codeplug reads its channel list", "[cps][builtin]")
     REQUIRE(cps_readChannel(&ch, 2) == 0);
     REQUIRE(ch.mode == OPMODE_M17);
 
+    REQUIRE(cps_readChannel(&ch, 3) == 0);
+    REQUIRE(ch.mode == OPMODE_P25);
+#ifdef CONFIG_CHLIST
+    // TX talkgroup in the record's spare bytes, flag not kept
+    REQUIRE(ch.p25.rxNac == 0x294);
+    REQUIRE(ch.p25.txTg == 1234);
+    REQUIRE(ch.p25.siteIdx == 0xFF);
+    REQUIRE(ch.p25.flags == 0);
+#endif
+
     // Past the end
-    REQUIRE(cps_readChannel(&ch, 3) == -1);
+    REQUIRE(cps_readChannel(&ch, 4) == -1);
     REQUIRE(cps_readChannel(&ch, 0xffff) == -1);
 }
 

@@ -24,7 +24,7 @@ openrtx/include/protocols/TETRA/TetraIds.h:
     DMR_CHANNEL("Name", rx_hz, "key" [, tg [, cc [, ts]]][, PRIVATE][, TX|RX_ONLY])
     NXDN_CHANNEL("Name", rx_hz [, tx_hz | +/-shift][, ran [, tg]][, LCN(n)][, TX|RX_ONLY])
     NXDN_ID(id, "Name")                            # an NXDN group or unit
-    P25_CHANNEL("Name", rx_hz [, tx_hz | TX(tx_hz) | +/-shift][, nac][, TX|RX_ONLY])
+    P25_CHANNEL("Name", rx_hz [, tx_hz | TX(tx_hz) | +/-shift][, nac][, TG(tg)][, TX|RX_ONLY])
     P25_SITE("Name", cc1_hz, cc2_hz, ...)          # P25 trunked site CCs
     P25_TG(tgid, "Alias" [, P25_ALLOW | P25_BLOCK | P25_SAVE | P25_PRIORITY(n)][, SYS(sysId)])
     P25_RID(rid, "Name")                           # P25 radio ID alias
@@ -124,11 +124,13 @@ P25_ALLOW = 0x01
 P25_BLOCK = 0x02
 P25_SAVE = 0x04
 P25_CH_SITE = 0x01
+P25_CH_TXTG = 0x02  # TX TG: reserved = low byte, extra = high byte
 P25_NO_SITE = 0xFF
 FORMAT_RE = re.compile(r"%(%|[0-]*\d{0,2}u|.?)")
 TX_WRAP_RE = re.compile(r"^\s*TX\s*\((.+)\)\s*$")
 LCN_WRAP_RE = re.compile(r"^\s*LCN\s*\((.+)\)\s*$")
 SYS_WRAP_RE = re.compile(r"^\s*SYS\s*\((.+)\)\s*$")
+TG_WRAP_RE = re.compile(r"^\s*TG\s*\((.+)\)\s*$")
 
 
 def warn_band(freq_hz, line, label="frequency"):
@@ -388,6 +390,13 @@ def parse(text):
             pargs = list(args)
             if len(pargs) >= 3 and pargs[-1].strip() in ("TX", "RX_ONLY"):
                 pflags = 0 if pargs.pop().strip() == "TX" else RX_ONLY
+            tgs = [a for a in pargs[2:] if TG_WRAP_RE.match(a)]
+            if len(tgs) > 1:
+                raise ListError(f"line {line}: P25_CHANNEL TG specified twice")
+            pargs = [a for a in pargs if a not in tgs]
+            tx_tg = number(TG_WRAP_RE.match(tgs[0]).group(1), line) if tgs else 0
+            if not 0 <= tx_tg <= 0xFFFF:
+                raise ListError(f"line {line}: P25 TG {tx_tg}: 0 to 65535")
             if len(pargs) < 2 or len(pargs) > 4:
                 raise ListError(f"line {line}: P25_CHANNEL takes 2 to 4 "
                                 "arguments (plus optional TX/RX_ONLY)")
@@ -426,8 +435,10 @@ def parse(text):
                 warn_band(tx_freq, line, "TX")
             channels.append((freq, tx_freq, string(pargs[0], line),
                              OPMODES["OPMODE_P25"], BW_12_5, pflags,
-                             rx_nac & 0xFF, (rx_nac >> 8) & 0xFF, 0,
-                             P25_NO_SITE, 0))
+                             rx_nac & 0xFF, (rx_nac >> 8) & 0xFF,
+                             P25_CH_TXTG if tx_tg else 0,
+                             tx_tg & 0xFF if tx_tg else P25_NO_SITE,
+                             tx_tg >> 8))
             continue
         if name == "P25_SITE":
             if len(args) < 2 or len(args) > 17:
@@ -941,6 +952,8 @@ def show(data):
             else:
                 if rx_nac:
                     extra = f" NAC {rx_nac - 1:03X}"
+                if tflags & P25_CH_TXTG:
+                    extra += f" TG {res | (ch_extra << 8)}"
                 if flags & RX_ONLY:
                     extra += " RX only"
                 else:

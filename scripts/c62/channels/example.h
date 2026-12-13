@@ -47,12 +47,12 @@ DMR_ID(99, "Simplex")
 DMR_ID(3020, "Ontario")
 
 /*
- * P25 Phase 1: conventional (optional TX split & NAC 0x000..0xFFF, TX/RX_ONLY),
+ * P25 Phase 1: conventional (optional TX split, NAC 0x000..0xFFF, TG(tx_tg), TX/RX_ONLY),
  * trunked sites (up to 16 CCs, RX-only), talkgroup aliases (optional SYS(id)),
  * and radio ID aliases.
  */
 P25_CHANNEL("P25 Simplex", 146580000, 0x293, TX)
-P25_CHANNEL("P25 Rptr", 443150000, TX(448150000), 0x293, TX)
+P25_CHANNEL("P25 Rptr", 443150000, TX(448150000), 0x293, TG(1024), TX)
 P25_SITE("Metro P25", 439125000, 439137500)
 P25_TG(1024, "Dispatch", P25_ALLOW | P25_PRIORITY(5), SYS(0x100))
 P25_RID(123456, "Unit 1")

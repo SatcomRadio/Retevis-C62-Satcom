@@ -83,10 +83,12 @@ const NXDN_NAME_FLAG = 0x01000000;
 const DMR_FLAGS_MASK = (DMR_PRIVATE | DMR_BLOCK | DMR_PRIO_MASK) >>> 0;
 const DMR_SORT_MASK = 0x01FFFFFF;
 const P25_CH_SITE = 0x01;
+const P25_CH_TXTG = 0x02; // TX TG: reserved = low byte, extra = high byte
 const P25_NO_SITE = 0xFF;
 const TX_WRAP_RE = /^\s*TX\s*\((.+)\)\s*$/;
 const LCN_WRAP_RE = /^\s*LCN\s*\((.+)\)\s*$/;
 const SYS_WRAP_RE = /^\s*SYS\s*\((.+)\)\s*$/;
+const TG_WRAP_RE = /^\s*TG\s*\((.+)\)\s*$/;
 
 const OPMODE_BY_MACRO = Object.freeze({
   OPMODE_FM: OPMODE.FM,
@@ -697,6 +699,15 @@ export function compileChannelList(model) {
         res = siteIdx;
       } else {
         res = P25_NO_SITE;
+        const p25TxTg = Number(ch.p25TxTg ?? 0);
+        if (!Number.isInteger(p25TxTg) || p25TxTg < 0 || p25TxTg > 0xFFFF) {
+          throw new Error(`channel ${i + 1} (${name}): P25 TG ${ch.p25TxTg}: 0 to 65535`);
+        }
+        if (p25TxTg) {
+          tflags = P25_CH_TXTG;
+          res = p25TxTg & 0xFF;
+          extra = (p25TxTg >>> 8) & 0xFF;
+        }
         if (ch.nac !== null && ch.nac !== undefined && ch.nac !== "") {
           const nac = Number(ch.nac);
           if (!Number.isInteger(nac) || nac < 0 || nac > 0xFFF) {
@@ -921,6 +932,7 @@ export function parseChannelListBin(input) {
       nxdnTg: 0,
       nxdnLcn: 0,
       nac: null,
+      p25TxTg: 0,
       p25Site: false,
       siteIndex: null,
       dgId: 0,
@@ -948,6 +960,7 @@ export function parseChannelListBin(input) {
       } else {
         const rxNac = rxt | (txt << 8);
         ch.nac = rxNac ? rxNac - 1 : null;
+        ch.p25TxTg = (tflags & P25_CH_TXTG) ? (res | (extra << 8)) & 0xFFFF : 0;
       }
     } else if (mode === OPMODE.YSF) {
       ch.dgId = rxt <= 99 ? rxt : 0;
@@ -1573,6 +1586,7 @@ function makeDefaultChannel(overrides) {
     nxdnTg: 0,
     nxdnLcn: 0,
     nac: null,
+    p25TxTg: 0,
     p25Site: false,
     siteIndex: null,
     dgId: 0,
@@ -1637,6 +1651,13 @@ export function parseChannelListHeader(text) {
               || pargs[pargs.length - 1].trim() === "RX_ONLY")) {
         rxOnly = pargs.pop().trim() !== "TX";
       }
+      const tgArgs = pargs.slice(2).filter((a) => TG_WRAP_RE.test(a));
+      if (tgArgs.length > 1) throw new Error(`line ${line}: P25_CHANNEL TG specified twice`);
+      const p25TxTg = tgArgs.length ? evalNum(TG_WRAP_RE.exec(tgArgs[0])[1], line) : 0;
+      if (p25TxTg < 0 || p25TxTg > 0xFFFF) {
+        throw new Error(`line ${line}: P25 TG ${p25TxTg}: 0 to 65535`);
+      }
+      if (tgArgs.length) pargs.splice(pargs.indexOf(tgArgs[0]), 1);
       if (pargs.length < 2 || pargs.length > 4) {
         throw new Error(`line ${line}: P25_CHANNEL takes 2 to 4 arguments (plus optional TX/RX_ONLY)`);
       }
@@ -1682,6 +1703,7 @@ export function parseChannelListHeader(text) {
         bw: 12500,
         rxOnly,
         nac,
+        p25TxTg,
       }));
       continue;
     }
@@ -2284,7 +2306,7 @@ export function exportChannelListHeader(model) {
           const site = ch.siteIndex !== null && ch.siteIndex !== undefined ? p25Sites[ch.siteIndex] : null;
           const ccs = site?.ccs?.length ? site.ccs : (ch.siteCcs?.length ? ch.siteCcs : [rx]);
           lines.push(`P25_SITE(${name}, ${ccs.join(", ")})`);
-        } else if (bw === 25000 && (ch.nac === null || ch.nac === undefined) && ch.rxOnly !== false && tx === rx) {
+        } else if (bw === 25000 && (ch.nac === null || ch.nac === undefined) && !ch.p25TxTg && ch.rxOnly !== false && tx === rx) {
           lines.push(`CPS_CHANNEL(${name}, ${rx}, OPMODE_P25)`);
         } else {
           const parts = [name, String(rx)];
@@ -2292,6 +2314,7 @@ export function exportChannelListHeader(model) {
           if (ch.nac !== null && ch.nac !== undefined) {
             parts.push(`0x${Number(ch.nac).toString(16).toUpperCase().padStart(3, "0")}`);
           }
+          if (ch.p25TxTg) parts.push(`TG(${Number(ch.p25TxTg)})`);
           if (ch.rxOnly === false) parts.push("TX");
           lines.push(`P25_CHANNEL(${parts.join(", ")})`);
         }

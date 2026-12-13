@@ -240,6 +240,8 @@ const char *chlist_nxdnName(uint32_t id);
 
 /* P25 channel flags (stored in toneFlags / channel.p25.flags) */
 #define CHLIST_P25_CH_SITE 0x01
+/* Conventional channel with a TX talkgroup: reserved = TG low, extra = high */
+#define CHLIST_P25_CH_TXTG 0x02
 
 /**
  * Look up a P25 talkgroup alias and flags from the "P25X" extension.

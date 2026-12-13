@@ -1552,6 +1552,7 @@ function cloneChannelModel(src) {
       nxdnTg: Number(ch.nxdnTg ?? 0),
       nxdnLcn: Number(ch.nxdnLcn ?? 0),
       nac: ch.nac !== undefined && ch.nac !== null ? Number(ch.nac) : null,
+      p25TxTg: Number(ch.p25TxTg ?? 0),
       p25Site: Boolean(ch.p25Site),
       siteIndex: ch.siteIndex ?? null,
       siteCcs: Array.isArray(ch.siteCcs)
@@ -1967,6 +1968,10 @@ function renderChannelDetailsCell(ch) {
           <span>NAC 0x</span>
           <input type="text" class="ch-input mono nac-input" data-field="nac" maxlength="5" value="${escapeHtml(nacStr)}" placeholder="Any">
         </label>
+        <label class="details-field">
+          <span>TX TG</span>
+          <input type="number" class="ch-input mono num-md" data-field="p25TxTg" min="0" max="65535" value="${ch.p25TxTg > 0 ? ch.p25TxTg : ''}" placeholder="10">
+        </label>
       </div>
     `;
   }
@@ -2363,6 +2368,13 @@ function handleChannelTableEvent(e) {
   if (field === 'nxdnRan') {
     const raw = e.target.value.trim();
     ch.nxdnRan = raw === '' ? null : Number(raw);
+    updateChannelCompileStatus();
+    return;
+  }
+
+  if (field === 'p25TxTg') {
+    const raw = e.target.value.trim();
+    ch.p25TxTg = raw === '' ? 0 : Number(raw);
     updateChannelCompileStatus();
     return;
   }
