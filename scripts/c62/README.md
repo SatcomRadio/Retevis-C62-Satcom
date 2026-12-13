@@ -313,6 +313,8 @@ shortcut mode; press again to unlatch):
     padded to 7 chars + module `B` (e.g. `N0CALL B`), `RPT2` to your hotspot
     callsign + `G` (e.g. `N0CALL G`), and `UR` to `CQCQCQ` (or `REF001CL` to
     link / `       U` to unlink).
+  - `RPT1`/`RPT2` are the VFO's routing. A memory channel ignores them and
+    takes `RPT1` from its name (e.g. `DG1 B`), or goes direct.
 
 ### P25 Phase 1 (`P` mode)
 

@@ -16,6 +16,7 @@
 #include "hwconfig.h"
 #include "core/replay.h"
 #include "core/state.h"
+#include "core/ui.h"
 #include "core/utils.h"
 #include "interfaces/audio.h"
 #include "interfaces/delays.h"
@@ -435,8 +436,11 @@ static bool txBegin(const rtxStatus_t *rtx)
     txUrCommand = (txCall.ur[7] == 'U' || txCall.ur[7] == 'I'
                    || txCall.ur[7] == 'E' || txCall.ur[7] == 'L');
 
-    /* RPT1 (or from the channel name), RPT2 (or RPT1 + G) */
-    dstarTx_resolveRpt(state.settings.dstarTxRpt1, state.settings.dstarTxRpt2,
+    /* RPT1 (or from the channel name), RPT2 (or RPT1 + G). The RPT
+     * settings are the VFO's routing: a memory channel uses its name. */
+    const bool vfo = ui_vfoMode();
+    dstarTx_resolveRpt(vfo ? state.settings.dstarTxRpt1 : "",
+                       vfo ? state.settings.dstarTxRpt2 : "",
                        state.channel.name, txCall.rpt1, txCall.rpt2);
 
     /* JARL D-STAR §4.2.2.1: Flag 1 bit 6 (0x40) = Repeater Communication */

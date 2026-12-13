@@ -6878,6 +6878,7 @@ static uint8_t _ui_cheditBuildFields(uint8_t out[14])
             break;
         case OPMODE_P25:
             out[n++] = CHEDIT_F_P25_NAC;
+            out[n++] = CHEDIT_F_P25_TX_TG;
             break;
         case OPMODE_YSF:
             out[n++] = CHEDIT_F_YSF_DGID;

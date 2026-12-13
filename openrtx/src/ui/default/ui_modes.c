@@ -3781,8 +3781,9 @@ static void _ui_drawDstarTx(bool memory, long long since)
     for (int i = 7; i >= 0 && ur[i] == ' '; i--)
         ur[i] = '\0';
 
-    dstarTx_resolveRpt(last_state.settings.dstarTxRpt1,
-                       last_state.settings.dstarTxRpt2, last_state.channel.name,
+    dstarTx_resolveRpt(ui_vfoMode() ? last_state.settings.dstarTxRpt1 : "",
+                       ui_vfoMode() ? last_state.settings.dstarTxRpt2 : "",
+                       last_state.channel.name,
                        rpt1, rpt2);
     rpt1[8] = '\0';
     for (int i = 7; i >= 0 && rpt1[i] == ' '; i--)
@@ -3950,8 +3951,9 @@ void _ui_drawDstarMain(ui_state_t *ui_state, bool memory)
     char rpt1[9];
 #ifdef CONFIG_DSTAR_TX
     char rpt2[8];
-    dstarTx_resolveRpt(last_state.settings.dstarTxRpt1,
-                       last_state.settings.dstarTxRpt2, last_state.channel.name,
+    dstarTx_resolveRpt(ui_vfoMode() ? last_state.settings.dstarTxRpt1 : "",
+                       ui_vfoMode() ? last_state.settings.dstarTxRpt2 : "",
+                       last_state.channel.name,
                        rpt1, rpt2);
     rpt1[8] = '\0';
 #else
