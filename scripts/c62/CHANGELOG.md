@@ -10,6 +10,28 @@ All notable releases of **Ultra 62** firmware and Web Tools for the Retevis C62.
 
 ---
 
+## v2.2.0 (2026-12-14)
+
+- **DSP changed?** No (`dsp_firmware.bin` unchanged).
+- **Channel-list format changed?** No. Saved settings and M1–M200 load unchanged; P25 memory channels gain an optional TX talkgroup (unset = TG 10, as before).
+
+### Firmware Highlights
+- **VFO = channel:** Routing values (DMR TG/CC/TS/call type, NXDN RAN, P25 NAC & TX TG, YSF DG-IDs, M17 CAN) now come only from the active channel. Before, TX used the channel while the screens, quick keys and call hold used Settings, and the two could disagree. Unset values fall back to the built-in default, never to Settings.
+- **Edit VFO:** The VFO is now a channel of its own, editable with **Menu > Channel edit > Edit VFO**. On first boot it is seeded from your old Settings values. The routing items are gone from **Settings**; identity and behaviour (Radio IDs, callsign, admit, hide-encrypted, follow, trunking options) stay there.
+- **DMR:** Channels get a **Call** field (group/private).
+- **P25:** Channels get their own **TX TG**, editable in the channel editor after NAC.
+- **YSF:** The RX DG-ID filter, TX and every screen use the channel's DG-IDs; `*` and the recent-calls Enter write the channel.
+- **M17:** RX/TX use the channel's CAN; Settings CAN and PC Link `can` write the M17 channel.
+- **D-STAR:** One shared RPT1/RPT2 resolver for TX and screens. Settings RPT1/RPT2 and the Hotspot preset apply in VFO mode only, so memory channels keep their own repeater; `*` no longer overwrites a custom UR.
+- **APRS:** An out-of-band saved APRS frequency is cleared on load; PC Link gets a range-checked `af` setter.
+- **Fixes:** DMR CC/TS memory-channel marker, chlist RAN clamp, stale digital fields cleared on mode change, and the loaded channel reloads when you save over it.
+
+### Known Limits
+- The Browser Channel Editor and `chlist.py` do not edit the P25 TX TG yet; set it on the radio.
+- PC Link reads of `can`/`ydgid` still return the Settings seed.
+
+---
+
 ## v2.1.0 (2026-12-12)
 
 - **DSP changed?** No (`dsp_firmware.bin` unchanged — skip DSP when updating from v1.0.0–v2.0.1; the Web Flasher now skips identical regions automatically via MD5).
