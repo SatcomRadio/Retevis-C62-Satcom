@@ -9,6 +9,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "core/cps.h"
 #include "protocols/NXDN/NxdnCoding.h"
 
 #ifdef __cplusplus
@@ -42,6 +43,31 @@ static inline uint16_t nxdnTx_talkgroup(uint16_t setting)
 static inline uint16_t nxdnTx_unitId(uint16_t setting)
 {
     return (setting != 0) ? setting : 1;
+}
+
+/*
+ * The routing in use comes from the channel alone (the VFO has a block of
+ * its own, seeded from the settings): a field left unset is the built-in
+ * default, never a setting. nxdn.ran is both received and sent.
+ */
+
+/** @return the RAN received: 0 any, else RAN + 1 */
+static inline uint8_t nxdn_chRan(const channel_t *ch)
+{
+    return (ch->mode == OPMODE_NXDN && ch->nxdn.ran <= 64) ? ch->nxdn.ran : 0;
+}
+
+/** @return the RAN sent (unset: RAN 0) */
+static inline uint8_t nxdnTx_chRan(const channel_t *ch)
+{
+    uint8_t ran = nxdn_chRan(ch);
+    return (ran != 0) ? (uint8_t)((ran - 1) & 0x3f) : 0;
+}
+
+/** @return the talkgroup called (unset: the built-in one) */
+static inline uint16_t nxdnTx_chTalkgroup(const channel_t *ch)
+{
+    return nxdnTx_talkgroup((ch->mode == OPMODE_NXDN) ? ch->nxdn.txTg : 0);
 }
 
 /** A call: who calls whom, on which RAN */

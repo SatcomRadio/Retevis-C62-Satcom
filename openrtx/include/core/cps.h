@@ -150,7 +150,7 @@ typedef struct
 
     uint8_t  dmr_timeslot;         //< DMR timeslot, either 1 or 2
     uint16_t contact_index;        //< Index to retrieve contact from list
-    uint32_t txTg        : 24,     //< Per-channel TX talkgroup (0 = Settings)
+    uint32_t txTg        : 24,     //< Per-channel TX talkgroup (0 = default)
              txFlags     : 8;      //< DMR_CH_* flags
 }
 __attribute__((packed)) dmrInfo_t; // 8B
@@ -247,11 +247,12 @@ __attribute__((packed)) m17Contact_t; // 6B
  */
 typedef struct
 {
-    uint16_t rxNac;             //< 0 = Any, else NAC + 1 (1..4096)
+    uint16_t rxNac;             //< 0 = Any, else NAC + 1 (1..4096); also sent
     uint8_t  flags;             //< P25 channel flags (bit 0: trunked site)
     uint8_t  siteIdx;           //< Site index in "P25X" (0xFF = none)
+    uint16_t txTg;              //< TX talkgroup, 0 = default (10)
 }
-__attribute__((packed)) p25Info_t; // 4B
+__attribute__((packed)) p25Info_t; // 6B
 
 
 
@@ -280,8 +281,8 @@ __attribute__((packed)) ysfInfo_t; // 4B
  */
 typedef struct
 {
-    uint8_t  ran;               //< 0 = Settings, 1..64 = RAN 0..63
-    uint16_t txTg;              //< 0 = Settings, 1..65535 = TX talkgroup
+    uint8_t  ran;               //< 0 = Any (TX RAN 0), 1..64 = RAN 0..63
+    uint16_t txTg;              //< 0 = default, 1..65535 = TX talkgroup
     uint16_t lcn;               //< 0 = none
 }
 __attribute__((packed)) nxdnInfo_t; // 5B

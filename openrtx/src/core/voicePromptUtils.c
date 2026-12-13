@@ -20,6 +20,7 @@
 #include "ui/ui_default.h"
 #include "core/beeps.h"
 #include "interfaces/cps_io.h"
+#include "protocols/DMR/DmrTx.h"
 
 const uint16_t BOOT_MELODY[] = { 400, 3, 600, 3, 800, 3, 0, 0 };
 
@@ -245,11 +246,14 @@ void vp_announceChannelSummary(const channel_t *channel,
 
                 // Force announcement of the words timeslot and colorcode to avoid
                 // ambiguity.
-                vp_announceTimeslot(channel->dmr.dmr_timeslot,
-                                    (localFlags | vpqIncludeDescriptions));
-                vp_announceColorCode(channel->dmr.rxColorCode,
-                                     channel->dmr.txColorCode,
-                                     (localFlags | vpqIncludeDescriptions));
+                // Only what the channel sets: unset is both slots, any CC.
+                if (dmr_chSlot(channel) != 0)
+                    vp_announceTimeslot(dmr_chSlot(channel),
+                                        (localFlags | vpqIncludeDescriptions));
+                if (dmr_chRxCc(channel) != 0)
+                    vp_announceColorCode(channel->dmr.rxColorCode,
+                                         channel->dmr.txColorCode,
+                                         (localFlags | vpqIncludeDescriptions));
             } break;
         }
 

@@ -44,22 +44,17 @@
 #endif
 #ifdef CONFIG_DMR_RX
 #include "protocols/DMR/DmrStatus.h"
-#ifdef CONFIG_DMR_TX
-#include "protocols/DMR/DmrTx.h"
-#endif
-#ifdef CONFIG_NXDN_TX
-#include "protocols/NXDN/NxdnTx.h"
-#endif
 #ifdef CONFIG_NXDN_RX
 #include "protocols/NXDN/NxdnStatus.h"
 #endif
 #endif
 #ifdef CONFIG_P25
 #include "protocols/P25/P25Status.h"
-#ifdef CONFIG_P25_TX
+#endif
+/* Their channel routing getters, in every build */
+#include "protocols/DMR/DmrTx.h"
+#include "protocols/NXDN/NxdnTx.h"
 #include "protocols/P25/P25Tx.h"
-#endif
-#endif
 #ifdef CONFIG_YSF
 #include "protocols/YSF/YsfStatus.h"
 #ifdef CONFIG_YSF_TX
@@ -2157,16 +2152,8 @@ static void _ui_drawDmrTop(const ui_state_t *ui_state)
 {
     char text[28] = "";
     uint32_t held = dmrStatus_heldTg();
-    uint8_t slots = last_state.settings.dmrSlotFilter;
-    uint8_t cc = last_state.settings.dmrColourCode;
-    if (last_state.channel.mode == OPMODE_DMR) {
-        if ((last_state.channel.dmr.txFlags & DMR_CH_TS_SET) != 0
-            && (last_state.channel.dmr.dmr_timeslot == 1
-                || last_state.channel.dmr.dmr_timeslot == 2))
-            slots = last_state.channel.dmr.dmr_timeslot;
-        if ((last_state.channel.dmr.txFlags & DMR_CH_CC_SET) != 0)
-            cc = (uint8_t)((last_state.channel.dmr.rxColorCode & 0x0Fu) + 1u);
-    }
+    uint8_t slots = dmr_chSlot(&last_state.channel);
+    uint8_t cc = dmr_chRxCc(&last_state.channel);
 
     if (held != 0) {
         char id[16];
@@ -2275,8 +2262,9 @@ static void _ui_drawDmrTx(bool memory, long long since)
     gfx_drawSymbol(sym, layout.line1_symbol_size, TEXT_ALIGN_LEFT, mdTx,
                    SYMBOL_CALL_MADE);
     char id[24];
-    _ui_mdId(id, sizeof(id), dmrTx_talkgroup(last_state.settings.dmrTxTg));
-    snprintf(text, sizeof(text), "TG %s", id);
+    _ui_mdId(id, sizeof(id), dmrTx_chTalkgroup(ch));
+    snprintf(text, sizeof(text), "%s %s", dmrTx_chPrivate(ch) ? "PC" : "TG",
+             id);
     _ui_mdBigLine(l1, FONT_SIZE_12PT, gfx_getFontHeight(layout.line1_font) + 2,
                   NULL, mdTx, text, mdTx);
 
@@ -2289,11 +2277,14 @@ static void _ui_drawDmrTx(bool memory, long long since)
     _ui_mdFreq(freq, sizeof(freq), ch->tx_frequency);
     char name[sizeof(ch->name) + 1];
     snprintf(name, sizeof(name), "%s", memory ? ch->name : freq);
+    struct dmrStatus ds;
+    dmr_getStatus(&ds);
+    uint8_t txCc = dmrTx_chColourCode(ch, last_state.settings.dmrTxCcFollowRx,
+                                      ds.ccKnown ? ds.colourCode : -1);
     /* A long name is cut so that the colour code stays on the line */
     for (size_t len = strlen(name);; len--) {
         name[len] = '\0';
-        snprintf(text, sizeof(text), "%s  CC %u", name,
-                 dmrTx_colourCode(last_state.settings.dmrTxCc));
+        snprintf(text, sizeof(text), "%s  CC %u", name, txCc);
         if (len <= 1
             || _ui_mdTextWidth(layout.line3_font, text)
                    <= CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad)
@@ -2471,9 +2462,10 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
     if (ds.locked && ds.ccKnown) {
         bool ccDiff = false;
 #ifdef CONFIG_DMR_TX
-        uint8_t txCc = dmrTx_colourCode(last_state.settings.dmrTxCc);
-        ccDiff = !last_state.settings.dmrTxCcFollowRx
-              && !last_state.channel.rx_only && (ds.colourCode != txCc);
+        uint8_t txCc = dmrTx_chColourCode(&last_state.channel,
+                                          last_state.settings.dmrTxCcFollowRx,
+                                          ds.colourCode);
+        ccDiff = !last_state.channel.rx_only && (ds.colourCode != txCc);
 #endif
         if (ccDiff) {
             snprintf(p[n].text, sizeof(p[n].text), "CC%u!=", ds.colourCode);
@@ -2518,12 +2510,10 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
         } else {
             char pwr[10];
             _ui_mdPowerStr(pwr, sizeof(pwr), &last_state.channel);
-            uint32_t tg = (last_state.channel.dmr.txTg != 0)
-                              ? last_state.channel.dmr.txTg
-                              : dmrTx_talkgroup(last_state.settings.dmrTxTg);
             snprintf(text, sizeof(text), "%s%lu %s",
-                     last_state.settings.dmrTxPrivate ? "PC" : "TG",
-                     (unsigned long)tg, pwr);
+                     dmrTx_chPrivate(&last_state.channel) ? "PC" : "TG",
+                     (unsigned long)dmrTx_chTalkgroup(&last_state.channel),
+                     pwr);
         }
 #else
         if (memory)
@@ -2636,7 +2626,7 @@ static void _ui_drawNxdnTx(bool memory, long long since)
            / 2;
     gfx_drawSymbol(sym, layout.line1_symbol_size, TEXT_ALIGN_LEFT, mdTx,
                    SYMBOL_CALL_MADE);
-    uint16_t tg = nxdnTx_talkgroup(last_state.settings.nxdnTxTg);
+    uint16_t tg = nxdnTx_chTalkgroup(ch);
     const char *name = NULL;
 #ifdef CONFIG_CHLIST
     name = chlist_nxdnName(tg);
@@ -2660,7 +2650,7 @@ static void _ui_drawNxdnTx(bool memory, long long since)
     for (size_t len = strlen(where);; len--) {
         where[len] = '\0';
         snprintf(text, sizeof(text), "%s  RAN %u", where,
-                 nxdnTx_ran(last_state.settings.nxdnTxRan));
+                 nxdnTx_chRan(ch));
         if (len <= 1
             || _ui_mdTextWidth(layout.line3_font, text)
                    <= CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad)
@@ -2827,9 +2817,7 @@ void _ui_drawNxdnMain(ui_state_t *ui_state, bool memory)
         } else {
             char pwr[10];
             _ui_mdPowerStr(pwr, sizeof(pwr), &last_state.channel);
-            uint16_t tg = (last_state.channel.nxdn.txTg != 0)
-                              ? last_state.channel.nxdn.txTg
-                              : nxdnTx_talkgroup(last_state.settings.nxdnTxTg);
+            uint16_t tg = nxdnTx_chTalkgroup(&last_state.channel);
             snprintf(text, sizeof(text), "TG%u %s", (unsigned)tg, pwr);
         }
 #else
@@ -2933,7 +2921,7 @@ static void _ui_drawP25Tx(bool memory, long long since)
     gfx_drawSymbol(sym, layout.line1_symbol_size, TEXT_ALIGN_LEFT, mdTx,
                    SYMBOL_CALL_MADE);
     snprintf(text, sizeof(text), "TG %u",
-             (unsigned)p25Tx_talkgroup(last_state.settings.p25TxTg));
+             (unsigned)p25Tx_chTalkgroup(ch));
     _ui_mdBigLine(l1, FONT_SIZE_12PT, gfx_getFontHeight(layout.line1_font) + 2,
                   NULL, mdTx, text, mdTx);
 
@@ -2948,7 +2936,7 @@ static void _ui_drawP25Tx(bool memory, long long since)
     for (size_t len = strlen(name);; len--) {
         name[len] = '\0';
         snprintf(text, sizeof(text), "%s  NAC %03X", name,
-                 (unsigned)p25Tx_effectiveNac(ch, last_state.settings.p25TxNac));
+                 (unsigned)p25Tx_effectiveNac(ch));
         if (len <= 1
             || _ui_mdTextWidth(layout.line3_font, text)
                    <= CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad)
@@ -3208,9 +3196,8 @@ void _ui_drawP25Main(ui_state_t *ui_state, bool memory)
             char pwr[10];
             _ui_mdPowerStr(pwr, sizeof(pwr), &last_state.channel);
             snprintf(text, sizeof(text), "TG%u %03X %s",
-                     (unsigned)p25Tx_talkgroup(last_state.settings.p25TxTg),
-                     (unsigned)p25Tx_effectiveNac(&last_state.channel,
-                                                  last_state.settings.p25TxNac),
+                     (unsigned)p25Tx_chTalkgroup(&last_state.channel),
+                     (unsigned)p25Tx_effectiveNac(&last_state.channel),
                      pwr);
         }
 #else

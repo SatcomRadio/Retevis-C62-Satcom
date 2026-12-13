@@ -123,9 +123,12 @@ struct memchRecord {
      *   reserved[1..3]: mode-specific parameters:
      *     DMR:  [1] = rxColorCode | (txColorCode << 4), [2] = dmr_timeslot,
      *           rxTone/txTone/[3] = txTg (24-bit LE),
-     *           flags MEMCH_F_RX_TONE/TX_TONE/RX_DCS = DMR_CH_CC_SET/PRIVATE/TS_SET
+     *           flags MEMCH_F_RX_TONE/TX_TONE/RX_DCS = DMR_CH_CC_SET/PRIVATE/TS_SET;
+     *           [2] is 0 without TS_SET, so that a record of before the flags
+     *           (flags 0, [2] set: CC and TS) is told apart
      *     NXDN: [1] = ran, [2..3] = txTg (16-bit LE), rxTone/txTone = lcn (16-bit LE)
-     *     P25:  [1] = rxNac & 0xFF, [2] = (rxNac >> 8) & 0xFF, [3] = p25.flags
+     *     P25:  [1] = rxNac & 0xFF, [2] = (rxNac >> 8) & 0xFF, [3] = p25.flags,
+     *           rxTone/txTone = txTg (16-bit LE)
      *     YSF:  [1] = rxDgId, [2] = txDgId
      *     M17:  [1] = rxCan | (txCan << 4)
      */
@@ -334,6 +337,7 @@ bool memch_read(uint16_t slot, channel_t *ch)
                           | ((uint16_t)r->reserved[2] << 8);
             ch->p25.flags = r->reserved[3];
             ch->p25.siteIdx = 0xFF;
+            ch->p25.txTg = (uint16_t)r->rxTone | ((uint16_t)r->txTone << 8);
             break;
         case OPMODE_YSF:
             ch->ysf.rxDgId = r->reserved[1];
@@ -375,7 +379,9 @@ int memch_save(uint16_t slot, const channel_t *ch)
         case OPMODE_DMR:
             r.reserved[1] = (uint8_t)((ch->dmr.rxColorCode & 0x0f)
                                       | ((ch->dmr.txColorCode & 0x0f) << 4));
-            r.reserved[2] = ch->dmr.dmr_timeslot;
+            /* Else, with no flags, memch_read() takes it as CC and TS set */
+            if (ch->dmr.txFlags & DMR_CH_TS_SET)
+                r.reserved[2] = ch->dmr.dmr_timeslot;
             r.rxTone = (uint8_t)(ch->dmr.txTg & 0xffu);
             r.txTone = (uint8_t)((ch->dmr.txTg >> 8) & 0xffu);
             r.reserved[3] = (uint8_t)((ch->dmr.txTg >> 16) & 0xffu);
@@ -401,6 +407,8 @@ int memch_save(uint16_t slot, const channel_t *ch)
             r.reserved[1] = (uint8_t)(ch->p25.rxNac & 0xff);
             r.reserved[2] = (uint8_t)((ch->p25.rxNac >> 8) & 0xff);
             r.reserved[3] = ch->p25.flags;
+            r.rxTone = (uint8_t)(ch->p25.txTg & 0xffu);
+            r.txTone = (uint8_t)((ch->p25.txTg >> 8) & 0xffu);
             break;
         case OPMODE_YSF:
             r.reserved[1] = ch->ysf.rxDgId;

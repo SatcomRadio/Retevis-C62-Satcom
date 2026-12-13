@@ -688,8 +688,8 @@ static bool txBegin(const rtxStatus_t *rtx)
 #endif
     p25Mod_init(&txMod, outer);
 
-    txCall.nac = p25Tx_effectiveNac(&state.channel, state.settings.p25TxNac);
-    txCall.tg  = p25Tx_talkgroup(state.settings.p25TxTg);
+    txCall.nac = p25Tx_effectiveNac(&state.channel);
+    txCall.tg  = p25Tx_chTalkgroup(&state.channel);
     txCall.src = p25Tx_radioId(state.settings.p25TxId, state.settings.dmrTxId);
 
     txPhase = TX_PHASE_HDU;

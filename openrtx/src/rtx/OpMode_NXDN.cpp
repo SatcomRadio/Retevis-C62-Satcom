@@ -459,10 +459,7 @@ static bool txWanted(const rtxStatus_t *rtx)
         return false;
     }
     if (admit == 2u && receiver.locked) {
-        bool chNxdn = (state.channel.mode == OPMODE_NXDN);
-        uint8_t chRan = chNxdn ? state.channel.nxdn.ran : 0u;
-        uint8_t effRan = (chRan != 0u) ? (uint8_t)((chRan - 1u) & 0x3fu)
-                                       : nxdnTx_ran(state.settings.nxdnTxRan);
+        uint8_t effRan = nxdnTx_chRan(&state.channel);
         if (!receiver.ranKnown || receiver.ran == effRan) {
             txFailed = true;
             rtx_setTxRefuse(TX_REFUSE_BUSY);
@@ -494,14 +491,10 @@ static bool txBegin(const rtxStatus_t *rtx)
 #endif
     nxdnMod_init(&txMod, outer);
 
-    bool chNxdn = (state.channel.mode == OPMODE_NXDN);
-    uint16_t chTg = chNxdn ? state.channel.nxdn.txTg : 0u;
-    uint8_t chRan = chNxdn ? state.channel.nxdn.ran : 0u;
     txCall.group = true;
-    txCall.dst = (chTg != 0u) ? chTg : nxdnTx_talkgroup(state.settings.nxdnTxTg);
+    txCall.dst = nxdnTx_chTalkgroup(&state.channel);
     txCall.src = nxdnTx_unitId(state.settings.nxdnTxId);
-    txCall.ran = (chRan != 0u) ? (uint8_t)((chRan - 1u) & 0x3fu)
-                               : nxdnTx_ran(state.settings.nxdnTxRan);
+    txCall.ran = nxdnTx_chRan(&state.channel);
     txHalf = 0;
     txSeq = 0;
     txVoice = 0;

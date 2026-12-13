@@ -15,15 +15,10 @@
 #ifdef CONFIG_CHLIST
 #include "core/chlist.h"
 #endif
-#ifdef CONFIG_DMR_TX
+/* Their channel routing getters, in every build */
 #include "protocols/DMR/DmrTx.h"
-#endif
-#ifdef CONFIG_NXDN_TX
 #include "protocols/NXDN/NxdnTx.h"
-#endif
-#ifdef CONFIG_P25_TX
 #include "protocols/P25/P25Tx.h"
-#endif
 #ifdef CONFIG_YSF_TX
 #include "protocols/YSF/YsfTx.h"
 #endif
@@ -1542,20 +1537,6 @@ int _ui_getDmrValueName(char *buf, uint8_t max_len, uint8_t index)
     if(index >= settings_dmr_num) return -1;
     switch(index)
     {
-        case DMR_TIMESLOT:
-            if(last_state.settings.dmrSlotFilter == 0)
-                sniprintf(buf, max_len, "Both");
-            else
-                sniprintf(buf, max_len, "TS%u",
-                          last_state.settings.dmrSlotFilter);
-            break;
-        case DMR_COLOUR_CODE:
-            if(last_state.settings.dmrColourCode == 0)
-                sniprintf(buf, max_len, "Any");
-            else
-                sniprintf(buf, max_len, "%u",
-                          last_state.settings.dmrColourCode - 1);
-            break;
         case DMR_TG_FILTER:
             sniprintf(buf, max_len, "%s",
                       last_state.settings.dmrTgListedOnly ? "Listed" : "All");
@@ -1573,21 +1554,9 @@ int _ui_getDmrValueName(char *buf, uint8_t max_len, uint8_t index)
             break;
 #endif
 #ifdef CONFIG_DMR_TX
-        case DMR_TX_CC:
-            sniprintf(buf, max_len, "%u",
-                      dmrTx_colourCode(last_state.settings.dmrTxCc));
-            break;
         case DMR_TX_CC_FOLLOW:
             sniprintf(buf, max_len, "%s",
                       last_state.settings.dmrTxCcFollowRx ? "Follow" : "Fixed");
-            break;
-        case DMR_TX_TG:
-            sniprintf(buf, max_len, "%lu", (unsigned long)
-                      dmrTx_talkgroup(last_state.settings.dmrTxTg));
-            break;
-        case DMR_TX_TYPE:
-            sniprintf(buf, max_len, "%s",
-                      last_state.settings.dmrTxPrivate ? "Priv" : "Group");
             break;
         case DMR_TX_ID:
             if(last_state.settings.dmrTxId == 0)
@@ -2392,12 +2361,6 @@ static int _ui_getNxdnValueName(char *buf, uint8_t max_len, uint8_t index)
     if(index >= settings_nxdn_num) return -1;
     switch(index)
     {
-        case NXDN_RAN:
-            if(last_state.settings.nxdnRan == 0)
-                sniprintf(buf, max_len, "Any");
-            else
-                sniprintf(buf, max_len, "%u", last_state.settings.nxdnRan - 1);
-            break;
         case NXDN_FOLLOW:
             sniprintf(buf, max_len, "%s", last_state.settings.nxdnNoFollow ?
                           currentLanguage->off : currentLanguage->on);
@@ -2407,14 +2370,6 @@ static int _ui_getNxdnValueName(char *buf, uint8_t max_len, uint8_t index)
                       last_state.settings.nxdnHideEnc ? "Hide" : "Show");
             break;
 #ifdef CONFIG_NXDN_TX
-        case NXDN_TX_RAN:
-            sniprintf(buf, max_len, "%u",
-                      nxdnTx_ran(last_state.settings.nxdnTxRan));
-            break;
-        case NXDN_TX_TG:
-            sniprintf(buf, max_len, "%u",
-                      nxdnTx_talkgroup(last_state.settings.nxdnTxTg));
-            break;
         case NXDN_TX_ID:
             if(last_state.settings.nxdnTxId == 0)
                 sniprintf(buf, max_len, "Not set");
@@ -2464,20 +2419,6 @@ static int _ui_getP25ValueName(char *buf, uint8_t max_len, uint8_t index)
     if (index >= settings_p25_num)
         return -1;
     switch (index) {
-        case P25_S_NAC:
-            if (last_state.settings.p25Nac == 0)
-                sniprintf(buf, max_len, "Any");
-            else {
-                uint16_t nac = (uint16_t)((last_state.settings.p25Nac - 1u)
-                                          & 0x0FFFu);
-                if (nac == 0xF7Eu)
-                    sniprintf(buf, max_len, "F7E any");
-                else if (nac == 0xF7Fu)
-                    sniprintf(buf, max_len, "F7F any");
-                else
-                    sniprintf(buf, max_len, "%03X", (unsigned)nac);
-            }
-            break;
         case P25_S_FOLLOW:
             sniprintf(buf, max_len, "%s",
                       last_state.settings.p25NoFollow ? currentLanguage->off
@@ -2512,20 +2453,6 @@ static int _ui_getP25ValueName(char *buf, uint8_t max_len, uint8_t index)
                                                       : "Skip");
             break;
 #ifdef CONFIG_P25_TX
-        case P25_S_TX_NAC: {
-            uint16_t nac = p25Tx_nac(last_state.settings.p25TxNac);
-            if (nac == 0xF7Eu)
-                sniprintf(buf, max_len, "F7E any");
-            else if (nac == 0xF7Fu)
-                sniprintf(buf, max_len, "F7F any");
-            else
-                sniprintf(buf, max_len, "%03X", (unsigned)nac);
-            break;
-        }
-        case P25_S_TX_TG:
-            sniprintf(buf, max_len, "%u",
-                      (unsigned)p25Tx_talkgroup(last_state.settings.p25TxTg));
-            break;
         case P25_S_TX_ID:
             if (last_state.settings.p25TxId == 0
                 && last_state.settings.dmrTxId == 0)
@@ -2548,33 +2475,6 @@ void _ui_drawSettingsP25(ui_state_t *ui_state)
     gfx_clearScreen();
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
               color_white, "P25");
-    if (ui_state->edit_mode
-        && (ui_state->menu_selected == P25_S_NAC
-#ifdef CONFIG_P25_TX
-            || ui_state->menu_selected == P25_S_TX_NAC
-#endif
-           )) {
-        static const color_t muted = { 150, 150, 150, 255 };
-        uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
-        uint16_t rect_height =
-            (CONFIG_SCREEN_HEIGHT - (layout.top_h + layout.bottom_h)) / 2;
-        point_t rect_origin = { (CONFIG_SCREEN_WIDTH - rect_width) / 2,
-                                (CONFIG_SCREEN_HEIGHT - rect_height) / 2 };
-
-        gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.menu_font, TEXT_ALIGN_LEFT,
-                      color_white,
-                      (ui_state->menu_selected == P25_S_NAC) ? "NAC (hex)"
-                                                             : "TX NAC (hex)");
-        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
-        gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.input_font,
-                      TEXT_ALIGN_CENTER, color_white, ui_state->new_callsign);
-        point_t hint = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 3) };
-        gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, muted,
-                  "2:ABC 3:DEF UP/DN:del");
-        return;
-    }
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getP25EntryName, _ui_getP25ValueName);
 }
@@ -2967,11 +2867,9 @@ void _ui_drawCheditList(ui_state_t *ui_state)
 
 static int _ui_cheditActionEntry(char *buf, uint8_t max_len, uint8_t index)
 {
-    bool used = memch_used(cheditUi->chedit_slot);
-    uint8_t count = used ? CHEDIT_ACT_NUM : 2;
-    if (index >= count)
+    if (index >= _ui_cheditActionCount())
         return -1;
-    switch (index) {
+    switch (_ui_cheditActionAt(index)) {
         case CHEDIT_ACT_EDIT:
             sniprintf(buf, max_len, "Edit fields");
             break;
@@ -2989,6 +2887,9 @@ static int _ui_cheditActionEntry(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s",
                       cheditUi->chedit_delete_armed ? "Confirm delete?"
                                                     : "Delete slot");
+            break;
+        case CHEDIT_ACT_EDIT_VFO:
+            sniprintf(buf, max_len, "Edit VFO");
             break;
         default:
             return -1;
@@ -3029,9 +2930,11 @@ static int _ui_cheditFormEntry(char *buf, uint8_t max_len, uint8_t index)
         case CHEDIT_F_DMR_CC:       sniprintf(buf, max_len, "CC"); break;
         case CHEDIT_F_DMR_SLOT:     sniprintf(buf, max_len, "Slot"); break;
         case CHEDIT_F_DMR_TX_TG:    sniprintf(buf, max_len, "TX TG"); break;
+        case CHEDIT_F_DMR_CALL:     sniprintf(buf, max_len, "Call"); break;
         case CHEDIT_F_NXDN_RAN:     sniprintf(buf, max_len, "RAN"); break;
         case CHEDIT_F_NXDN_TX_TG:   sniprintf(buf, max_len, "TX TG"); break;
         case CHEDIT_F_P25_NAC:      sniprintf(buf, max_len, "NAC"); break;
+        case CHEDIT_F_P25_TX_TG:    sniprintf(buf, max_len, "TX TG"); break;
         case CHEDIT_F_YSF_DGID:     sniprintf(buf, max_len, "RX DG-ID"); break;
         case CHEDIT_F_YSF_TX_DGID:  sniprintf(buf, max_len, "TX DG-ID"); break;
         case CHEDIT_F_M17_CAN:      sniprintf(buf, max_len, "CAN"); break;
@@ -3106,11 +3009,18 @@ static int _ui_cheditFormValue(char *buf, uint8_t max_len, uint8_t index)
                              ui_chedit_ch.txDcs, ui_chedit_ch.txDcsInv);
             break;
         case CHEDIT_F_DMR_CC:
-            sniprintf(buf, max_len, "%u", (unsigned)ui_chedit_ch.dmr.rxColorCode);
+            if (dmr_chRxCc(&ui_chedit_ch) == 0)
+                sniprintf(buf, max_len, "Any");
+            else
+                sniprintf(buf, max_len, "%u",
+                          (unsigned)ui_chedit_ch.dmr.rxColorCode);
             break;
         case CHEDIT_F_DMR_SLOT:
-            sniprintf(buf, max_len, "TS%u",
-                      (unsigned)(ui_chedit_ch.dmr.dmr_timeslot == 2 ? 2 : 1));
+            if (dmr_chSlot(&ui_chedit_ch) == 0)
+                sniprintf(buf, max_len, "Both");
+            else
+                sniprintf(buf, max_len, "TS%u",
+                          (unsigned)dmr_chSlot(&ui_chedit_ch));
             break;
         case CHEDIT_F_DMR_TX_TG:
             if (ui_chedit_ch.dmr.txTg == 0)
@@ -3118,6 +3028,11 @@ static int _ui_cheditFormValue(char *buf, uint8_t max_len, uint8_t index)
             else
                 sniprintf(buf, max_len, "%lu",
                           (unsigned long)ui_chedit_ch.dmr.txTg);
+            break;
+        case CHEDIT_F_DMR_CALL:
+            sniprintf(buf, max_len, "%s",
+                      (ui_chedit_ch.dmr.txFlags & DMR_CH_PRIVATE) ? "Private"
+                                                                 : "Group");
             break;
         case CHEDIT_F_NXDN_RAN:
             if (ui_chedit_ch.nxdn.ran == 0)
@@ -3141,6 +3056,12 @@ static int _ui_cheditFormValue(char *buf, uint8_t max_len, uint8_t index)
                 sniprintf(buf, max_len, "%03X", (unsigned)((nac - 1U) & 0x0FFFU));
             break;
         }
+        case CHEDIT_F_P25_TX_TG:
+            if (ui_chedit_ch.p25.txTg == 0)
+                sniprintf(buf, max_len, "Default");
+            else
+                sniprintf(buf, max_len, "%u", (unsigned)ui_chedit_ch.p25.txTg);
+            break;
         case CHEDIT_F_YSF_DGID:
             if (ui_chedit_ch.ysf.rxDgId == 0)
                 sniprintf(buf, max_len, "Any");
@@ -3207,8 +3128,13 @@ void _ui_drawCheditForm(ui_state_t *ui_state)
                   "2:ABC 3:DEF UP/DN:del");
         return;
     }
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "Edit M%u", (unsigned)(ui_state->chedit_slot + 1));
+    if (ui_state->chedit_vfo)
+        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                  color_white, "Edit VFO");
+    else
+        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                  color_white, "Edit M%u",
+                  (unsigned)(ui_state->chedit_slot + 1));
     _ui_drawMenuListValue(ui_state, ui_state->chedit_row,
                           _ui_cheditFormEntry, _ui_cheditFormValue);
 }
@@ -3495,7 +3421,7 @@ static bool _ui_drawMacroGrid(ui_state_t *ui_state)
         static const char *const slots[] = { "both", "TS1", "TS2" };
         key4 = "slot";
         sniprintf(width, sizeof(width), "%s",
-                  slots[last_state.settings.dmrSlotFilter % 3]);
+                  slots[dmr_chSlot(&last_state.channel)]);
     }
 #else
     dmr = false;

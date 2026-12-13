@@ -698,15 +698,11 @@ void dmrTxBonk(void)
     audioPath_release(path);
 }
 
-/** Effective TX colour code: channel CC, RX-follow CC, or Settings CC */
+/** Effective TX colour code: channel CC, RX-follow CC, or CC1 */
 static uint8_t effectiveTxCc(const struct dmrStatus *st)
 {
-    if (state.channel.mode == OPMODE_DMR
-        && (state.channel.dmr.txFlags & DMR_CH_CC_SET) != 0u)
-        return state.channel.dmr.txColorCode & 0x0fu;
-    if (state.settings.dmrTxCcFollowRx && st != NULL && st->ccKnown)
-        return st->colourCode & 0x0fu;
-    return dmrTx_colourCode(state.settings.dmrTxCc);
+    return dmrTx_chColourCode(&state.channel, state.settings.dmrTxCcFollowRx,
+                              st->ccKnown ? st->colourCode : -1);
 }
 
 /** @return true if PTT or VOX asks for a transmission allowed here */
@@ -832,20 +828,13 @@ static bool txBegin(const rtxStatus_t *rtx)
     struct dmrStatus st;
     dmr_getStatus(&st);
     long long now = getTick();
-    bool chDmr = (state.channel.mode == OPMODE_DMR);
-    uint32_t chTg = chDmr ? state.channel.dmr.txTg : 0u;
-    uint8_t chFlags = chDmr ? state.channel.dmr.txFlags : 0u;
 
     if (privRxSrc != 0u && (now - privRxTick) < PRIV_REPLY_MS) {
         txCall.group = false;
         txCall.dst = privRxSrc;
-    } else if (chTg != 0u) {
-        txCall.dst = chTg;
-        txCall.group = ((chFlags & DMR_CH_PRIVATE) == 0u);
     } else {
-        txCall.dst = dmrTx_talkgroup(state.settings.dmrTxTg);
-        txCall.group = !state.settings.dmrTxPrivate
-                    && ((chFlags & DMR_CH_PRIVATE) == 0u);
+        txCall.dst = dmrTx_chTalkgroup(&state.channel);
+        txCall.group = !dmrTx_chPrivate(&state.channel);
     }
     txCall.src = dmrTx_radioId(state.settings.dmrTxId);
     txCc = effectiveTxCc(&st);

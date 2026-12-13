@@ -9,6 +9,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "core/cps.h"
 #include "protocols/DMR/DmrDemod.h"
 
 #ifdef __cplusplus
@@ -47,6 +48,61 @@ static inline uint32_t dmrTx_radioId(uint32_t setting)
 static inline uint8_t dmrTx_colourCode(uint8_t setting)
 {
     return (setting != 0) ? (uint8_t)((setting - 1) & 0xf) : 1;
+}
+
+/*
+ * The routing in use comes from the channel alone (the VFO has a block of
+ * its own, seeded from the settings): a field left unset is the built-in
+ * default, never a setting.
+ */
+
+/** @return true if ch is a DMR channel with this DMR_CH_* flag */
+static inline bool dmr_chFlag(const channel_t *ch, uint8_t flag)
+{
+    return (ch->mode == OPMODE_DMR) && ((ch->dmr.txFlags & flag) != 0);
+}
+
+/** @return the talkgroup or radio called (unset: the built-in one) */
+static inline uint32_t dmrTx_chTalkgroup(const channel_t *ch)
+{
+    return dmrTx_talkgroup((ch->mode == OPMODE_DMR) ? ch->dmr.txTg : 0);
+}
+
+/** @return true for a private call, else a group call */
+static inline bool dmrTx_chPrivate(const channel_t *ch)
+{
+    return dmr_chFlag(ch, DMR_CH_PRIVATE);
+}
+
+/** @return the timeslot received: 0 both, 1 or 2 */
+static inline uint8_t dmr_chSlot(const channel_t *ch)
+{
+    uint8_t ts = ch->dmr.dmr_timeslot;
+    return (dmr_chFlag(ch, DMR_CH_TS_SET) && (ts == 1 || ts == 2)) ? ts : 0;
+}
+
+/** @return the colour code received: 0 any, else CC + 1 */
+static inline uint8_t dmr_chRxCc(const channel_t *ch)
+{
+    if (!dmr_chFlag(ch, DMR_CH_CC_SET))
+        return 0;
+    return (uint8_t)((ch->dmr.rxColorCode & 0x0f) + 1);
+}
+
+/**
+ * The colour code sent: the channel's, else the one received if followRx
+ * (settings_t dmrTxCcFollowRx), else CC1.
+ *
+ * @param rxCc: the colour code received, negative if not known.
+ */
+static inline uint8_t dmrTx_chColourCode(const channel_t *ch, bool followRx,
+                                         int rxCc)
+{
+    if (dmr_chFlag(ch, DMR_CH_CC_SET))
+        return ch->dmr.txColorCode & 0x0f;
+    if (followRx && rxCc >= 0)
+        return (uint8_t)(rxCc & 0x0f);
+    return 1;
 }
 
 /** A call's link control: who calls whom */

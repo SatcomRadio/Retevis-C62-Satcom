@@ -18,6 +18,8 @@
 #include "protocols/P25/P25Status.h"
 #include "protocols/P25/P25Trunk.h"
 #include "protocols/P25/P25Tx.h"
+#include "protocols/DMR/DmrTx.h"
+#include "protocols/NXDN/NxdnTx.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -2509,26 +2511,82 @@ TEST_CASE("P25 TX effective NAC prefers channel non-wildcard NAC", "[p25][tx]")
     std::memset(&ch, 0, sizeof(ch));
     ch.mode = OPMODE_P25;
 
-    /* Channel non-wildcard rxNac overrides setting NAC */
+    /* Channel non-wildcard rxNac is sent */
     ch.p25.rxNac = 0x3A1u + 1u;
-    REQUIRE(p25Tx_effectiveNac(&ch, 0x293u + 1u) == 0x3A1u);
+    REQUIRE(p25Tx_effectiveNac(&ch) == 0x3A1u);
 
-    /* Channel wildcard $F7E / $F7F falls back to setting NAC */
+    /* Channel wildcard $F7E / $F7F or Any: the default 0x293 */
     ch.p25.rxNac = 0xF7Eu + 1u;
-    REQUIRE(p25Tx_effectiveNac(&ch, 0x150u + 1u) == 0x150u);
+    REQUIRE(p25Tx_effectiveNac(&ch) == 0x293u);
     ch.p25.rxNac = 0xF7Fu + 1u;
-    REQUIRE(p25Tx_effectiveNac(&ch, 0u) == 0x293u);
-
-    /* Setting NAC wildcard also falls back to default 0x293 */
+    REQUIRE(p25Tx_effectiveNac(&ch) == 0x293u);
     ch.p25.rxNac = 0u;
-    REQUIRE(p25Tx_effectiveNac(&ch, 0xF7Eu + 1u) == 0x293u);
-    REQUIRE(p25Tx_effectiveNac(&ch, 0xF7Fu + 1u) == 0x293u);
+    REQUIRE(p25Tx_effectiveNac(&ch) == 0x293u);
 
-    /* Non-P25 channel or NULL uses setting NAC */
+    /* Non-P25 channel or NULL: the default */
     ch.mode = OPMODE_FM;
     ch.p25.rxNac = 0x3A1u + 1u;
-    REQUIRE(p25Tx_effectiveNac(&ch, 0x456u + 1u) == 0x456u);
-    REQUIRE(p25Tx_effectiveNac(nullptr, 0u) == 0x293u);
+    REQUIRE(p25Tx_effectiveNac(&ch) == 0x293u);
+    REQUIRE(p25Tx_effectiveNac(nullptr) == 0x293u);
+}
+
+TEST_CASE("Channel routing getters: channel or built-in, never settings",
+          "[p25][dmr][nxdn][tx]")
+{
+    channel_t ch;
+
+    /* Unset: the built-in defaults */
+    std::memset(&ch, 0, sizeof(ch));
+    ch.mode = OPMODE_DMR;
+    REQUIRE(dmrTx_chTalkgroup(&ch) == C62_DMR_TX_TG);
+    REQUIRE_FALSE(dmrTx_chPrivate(&ch));
+    REQUIRE(dmr_chSlot(&ch) == 0u);
+    REQUIRE(dmr_chRxCc(&ch) == 0u);
+    REQUIRE(dmrTx_chColourCode(&ch, false, 7) == 1u);
+    REQUIRE(dmrTx_chColourCode(&ch, true, 7) == 7u);
+    REQUIRE(dmrTx_chColourCode(&ch, true, -1) == 1u);
+    ch.mode = OPMODE_NXDN;
+    REQUIRE(nxdn_chRan(&ch) == 0u);
+    REQUIRE(nxdnTx_chRan(&ch) == 0u);
+    REQUIRE(nxdnTx_chTalkgroup(&ch) == 1u);
+    ch.mode = OPMODE_P25;
+    REQUIRE(p25_chNac(&ch) == 0u);
+    REQUIRE(p25Tx_chTalkgroup(&ch) == 10u);
+
+    /* Set: the channel's */
+    ch.mode = OPMODE_DMR;
+    ch.dmr.txTg = 91u;
+    ch.dmr.dmr_timeslot = 2u;
+    ch.dmr.rxColorCode = 3u;
+    ch.dmr.txColorCode = 3u;
+    ch.dmr.txFlags = DMR_CH_CC_SET | DMR_CH_TS_SET | DMR_CH_PRIVATE;
+    REQUIRE(dmrTx_chTalkgroup(&ch) == 91u);
+    REQUIRE(dmrTx_chPrivate(&ch));
+    REQUIRE(dmr_chSlot(&ch) == 2u);
+    REQUIRE(dmr_chRxCc(&ch) == 4u);
+    REQUIRE(dmrTx_chColourCode(&ch, true, 7) == 3u);
+
+    std::memset(&ch, 0, sizeof(ch));
+    ch.mode = OPMODE_NXDN;
+    ch.nxdn.ran = 12u + 1u;
+    ch.nxdn.txTg = 4000u;
+    REQUIRE(nxdn_chRan(&ch) == 13u);
+    REQUIRE(nxdnTx_chRan(&ch) == 12u);
+    REQUIRE(nxdnTx_chTalkgroup(&ch) == 4000u);
+
+    std::memset(&ch, 0, sizeof(ch));
+    ch.mode = OPMODE_P25;
+    ch.p25.rxNac = 0x3A1u + 1u;
+    ch.p25.txTg = 10200u;
+    REQUIRE(p25_chNac(&ch) == 0x3A2u);
+    REQUIRE(p25Tx_chTalkgroup(&ch) == 10200u);
+
+    /* Another mode's block is never read */
+    ch.mode = OPMODE_FM;
+    REQUIRE(p25_chNac(&ch) == 0u);
+    REQUIRE(p25Tx_chTalkgroup(&ch) == 10u);
+    REQUIRE(dmrTx_chTalkgroup(&ch) == C62_DMR_TX_TG);
+    REQUIRE(nxdn_chRan(&ch) == 0u);
 }
 
 namespace

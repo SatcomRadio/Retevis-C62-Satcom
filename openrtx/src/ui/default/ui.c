@@ -102,18 +102,13 @@ extern void m17_skipCall(void);
 #ifdef CONFIG_NXDN_RX
 #include "protocols/NXDN/NxdnStatus.h"
 #endif
-#ifdef CONFIG_DMR_TX
+/* Their channel routing getters, in every build */
 #include "protocols/DMR/DmrTx.h"
-#endif
-#ifdef CONFIG_NXDN_TX
 #include "protocols/NXDN/NxdnTx.h"
-#endif
+#include "protocols/P25/P25Tx.h"
 #ifdef CONFIG_P25
 #include "protocols/P25/P25Status.h"
 #include "protocols/P25/P25Speech.h"
-#ifdef CONFIG_P25_TX
-#include "protocols/P25/P25Tx.h"
-#endif
 #endif
 #ifdef CONFIG_YSF
 #include "protocols/YSF/YsfStatus.h"
@@ -355,15 +350,10 @@ const char* settings_fm_items[] =
 #ifdef CONFIG_DMR_RX
 const char *settings_dmr_items[] =
 {
-    "RX timeslot",
-    "RX colour code",
     "TG filter",
     "Hide enc",
 #ifdef CONFIG_DMR_TX
-    "TX colour code",
     "TX CC follow",
-    "Talkgroup",
-    "TX type",
     "Radio ID",
     "Admit",
 #endif
@@ -376,12 +366,9 @@ const char *settings_dmr_items[] =
 #ifdef CONFIG_NXDN_RX
 const char *settings_nxdn_items[] =
 {
-    "RAN",
     "Follow calls",
     "Encrypted",
 #ifdef CONFIG_NXDN_TX
-    "TX RAN",
-    "Talkgroup",
     "Unit ID",
     "Admit",
 #endif
@@ -394,7 +381,6 @@ const char *settings_nxdn_items[] =
 #ifdef CONFIG_P25
 const char *settings_p25_items[] =
 {
-    "NAC filter",
     "Trunk follow",
     "Encrypted",
     "TG list",
@@ -403,8 +389,6 @@ const char *settings_p25_items[] =
     "Emerg override",
     "Private calls",
 #ifdef CONFIG_P25_TX
-    "TX NAC",
-    "Talkgroup",
     "Radio ID",
 #endif
 };
@@ -1178,6 +1162,27 @@ static void _ui_p25VfoFreqChanged(channel_t *ch);
 static void _ui_ysfApplySettings(void);
 #endif
 
+/** The receiver's filters from the channel in use, for its mode */
+static void _ui_applyChannelFilters(void)
+{
+#ifdef CONFIG_DMR_RX
+    if(state.channel.mode == OPMODE_DMR)
+        _ui_dmrApplySettings();
+#endif
+#ifdef CONFIG_NXDN_RX
+    if(state.channel.mode == OPMODE_NXDN)
+        _ui_nxdnApplySettings();
+#endif
+#ifdef CONFIG_P25
+    if(state.channel.mode == OPMODE_P25)
+        _ui_p25ApplySettings();
+#endif
+#ifdef CONFIG_YSF
+    if(state.channel.mode == OPMODE_YSF)
+        _ui_ysfApplySettings();
+#endif
+}
+
 static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
 {
     channel_t channel;
@@ -1209,22 +1214,7 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
         // Copy channel read to state
         state.channel = channel;
         state.reverse = false;
-#ifdef CONFIG_DMR_RX
-        if(state.channel.mode == OPMODE_DMR)
-            _ui_dmrApplySettings();
-#endif
-#ifdef CONFIG_NXDN_RX
-        if(state.channel.mode == OPMODE_NXDN)
-            _ui_nxdnApplySettings();
-#endif
-#ifdef CONFIG_P25
-        if(state.channel.mode == OPMODE_P25)
-            _ui_p25ApplySettings();
-#endif
-#ifdef CONFIG_YSF
-        if(state.channel.mode == OPMODE_YSF)
-            _ui_ysfApplySettings();
-#endif
+        _ui_applyChannelFilters();
         *sync_rtx = true;
     }
 
@@ -1536,29 +1526,131 @@ static bool _ui_tetraKeys(kbd_msg_t msg)
 }
 #endif
 
+/*
+ * Routing (talkgroup, colour code, timeslot, RAN, NAC) comes from the
+ * channel in use alone: a memory channel's, or the VFO's own block. The
+ * settings only seed the block of a VFO new to its mode, and are kept as
+ * the VFO's routing, so that it is there again after a power cycle.
+ */
+
+/** @return true on the VFO, false on a memory channel */
+static bool _ui_onVfo(void)
+{
+    return state.settings.memChannel == 0;
+}
+
+/**
+ * The routing of a channel's mode from the settings (the seed); the rest of
+ * its block as it is.
+ */
+static void _ui_seedRouting(channel_t *ch)
+{
+    const settings_t *s = &state.settings;
+
+    switch(ch->mode)
+    {
+#ifdef CONFIG_DMR_RX
+        case OPMODE_DMR:
+        {
+            uint8_t cc = (s->dmrColourCode != 0) ? s->dmrColourCode - 1 : 0;
+            ch->dmr.txTg = s->dmrTxTg & 0xFFFFFFu;
+            ch->dmr.dmr_timeslot = s->dmrSlotFilter;
+            ch->dmr.rxColorCode = cc & 0x0Fu;
+            ch->dmr.txColorCode = (s->dmrTxCc != 0) ? (s->dmrTxCc - 1) & 0x0Fu
+                                                    : cc & 0x0Fu;
+            ch->dmr.txFlags = (s->dmrTxPrivate ? DMR_CH_PRIVATE : 0)
+                            | ((s->dmrSlotFilter != 0) ? DMR_CH_TS_SET : 0)
+                            | ((s->dmrColourCode != 0) ? DMR_CH_CC_SET : 0);
+            break;
+        }
+#endif
+        case OPMODE_NXDN:
+            ch->nxdn.ran = (s->nxdnRan <= 64) ? s->nxdnRan : 0;
+            ch->nxdn.txTg = s->nxdnTxTg;
+            break;
+        case OPMODE_P25:
+            ch->p25.rxNac = (s->p25Nac <= 4096) ? s->p25Nac : 0;
+            ch->p25.txTg = s->p25TxTg;
+            break;
+        /* YSF, M17: their seeds to come */
+        default:
+            break;
+    }
+}
+
+/**
+ * A VFO block new to a mode: the mode's routing from the settings, nothing
+ * left of another mode or channel. A P25 channel keeps its trunked site.
+ *
+ * @param ch: the channel, its frequencies already set.
+ * @param mode: the mode it goes to.
+ */
+static void _ui_seedVfo(channel_t *ch, uint8_t mode)
+{
+    p25Info_t site = ch->p25;
+    bool keepSite = (ch->mode == OPMODE_P25) && (mode == OPMODE_P25);
+
+    /* The whole union, whatever its largest block */
+    memset(&ch->fm, 0, sizeof(*ch) - offsetof(channel_t, fm));
+    ch->mode = mode;
+    if(mode == OPMODE_P25)
+    {
+        ch->p25.flags = keepSite ? site.flags : 0;
+        ch->p25.siteIdx = keepSite ? site.siteIdx : 0xFF;
+    }
+    _ui_seedRouting(ch);
+}
+
+/**
+ * On the VFO, its routing (state.channel) also kept in the settings: the
+ * seed of _ui_seedVfo(). On a memory channel, a change stays until the
+ * channel is loaded again.
+ */
+static void _ui_vfoToSeed(void)
+{
+    settings_t *s = &state.settings;
+    const channel_t *ch = &state.channel;
+
+    if(!_ui_onVfo())
+        return;
+    switch(ch->mode)
+    {
+#ifdef CONFIG_DMR_RX
+        case OPMODE_DMR:
+            s->dmrSlotFilter = dmr_chSlot(ch);
+            s->dmrColourCode = dmr_chRxCc(ch);
+            s->dmrTxCc = dmr_chFlag(ch, DMR_CH_CC_SET)
+                             ? (uint8_t)((ch->dmr.txColorCode & 0x0Fu) + 1u)
+                             : 0;
+            s->dmrTxTg = ch->dmr.txTg;
+            s->dmrTxPrivate = dmrTx_chPrivate(ch) ? 1 : 0;
+            break;
+#endif
+        case OPMODE_NXDN:
+            s->nxdnRan = nxdn_chRan(ch);
+            s->nxdnTxRan = s->nxdnRan;
+            s->nxdnTxTg = ch->nxdn.txTg;
+            break;
+        case OPMODE_P25:
+            s->p25Nac = ch->p25.rxNac;
+            s->p25TxNac = ch->p25.rxNac;
+            s->p25TxTg = ch->p25.txTg;
+            break;
+        default:
+            break;
+    }
+}
+
 #ifdef CONFIG_DMR_RX
 /* In ui_menu.c */
 extern void _ui_drawSettingsDmr(ui_state_t *ui_state);
 extern void _ui_drawSettingsNxdn(ui_state_t *ui_state);
 
-/**
- * Hand the DMR filters (Settings > DMR, per-channel CC/TS, # and *) to the
- * receiver.
- */
+/** Hand the channel's DMR filters (CC/TS, # and *) to the receiver */
 static void _ui_dmrApplySettings(void)
 {
-    uint8_t slots = state.settings.dmrSlotFilter;
-    uint8_t cc = state.settings.dmrColourCode;
-    if(state.channel.mode == OPMODE_DMR)
-    {
-        if((state.channel.dmr.txFlags & DMR_CH_TS_SET) != 0
-           && (state.channel.dmr.dmr_timeslot == 1
-               || state.channel.dmr.dmr_timeslot == 2))
-            slots = state.channel.dmr.dmr_timeslot;
-        if((state.channel.dmr.txFlags & DMR_CH_CC_SET) != 0)
-            cc = (uint8_t)((state.channel.dmr.rxColorCode & 0x0Fu) + 1u);
-    }
-    dmrStatus_setFilter(slots, cc);
+    dmrStatus_setFilter(dmr_chSlot(&state.channel),
+                        dmr_chRxCc(&state.channel));
 }
 
 #ifdef CONFIG_DMR_TX
@@ -1583,20 +1675,8 @@ static void _ui_changeDmrSetting(uint8_t item, int step)
 {
     switch (item) {
 #ifdef CONFIG_DMR_TX
-        case DMR_TX_CC: {
-            uint8_t cc = dmrTx_colourCode(state.settings.dmrTxCc);
-            state.settings.dmrTxCc = (uint8_t)(((cc + 16 + step) % 16) + 1);
-            return;
-        }
         case DMR_TX_CC_FOLLOW:
             state.settings.dmrTxCcFollowRx = !state.settings.dmrTxCcFollowRx;
-            return;
-        case DMR_TX_TG:
-            state.settings.dmrTxTg =
-                _ui_stepDmrId(dmrTx_talkgroup(state.settings.dmrTxTg), step);
-            return;
-        case DMR_TX_TYPE:
-            state.settings.dmrTxPrivate = !state.settings.dmrTxPrivate;
             return;
         case DMR_TX_ID:
             state.settings.dmrTxId =
@@ -1612,18 +1692,6 @@ static void _ui_changeDmrSetting(uint8_t item, int step)
             _ui_toggleSaveMode(OPMODE_DMR);
             return;
 #endif
-        case DMR_TIMESLOT:
-            state.settings.dmrSlotFilter =
-                (uint8_t)((state.settings.dmrSlotFilter + 3 + step) % 3);
-            if(state.channel.mode == OPMODE_DMR)
-                state.channel.dmr.txFlags &= (uint8_t)~DMR_CH_TS_SET;
-            break;
-        case DMR_COLOUR_CODE:
-            state.settings.dmrColourCode =
-                (uint8_t)((state.settings.dmrColourCode + 17 + step) % 17);
-            if(state.channel.mode == OPMODE_DMR)
-                state.channel.dmr.txFlags &= (uint8_t)~DMR_CH_CC_SET;
-            break;
         case DMR_TG_FILTER:
             state.settings.dmrTgListedOnly = !state.settings.dmrTgListedOnly;
             return;
@@ -1633,16 +1701,50 @@ static void _ui_changeDmrSetting(uint8_t item, int step)
         default:
             return;
     }
+}
+
+/** # on DMR: the channel's timeslot, both, 1, 2, around */
+static void _ui_dmrStepSlot(void)
+{
+    uint8_t ts = (uint8_t)((dmr_chSlot(&state.channel) + 1) % 3);
+    state.channel.dmr.dmr_timeslot = ts;
+    if(ts != 0)
+        state.channel.dmr.txFlags |= DMR_CH_TS_SET;
+    else
+        state.channel.dmr.txFlags &= (uint8_t)~DMR_CH_TS_SET;
+    _ui_vfoToSeed();
     _ui_dmrApplySettings();
 }
+
+#ifdef CONFIG_DMR_TX
+/**
+ * The DMR channel in use calls id from now on (a memory channel until it
+ * is loaded again).
+ *
+ * @return false, with a toast, when the channel in use is not DMR.
+ */
+static bool _ui_dmrCall(uint32_t id, bool priv)
+{
+    if(state.channel.mode != OPMODE_DMR)
+    {
+        ui_toast("Not on a DMR channel", 2000, UI_TOAST_WARN);
+        return false;
+    }
+    state.channel.dmr.txTg = id & 0xFFFFFFu;
+    if(priv)
+        state.channel.dmr.txFlags |= DMR_CH_PRIVATE;
+    else
+        state.channel.dmr.txFlags &= (uint8_t)~DMR_CH_PRIVATE;
+    _ui_vfoToSeed();
+    return true;
+}
+#endif
 
 #ifdef CONFIG_NXDN_RX
 static void _ui_nxdnApplySettings(void)
 {
-    uint8_t ran = state.settings.nxdnRan;
-    if((state.channel.mode == OPMODE_NXDN) && (state.channel.nxdn.ran != 0))
-        ran = state.channel.nxdn.ran;
-    nxdnStatus_setFilter(ran, state.settings.nxdnHideEnc,
+    nxdnStatus_setFilter(nxdn_chRan(&state.channel),
+                         state.settings.nxdnHideEnc,
                          !state.settings.nxdnNoFollow);
 }
 
@@ -1655,12 +1757,6 @@ static void _ui_nxdnApplySettings(void)
 static void _ui_changeNxdnSetting(uint8_t item, int step)
 {
     switch (item) {
-        case NXDN_RAN:
-            state.settings.nxdnRan =
-                (uint8_t)((state.settings.nxdnRan + 65 + step) % 65);
-            if(state.channel.mode == OPMODE_NXDN)
-                state.channel.nxdn.ran = 0;
-            break;
         case NXDN_FOLLOW:
             state.settings.nxdnNoFollow = !state.settings.nxdnNoFollow;
             break;
@@ -1668,17 +1764,6 @@ static void _ui_changeNxdnSetting(uint8_t item, int step)
             state.settings.nxdnHideEnc = !state.settings.nxdnHideEnc;
             break;
 #ifdef CONFIG_NXDN_TX
-        case NXDN_TX_RAN: {
-            uint8_t ran = nxdnTx_ran(state.settings.nxdnTxRan);
-            state.settings.nxdnTxRan = (uint8_t)(((ran + 64 + step) % 64) + 1);
-            return;
-        }
-        case NXDN_TX_TG:
-            state.settings.nxdnTxTg = (uint16_t)
-                (nxdnTx_talkgroup(state.settings.nxdnTxTg) + step);
-            if (state.settings.nxdnTxTg == 0)
-                state.settings.nxdnTxTg = (step > 0) ? 1 : 65535;
-            return;
         case NXDN_TX_ID:
             state.settings.nxdnTxId = (uint16_t)
                 (nxdnTx_unitId(state.settings.nxdnTxId) + step);
@@ -1850,22 +1935,19 @@ static bool _ui_dmrKeys(kbd_msg_t msg)
         {
             struct nxdnStatus ns;
             nxdn_getStatus(&ns);
-            uint8_t cur = (state.channel.nxdn.ran != 0)
-                              ? state.channel.nxdn.ran
-                              : state.settings.nxdnRan;
-            state.channel.nxdn.ran = 0;
-            if(cur != 0)
+            if(state.channel.nxdn.ran != 0)
             {
-                state.settings.nxdnRan = 0;
+                state.channel.nxdn.ran = 0;
                 ui_toast("RAN: Any", 1500, UI_TOAST_INFO);
             }
             else if(ns.ranKnown)
             {
                 char t[20];
-                state.settings.nxdnRan = (uint8_t)((ns.ran & 0x3Fu) + 1u);
+                state.channel.nxdn.ran = (uint8_t)((ns.ran & 0x3Fu) + 1u);
                 snprintf(t, sizeof(t), "RAN lock %u", (unsigned)ns.ran);
                 ui_toast(t, 1500, UI_TOAST_INFO);
             }
+            _ui_vfoToSeed();
             _ui_nxdnApplySettings();
             return true;
         }
@@ -1894,7 +1976,7 @@ static bool _ui_dmrKeys(kbd_msg_t msg)
     if((dmrPendingKey == KEY_HASH) && ((msg.keys & KEY_HASH) == 0))
     {
         dmrPendingKey = 0;
-        _ui_changeDmrSetting(DMR_TIMESLOT, 1);
+        _ui_dmrStepSlot();
         if(msg.keys == 0)
             return true;
     }
@@ -1943,14 +2025,17 @@ static bool _ui_dmrKeys(kbd_msg_t msg)
     {
         struct dmrStatus ds;
         dmr_getStatus(&ds);
-        uint8_t cur = ((state.channel.dmr.txFlags & DMR_CH_CC_SET) != 0)
-                          ? (uint8_t)((state.channel.dmr.rxColorCode & 0x0Fu) + 1u)
-                          : state.settings.dmrColourCode;
-        state.channel.dmr.txFlags &= (uint8_t)~DMR_CH_CC_SET;
-        if(cur != 0)
-            state.settings.dmrColourCode = 0;
+        if(dmr_chFlag(&state.channel, DMR_CH_CC_SET))
+        {
+            state.channel.dmr.txFlags &= (uint8_t)~DMR_CH_CC_SET;
+        }
         else if(ds.ccKnown)
-            state.settings.dmrColourCode = (uint8_t)(ds.colourCode + 1u);
+        {
+            state.channel.dmr.rxColorCode = ds.colourCode & 0x0Fu;
+            state.channel.dmr.txColorCode = ds.colourCode & 0x0Fu;
+            state.channel.dmr.txFlags |= DMR_CH_CC_SET;
+        }
+        _ui_vfoToSeed();
         _ui_dmrApplySettings();
         return true;
     }
@@ -1976,16 +2061,12 @@ extern void _ui_drawP25Recent(ui_state_t *ui_state);
 extern void _ui_drawSettingsP25(ui_state_t *ui_state);
 
 /**
- * Push the effective P25 NAC, follow, and encrypted-call filter to P25Status.
- * Uses the channel's rxNac when set, otherwise settings.p25Nac.
+ * Push the channel's P25 NAC, follow, and encrypted-call filter to
+ * P25Status.
  */
 static void _ui_p25ApplySettings(void)
 {
-    uint16_t nac = (state.channel.mode == OPMODE_P25
-                    && state.channel.p25.rxNac != 0)
-                       ? state.channel.p25.rxNac
-                       : state.settings.p25Nac;
-    p25Status_setFilter(nac, !state.settings.p25NoFollow,
+    p25Status_setFilter(p25_chNac(&state.channel), !state.settings.p25NoFollow,
                         state.settings.p25ShowEnc != 0);
     p25Status_setMonitorAll(state.settings.p25MonitorAll != 0);
 }
@@ -2017,12 +2098,6 @@ static void _ui_p25VfoFreqChanged(channel_t *ch)
 static void _ui_changeP25Setting(uint8_t item, int step)
 {
     switch (item) {
-        case P25_S_NAC:
-            state.settings.p25Nac =
-                (uint16_t)((state.settings.p25Nac + 4097 + step) % 4097);
-            if (state.channel.mode == OPMODE_P25)
-                state.channel.p25.rxNac = 0;
-            break;
         case P25_S_FOLLOW:
             state.settings.p25NoFollow = !state.settings.p25NoFollow;
             break;
@@ -2047,22 +2122,6 @@ static void _ui_changeP25Setting(uint8_t item, int step)
             state.settings.p25FollowUu = !state.settings.p25FollowUu;
             return;
 #ifdef CONFIG_P25_TX
-        case P25_S_TX_NAC: {
-            uint16_t nac = p25Tx_nac(state.settings.p25TxNac);
-            state.settings.p25TxNac =
-                (uint16_t)(((nac + 4096 + step) % 4096) + 1);
-            return;
-        }
-        case P25_S_TX_TG: {
-            uint16_t tg = p25Tx_talkgroup(state.settings.p25TxTg);
-            if (step < 0 && tg <= 1)
-                state.settings.p25TxTg = 65535u;
-            else if (step > 0 && tg >= 65535u)
-                state.settings.p25TxTg = 1u;
-            else
-                state.settings.p25TxTg = (uint16_t)(tg + step);
-            return;
-        }
         case P25_S_TX_ID: {
             uint32_t id = p25Tx_radioId(state.settings.p25TxId,
                                         state.settings.dmrTxId);
@@ -2133,19 +2192,16 @@ static bool _ui_p25Keys(kbd_msg_t msg)
         } else if (pk == KEY_STAR) {
             struct p25Status ps;
             p25_getStatus(&ps);
-            uint16_t cur = (state.channel.p25.rxNac != 0)
-                               ? state.channel.p25.rxNac
-                               : state.settings.p25Nac;
-            state.channel.p25.rxNac = 0;
-            if (cur != 0) {
-                state.settings.p25Nac = 0;
+            if (state.channel.p25.rxNac != 0) {
+                state.channel.p25.rxNac = 0;
                 ui_toast("NAC: Any", 1500, UI_TOAST_INFO);
             } else if (ps.nacKnown) {
                 char t[20];
-                state.settings.p25Nac = (uint16_t)((ps.nac & 0x0FFFu) + 1u);
+                state.channel.p25.rxNac = (uint16_t)((ps.nac & 0x0FFFu) + 1u);
                 snprintf(t, sizeof(t), "NAC %03X", (unsigned)(ps.nac & 0x0FFFu));
                 ui_toast(t, 1500, UI_TOAST_INFO);
             }
+            _ui_vfoToSeed();
             _ui_p25ApplySettings();
         }
         if (msg.keys == 0)
@@ -3197,6 +3253,7 @@ static void _ui_fsm_vfoOfMode(void)
 
     state.vfo_channel = state.channel;
     state.vfo_channel.name[0] = '\0';
+    _ui_seedVfo(&state.vfo_channel, mode);
 #ifdef CONFIG_P25
     state.vfo_channel.rx_only =
         (state.vfo_channel.mode == OPMODE_P25
@@ -3262,14 +3319,11 @@ static bool _ui_fsm_toModePlace(uint8_t from, uint8_t to, bool *sync_rtx)
                 }
                 else
                 {
-                    state.channel.mode = OPMODE_P25;
+                    _ui_seedVfo(&state.channel, OPMODE_P25);
                     state.channel.bandwidth = BW_12_5;
                     state.channel.rx_only = 0;
                     state.channel.name[0] = '\0';
                     state.channel.tx_frequency = state.channel.rx_frequency;
-                    state.channel.p25.rxNac = 0;
-                    state.channel.p25.flags = 0;
-                    state.channel.p25.siteIdx = 0xFF;
                 }
                 state.vfo_channel = state.channel;
                 state.ui_screen = MAIN_VFO;
@@ -3288,12 +3342,11 @@ static bool _ui_fsm_toModePlace(uint8_t from, uint8_t to, bool *sync_rtx)
                 }
                 else
                 {
-                    state.channel.mode = OPMODE_YSF;
+                    _ui_seedVfo(&state.channel, OPMODE_YSF);
                     state.channel.bandwidth = BW_12_5;
                     state.channel.rx_only = 0;
                     state.channel.name[0] = '\0';
                     state.channel.tx_frequency = state.channel.rx_frequency;
-                    memset(&state.channel.ysf, 0, sizeof(state.channel.ysf));
                 }
                 state.vfo_channel = state.channel;
                 state.ui_screen = MAIN_VFO;
@@ -3312,7 +3365,7 @@ static bool _ui_fsm_toModePlace(uint8_t from, uint8_t to, bool *sync_rtx)
                 }
                 else
                 {
-                    state.channel.mode = OPMODE_DSTAR;
+                    _ui_seedVfo(&state.channel, OPMODE_DSTAR);
                     state.channel.bandwidth = BW_12_5;
 #ifdef CONFIG_DSTAR_TX
                     state.channel.rx_only = 0;
@@ -3321,7 +3374,6 @@ static bool _ui_fsm_toModePlace(uint8_t from, uint8_t to, bool *sync_rtx)
 #endif
                     state.channel.name[0] = '\0';
                     state.channel.tx_frequency = state.channel.rx_frequency;
-                    memset(&state.channel.dstar, 0, sizeof(state.channel.dstar));
                 }
                 state.vfo_channel = state.channel;
                 state.ui_screen = MAIN_VFO;
@@ -3350,14 +3402,11 @@ static bool _ui_fsm_toModePlace(uint8_t from, uint8_t to, bool *sync_rtx)
             if(to == OPMODE_P25)
             {
                 /* Stay in MAIN_VFO with zero-programming P25 defaults */
-                state.channel.mode = OPMODE_P25;
+                _ui_seedVfo(&state.channel, OPMODE_P25);
                 state.channel.bandwidth = BW_12_5;
                 state.channel.rx_only = 0;
                 state.channel.name[0] = '\0';
                 state.channel.tx_frequency = state.channel.rx_frequency;
-                state.channel.p25.rxNac = 0;
-                state.channel.p25.flags = 0;
-                state.channel.p25.siteIdx = 0xFF;
                 state.vfo_channel = state.channel;
                 _ui_p25ApplySettings();
                 *sync_rtx = true;
@@ -3368,12 +3417,11 @@ static bool _ui_fsm_toModePlace(uint8_t from, uint8_t to, bool *sync_rtx)
             if(to == OPMODE_YSF)
             {
                 /* Stay in MAIN_VFO with zero-programming YSF defaults */
-                state.channel.mode = OPMODE_YSF;
+                _ui_seedVfo(&state.channel, OPMODE_YSF);
                 state.channel.bandwidth = BW_12_5;
                 state.channel.rx_only = 0;
                 state.channel.name[0] = '\0';
                 state.channel.tx_frequency = state.channel.rx_frequency;
-                memset(&state.channel.ysf, 0, sizeof(state.channel.ysf));
                 state.vfo_channel = state.channel;
                 _ui_ysfApplySettings();
                 *sync_rtx = true;
@@ -3384,7 +3432,7 @@ static bool _ui_fsm_toModePlace(uint8_t from, uint8_t to, bool *sync_rtx)
             if(to == OPMODE_DSTAR)
             {
                 /* Stay in MAIN_VFO with zero-programming D-STAR defaults */
-                state.channel.mode = OPMODE_DSTAR;
+                _ui_seedVfo(&state.channel, OPMODE_DSTAR);
                 state.channel.bandwidth = BW_12_5;
 #ifdef CONFIG_DSTAR_TX
                 state.channel.rx_only = 0;
@@ -3393,7 +3441,6 @@ static bool _ui_fsm_toModePlace(uint8_t from, uint8_t to, bool *sync_rtx)
 #endif
                 state.channel.name[0] = '\0';
                 state.channel.tx_frequency = state.channel.rx_frequency;
-                memset(&state.channel.dstar, 0, sizeof(state.channel.dstar));
                 state.vfo_channel = state.channel;
                 *sync_rtx = true;
                 return true;
@@ -3403,6 +3450,7 @@ static bool _ui_fsm_toModePlace(uint8_t from, uint8_t to, bool *sync_rtx)
         }
         state.channel = ch;
         state.channel.name[0] = '\0';
+        _ui_seedVfo(&state.channel, to);
 #ifdef CONFIG_P25
         state.channel.rx_only =
             (state.channel.mode == OPMODE_P25
@@ -3414,14 +3462,7 @@ static bool _ui_fsm_toModePlace(uint8_t from, uint8_t to, bool *sync_rtx)
 #endif
     }
     state.vfo_channel = state.channel;
-#ifdef CONFIG_P25
-    if(state.channel.mode == OPMODE_P25)
-        _ui_p25ApplySettings();
-#endif
-#ifdef CONFIG_YSF
-    if(state.channel.mode == OPMODE_YSF)
-        _ui_ysfApplySettings();
-#endif
+    _ui_applyChannelFilters();
     *sync_rtx = true;
     return true;
 }
@@ -4453,7 +4494,10 @@ static void _ui_spectrumTune(bool *sync_rtx)
     if(ui_state.last_main_state == MAIN_MEM)
     {
         state.channel = state.vfo_channel;
-        state.channel.mode = mode;
+        /* The VFO of another mode: a block of this mode's own */
+        if(state.channel.mode != mode)
+            _ui_seedVfo(&state.channel, mode);
+        _ui_applyChannelFilters();
     }
     else
     {
@@ -4651,11 +4695,12 @@ static void _ui_callHold(const struct uiCall *c)
     if((c->mode == OPMODE_DMR) && (c->dst != 0))
     {
         char t[24];
-        state.settings.dmrTxTg = c->dst;
-        state.settings.dmrTxPrivate = c->group ? 0 : 1;
-        snprintf(t, sizeof(t), "DMR TX %s %lu", c->group ? "TG" : "PC",
-                 (unsigned long)c->dst);
-        ui_toast(t, 2000, UI_TOAST_OK);
+        if(_ui_dmrCall(c->dst, !c->group))
+        {
+            snprintf(t, sizeof(t), "DMR TX %s %lu", c->group ? "TG" : "PC",
+                     (unsigned long)c->dst);
+            ui_toast(t, 2000, UI_TOAST_OK);
+        }
         state.ui_screen = ui_state.last_main_state;
         return;
     }
@@ -4664,9 +4709,17 @@ static void _ui_callHold(const struct uiCall *c)
     if((c->mode == OPMODE_NXDN) && (c->dst != 0))
     {
         char t[24];
-        state.settings.nxdnTxTg = (uint16_t)c->dst;
-        snprintf(t, sizeof(t), "NXDN TX TG %u", (unsigned)c->dst);
-        ui_toast(t, 2000, UI_TOAST_OK);
+        if(state.channel.mode == OPMODE_NXDN)
+        {
+            state.channel.nxdn.txTg = (uint16_t)c->dst;
+            _ui_vfoToSeed();
+            snprintf(t, sizeof(t), "NXDN TX TG %u", (unsigned)c->dst);
+            ui_toast(t, 2000, UI_TOAST_OK);
+        }
+        else
+        {
+            ui_toast("Not on an NXDN channel", 2000, UI_TOAST_WARN);
+        }
         state.ui_screen = ui_state.last_main_state;
         return;
     }
@@ -5653,47 +5706,22 @@ static void _ui_setMode(uint8_t next, bool *sync_rtx,
         return;
     }
     #endif
-    state.channel.mode = next;
+    /* A block of the new mode's own, seeded: nothing of the old one left */
+    if(next != state.channel.mode)
+        _ui_seedVfo(&state.channel, next);
     if(state.ui_screen == MAIN_VFO)
         state.channel.rx_only = 0;
-#ifdef CONFIG_DMR_RX
-    if(next == OPMODE_DMR)
-        _ui_dmrApplySettings();
-#endif
-#ifdef CONFIG_NXDN_RX
-    if(next == OPMODE_NXDN)
-        _ui_nxdnApplySettings();
-#endif
-#ifdef CONFIG_P25
-    if(next == OPMODE_P25)
-    {
+    if((next == OPMODE_P25) || (next == OPMODE_YSF) || (next == OPMODE_DSTAR))
         state.channel.bandwidth = BW_12_5;
-        state.channel.p25.rxNac = 0;
-        state.channel.p25.flags = 0;
-        state.channel.p25.siteIdx = 0xFF;
-        _ui_p25ApplySettings();
-    }
-#endif
-#ifdef CONFIG_YSF
-    if(next == OPMODE_YSF)
-    {
-        state.channel.bandwidth = BW_12_5;
-        memset(&state.channel.ysf, 0, sizeof(state.channel.ysf));
-        _ui_ysfApplySettings();
-    }
-#endif
 #ifdef CONFIG_DSTAR
     if(next == OPMODE_DSTAR)
-    {
-        state.channel.bandwidth = BW_12_5;
 #ifdef CONFIG_DSTAR_TX
         state.channel.rx_only = 0;
 #else
         state.channel.rx_only = 1;
 #endif
-        memset(&state.channel.dstar, 0, sizeof(state.channel.dstar));
-    }
 #endif
+    _ui_applyChannelFilters();
     *sync_rtx = true;
     vp_announceRadioMode(state.channel.mode, queueFlags);
 }
@@ -5807,6 +5835,9 @@ static void _ui_takeSettingsChange(bool *sync_rtx)
     if(!standby)
         display_setBacklightLevel(dimmed ? _ui_dimLevel()
                                          : state.settings.brightness);
+    /* Routing set from the PC is the VFO's (kept equal to it otherwise) */
+    if(_ui_onVfo())
+        _ui_seedRouting(&state.channel);
 #ifdef CONFIG_DMR_RX
     _ui_dmrApplySettings();
 #endif
@@ -6231,7 +6262,7 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
 #ifdef CONFIG_DMR_RX
             // DMR: the timeslot shown (both, then TS1, TS2), as #
             else if(state.channel.mode == OPMODE_DMR)
-                _ui_changeDmrSetting(DMR_TIMESLOT, 1);
+                _ui_dmrStepSlot();
 #endif
             break;
         case 5:
@@ -6613,6 +6644,10 @@ void ui_init()
 #ifdef UI_MEMORY_BY_MODE
     _ui_checkStartChannel();
 #endif
+    /* The VFO's routing is kept in the settings (and a VFO stored by
+     * earlier firmware followed them); a memory channel keeps its own */
+    if(_ui_onVfo())
+        _ui_seedRouting(&state.channel);
 #ifdef CONFIG_DMR_RX
     _ui_dmrApplySettings();
 #endif
@@ -6794,6 +6829,7 @@ static uint8_t _ui_cheditBuildFields(uint8_t out[14])
             out[n++] = CHEDIT_F_DMR_CC;
             out[n++] = CHEDIT_F_DMR_SLOT;
             out[n++] = CHEDIT_F_DMR_TX_TG;
+            out[n++] = CHEDIT_F_DMR_CALL;
             break;
         case OPMODE_NXDN:
             out[n++] = CHEDIT_F_NXDN_RAN;
@@ -6827,6 +6863,35 @@ uint8_t _ui_cheditFormField(uint8_t row)
     uint8_t fields[14];
     uint8_t n = _ui_cheditBuildFields(fields);
     return (row < n) ? fields[row] : CHEDIT_F_SAVE;
+}
+
+/** The actions on the slot chosen: Edit VFO from the VFO only */
+static uint8_t _ui_cheditBuildActions(uint8_t out[CHEDIT_ACT_NUM])
+{
+    uint8_t n = 0;
+    out[n++] = CHEDIT_ACT_EDIT;
+    out[n++] = CHEDIT_ACT_SAVE_VFO;
+    if(memch_used(ui_state.chedit_slot))
+    {
+        out[n++] = CHEDIT_ACT_GOTO;
+        out[n++] = CHEDIT_ACT_DELETE;
+    }
+    if(ui_state.last_main_state == MAIN_VFO)
+        out[n++] = CHEDIT_ACT_EDIT_VFO;
+    return n;
+}
+
+uint8_t _ui_cheditActionCount(void)
+{
+    uint8_t actions[CHEDIT_ACT_NUM];
+    return _ui_cheditBuildActions(actions);
+}
+
+uint8_t _ui_cheditActionAt(uint8_t row)
+{
+    uint8_t actions[CHEDIT_ACT_NUM];
+    uint8_t n = _ui_cheditBuildActions(actions);
+    return (row < n) ? actions[row] : CHEDIT_ACT_NUM;
 }
 
 static void _ui_cheditSetStatus(const char *msg, int slot, uint8_t kind)
@@ -6893,19 +6958,11 @@ static void _ui_cheditStepField(uint8_t field, int step)
                 ui_chedit_ch.txDcs = 0;
                 ui_chedit_ch.rxDcsInv = 0;
                 ui_chedit_ch.txDcsInv = 0;
-                memset(&ui_chedit_ch.m17, 0, sizeof(ui_chedit_ch.m17));
-                if(next == OPMODE_DMR)
-                {
-                    ui_chedit_ch.dmr.rxColorCode = 1;
-                    ui_chedit_ch.dmr.txColorCode = 1;
-                    ui_chedit_ch.dmr.dmr_timeslot = 1;
-                }
-                else if(next == OPMODE_P25)
-                {
-                    ui_chedit_ch.p25.rxNac = 0;
-                    ui_chedit_ch.p25.flags = 0;
+                /* The whole union: unset routing is the default */
+                memset(&ui_chedit_ch.fm, 0,
+                       sizeof(ui_chedit_ch) - offsetof(channel_t, fm));
+                if(next == OPMODE_P25)
                     ui_chedit_ch.p25.siteIdx = 0xFF;
-                }
             }
             break;
         }
@@ -6934,17 +6991,27 @@ static void _ui_cheditStepField(uint8_t field, int step)
             break;
         case CHEDIT_F_DMR_CC:
         {
-            uint8_t cc = (uint8_t)((ui_chedit_ch.dmr.rxColorCode + 16 + step) % 16);
-            ui_chedit_ch.dmr.rxColorCode = cc;
-            ui_chedit_ch.dmr.txColorCode = cc;
-            ui_chedit_ch.dmr.txFlags |= DMR_CH_CC_SET;
+            /* Any, then CC 0 to 15 */
+            uint8_t cc = (uint8_t)((dmr_chRxCc(&ui_chedit_ch) + 17 + step) % 17);
+            ui_chedit_ch.dmr.rxColorCode = (cc != 0) ? cc - 1 : 0;
+            ui_chedit_ch.dmr.txColorCode = ui_chedit_ch.dmr.rxColorCode;
+            if(cc != 0)
+                ui_chedit_ch.dmr.txFlags |= DMR_CH_CC_SET;
+            else
+                ui_chedit_ch.dmr.txFlags &= (uint8_t)~DMR_CH_CC_SET;
             break;
         }
         case CHEDIT_F_DMR_SLOT:
-            ui_chedit_ch.dmr.dmr_timeslot =
-                (ui_chedit_ch.dmr.dmr_timeslot == 2) ? 1 : 2;
-            ui_chedit_ch.dmr.txFlags |= DMR_CH_TS_SET;
+        {
+            /* Both, then TS1, TS2 */
+            uint8_t ts = (uint8_t)((dmr_chSlot(&ui_chedit_ch) + 3 + step) % 3);
+            ui_chedit_ch.dmr.dmr_timeslot = ts;
+            if(ts != 0)
+                ui_chedit_ch.dmr.txFlags |= DMR_CH_TS_SET;
+            else
+                ui_chedit_ch.dmr.txFlags &= (uint8_t)~DMR_CH_TS_SET;
             break;
+        }
         case CHEDIT_F_DMR_TX_TG:
         {
             uint32_t tg = ui_chedit_ch.dmr.txTg;
@@ -6957,22 +7024,20 @@ static void _ui_cheditStepField(uint8_t field, int step)
             ui_chedit_ch.dmr.txTg = tg & 0xFFFFFFu;
             break;
         }
+        case CHEDIT_F_DMR_CALL:
+            ui_chedit_ch.dmr.txFlags ^= DMR_CH_PRIVATE;
+            break;
         case CHEDIT_F_NXDN_RAN:
             ui_chedit_ch.nxdn.ran =
                 (uint8_t)((ui_chedit_ch.nxdn.ran + 65 + step) % 65);
             break;
+        /* Default (0), then 1 to 65535, around */
         case CHEDIT_F_NXDN_TX_TG:
-        {
-            uint32_t tg = ui_chedit_ch.nxdn.txTg;
-            if((step < 0) && (tg == 0))
-                tg = 65535u;
-            else if((step > 0) && (tg >= 65535u))
-                tg = 0;
-            else
-                tg = (uint32_t)((int32_t)tg + step);
-            ui_chedit_ch.nxdn.txTg = (uint16_t)tg;
+            ui_chedit_ch.nxdn.txTg = (uint16_t)(ui_chedit_ch.nxdn.txTg + step);
             break;
-        }
+        case CHEDIT_F_P25_TX_TG:
+            ui_chedit_ch.p25.txTg = (uint16_t)(ui_chedit_ch.p25.txTg + step);
+            break;
         case CHEDIT_F_P25_NAC:
         {
             static const uint16_t nacs[] = {
@@ -7096,7 +7161,7 @@ static void _ui_cheditActionKeys(kbd_msg_t msg, bool *sync_rtx)
         return;
     uint8_t slot = ui_state.chedit_slot;
     bool used = memch_used(slot);
-    uint8_t count = used ? CHEDIT_ACT_NUM : 2;
+    uint8_t count = _ui_cheditActionCount();
 
     if(msg.keys & (KEY_UP | KNOB_LEFT))
     {
@@ -7121,10 +7186,18 @@ static void _ui_cheditActionKeys(kbd_msg_t msg, bool *sync_rtx)
     }
     else if(msg.keys & KEY_ENTER)
     {
-        switch(ui_state.chedit_action)
+        uint8_t action = _ui_cheditActionAt(ui_state.chedit_action);
+        switch(action)
         {
             case CHEDIT_ACT_EDIT:
-                if(!memch_read(slot, &ui_chedit_ch))
+            case CHEDIT_ACT_EDIT_VFO:
+                /* Same form; only the load and the save differ */
+                ui_state.chedit_vfo = (action == CHEDIT_ACT_EDIT_VFO);
+                if(ui_state.chedit_vfo)
+                {
+                    ui_chedit_ch = state.channel;
+                }
+                else if(!memch_read(slot, &ui_chedit_ch))
                 {
                     ui_chedit_ch = state.channel;
                     if(ui_chedit_ch.name[0] == '\0')
@@ -7247,7 +7320,7 @@ static void _ui_cheditActionKeys(kbd_msg_t msg, bool *sync_rtx)
     }
 }
 
-static void _ui_cheditFormKeys(kbd_msg_t msg)
+static void _ui_cheditFormKeys(kbd_msg_t msg, bool *sync_rtx)
 {
     uint8_t slot = ui_state.chedit_slot;
 
@@ -7345,10 +7418,12 @@ static void _ui_cheditFormKeys(kbd_msg_t msg)
         if(input_isNumberPressed(msg)
            && (field == CHEDIT_F_DMR_TX_TG || field == CHEDIT_F_NXDN_TX_TG
                || field == CHEDIT_F_NXDN_RAN || field == CHEDIT_F_YSF_DGID
-               || field == CHEDIT_F_YSF_TX_DGID))
+               || field == CHEDIT_F_YSF_TX_DGID
+               || field == CHEDIT_F_P25_TX_TG))
         {
             uint32_t maxV = (field == CHEDIT_F_DMR_TX_TG) ? 16777215u
-                          : (field == CHEDIT_F_NXDN_TX_TG) ? 65535u
+                          : (field == CHEDIT_F_NXDN_TX_TG
+                             || field == CHEDIT_F_P25_TX_TG) ? 65535u
                           : (field == CHEDIT_F_NXDN_RAN) ? 63u
                                                          : 99u;
             uint32_t d = input_getPressedNumber(msg);
@@ -7364,6 +7439,8 @@ static void _ui_cheditFormKeys(kbd_msg_t msg)
                 ui_chedit_ch.dmr.txTg = cur & 0xFFFFFFu;
             else if(field == CHEDIT_F_NXDN_TX_TG)
                 ui_chedit_ch.nxdn.txTg = (uint16_t)cur;
+            else if(field == CHEDIT_F_P25_TX_TG)
+                ui_chedit_ch.p25.txTg = (uint16_t)cur;
             else if(field == CHEDIT_F_NXDN_RAN)
                 ui_chedit_ch.nxdn.ran = (uint8_t)(cur + 1u);
             else if(field == CHEDIT_F_YSF_DGID)
@@ -7408,6 +7485,10 @@ static void _ui_cheditFormKeys(kbd_msg_t msg)
         {
             ui_chedit_ch.rx_only = ui_chedit_ch.rx_only ? 0 : 1;
         }
+        else if(field == CHEDIT_F_DMR_CALL)
+        {
+            ui_chedit_ch.dmr.txFlags ^= DMR_CH_PRIVATE;
+        }
         else if(field == CHEDIT_F_SAVE)
         {
             if(!_ui_freq_check_limits(ui_chedit_ch.rx_frequency))
@@ -7426,6 +7507,26 @@ static void _ui_cheditFormKeys(kbd_msg_t msg)
                 ui_toast("TX out of band", 2000, UI_TOAST_ERR);
                 return;
             }
+            if(ui_state.chedit_vfo)
+            {
+                /* Edit VFO: its own block, in use at once, no slot */
+                state.channel = ui_chedit_ch;
+                state.vfo_channel = state.channel;
+#ifdef UI_MEMORY_BY_MODE
+                if(state.channel.mode < ARRAY_SIZE(vfoOfMode))
+                {
+                    vfoOfMode[state.channel.mode] = state.channel;
+                    vfoOfModeSet[state.channel.mode] = true;
+                }
+#endif
+                _ui_vfoToSeed();
+                _ui_applyChannelFilters();
+                *sync_rtx = true;
+                _ui_cheditSetStatus("VFO saved", -1, UI_TOAST_OK);
+                state.ui_screen = CHEDIT_LIST;
+                return;
+            }
+            bool wasUsed = memch_used(slot);
 #ifdef CONFIG_CHEDITS
             chedits_cancelSaved(slot);
             editedIndex = -1;
@@ -7434,6 +7535,19 @@ static void _ui_cheditFormKeys(kbd_msg_t msg)
             {
                 _ui_channelCacheInvalidate();
                 _ui_cheditSetStatus("Saved", (int)slot, UI_TOAST_OK);
+                /* The memory channel in use: loaded again, as saved */
+                if(wasUsed && (ui_state.last_main_state == MAIN_MEM))
+                {
+                    int idx = 0;
+#ifdef CONFIG_CHLIST
+                    idx = (int)chlist_channelCount();
+#endif
+                    for(uint8_t s = 0; s < slot; s++)
+                        if(memch_used(s))
+                            idx++;
+                    if(state.channel_index == idx)
+                        _ui_fsm_loadChannel((int16_t)idx, sync_rtx);
+                }
             }
             else
                 _ui_cheditSetStatus("Write failed", -1, UI_TOAST_ERR);
@@ -7675,10 +7789,6 @@ static bool _ui_menuNumberRange(uint32_t *min, uint32_t *max, bool *zero)
         case SETTINGS_DMR:
             switch (ui_state.menu_selected)
             {
-                case DMR_TX_CC:
-                    *max = 15;
-                    return true;
-                case DMR_TX_TG:
                 case DMR_TX_ID:
                     *min = 1;
                     *max = DMR_TX_ID_MAX;
@@ -7691,14 +7801,7 @@ static bool _ui_menuNumberRange(uint32_t *min, uint32_t *max, bool *zero)
         case SETTINGS_NXDN:
             switch (ui_state.menu_selected)
             {
-                case NXDN_RAN:
-                    *max = 63;
-                    return true;
 #ifdef CONFIG_NXDN_TX
-                case NXDN_TX_RAN:
-                    *max = 63;
-                    return true;
-                case NXDN_TX_TG:
                 case NXDN_TX_ID:
                     *min = 1;
                     *max = 65535;
@@ -7713,10 +7816,6 @@ static bool _ui_menuNumberRange(uint32_t *min, uint32_t *max, bool *zero)
             switch (ui_state.menu_selected)
             {
 #ifdef CONFIG_P25_TX
-                case P25_S_TX_TG:
-                    *min = 1;
-                    *max = 65535;
-                    return true;
                 case P25_S_TX_ID:
                     *min = 1;
                     *max = 16777215;
@@ -7813,12 +7912,6 @@ static void _ui_menuNumberSet(uint32_t value, bool *sync_rtx)
         case SETTINGS_DMR:
             switch (ui_state.menu_selected)
             {
-                case DMR_TX_CC:
-                    state.settings.dmrTxCc = (uint8_t)(value + 1);
-                    break;
-                case DMR_TX_TG:
-                    state.settings.dmrTxTg = value;
-                    break;
                 case DMR_TX_ID:
                     state.settings.dmrTxId = value;
                     break;
@@ -7832,17 +7925,7 @@ static void _ui_menuNumberSet(uint32_t value, bool *sync_rtx)
         case SETTINGS_NXDN:
             switch (ui_state.menu_selected)
             {
-                case NXDN_RAN:
-                    state.settings.nxdnRan = (uint8_t)(value + 1);
-                    _ui_nxdnApplySettings();
-                    break;
 #ifdef CONFIG_NXDN_TX
-                case NXDN_TX_RAN:
-                    state.settings.nxdnTxRan = (uint8_t)(value + 1);
-                    break;
-                case NXDN_TX_TG:
-                    state.settings.nxdnTxTg = (uint16_t)value;
-                    break;
                 case NXDN_TX_ID:
                     state.settings.nxdnTxId = (uint16_t)value;
                     break;
@@ -7858,9 +7941,6 @@ static void _ui_menuNumberSet(uint32_t value, bool *sync_rtx)
             switch (ui_state.menu_selected)
             {
 #ifdef CONFIG_P25_TX
-                case P25_S_TX_TG:
-                    state.settings.p25TxTg = (uint16_t)value;
-                    break;
                 case P25_S_TX_ID:
                     state.settings.p25TxId = value;
                     break;
@@ -8703,22 +8783,7 @@ void ui_updateFSM(bool *sync_rtx)
                         // Restore VFO channel
                         state.channel = state.vfo_channel;
                         state.reverse = false;
-#ifdef CONFIG_DMR_RX
-                        if(state.channel.mode == OPMODE_DMR)
-                            _ui_dmrApplySettings();
-#endif
-#ifdef CONFIG_NXDN_RX
-                        if(state.channel.mode == OPMODE_NXDN)
-                            _ui_nxdnApplySettings();
-#endif
-#ifdef CONFIG_P25
-                        if(state.channel.mode == OPMODE_P25)
-                            _ui_p25ApplySettings();
-#endif
-#ifdef CONFIG_YSF
-                        if(state.channel.mode == OPMODE_YSF)
-                            _ui_ysfApplySettings();
-#endif
+                        _ui_applyChannelFilters();
                         // Update RTX configuration
                         *sync_rtx = true;
                         // Switch to VFO screen
@@ -9602,7 +9667,7 @@ void ui_updateFSM(bool *sync_rtx)
                 _ui_cheditActionKeys(msg, sync_rtx);
                 break;
             case CHEDIT_FORM:
-                _ui_cheditFormKeys(msg);
+                _ui_cheditFormKeys(msg, sync_rtx);
                 break;
             #endif
             #ifdef CONFIG_FAST_COPY
@@ -9952,13 +10017,14 @@ void ui_updateFSM(bool *sync_rtx)
                         {
                             char t[24];
                             bool priv = ((flags & (uint8_t)(CHLIST_DMR_PRIVATE >> 24)) != 0);
-                            state.settings.dmrTxTg = id;
-                            state.settings.dmrTxPrivate = priv ? 1 : 0;
-                            *sync_rtx = true;
-                            snprintf(t, sizeof(t), "%s %lu",
-                                     priv ? "PC" : "TG", (unsigned long)id);
-                            ui_toast(t, 1500, UI_TOAST_OK);
-                            _ui_menuBack(ui_state.last_main_state);
+                            if(_ui_dmrCall(id, priv))
+                            {
+                                *sync_rtx = true;
+                                snprintf(t, sizeof(t), "%s %lu",
+                                         priv ? "PC" : "TG", (unsigned long)id);
+                                ui_toast(t, 1500, UI_TOAST_OK);
+                                _ui_menuBack(ui_state.last_main_state);
+                            }
                         }
                     }
 #endif
@@ -10941,7 +11007,6 @@ void ui_updateFSM(bool *sync_rtx)
                            || (ui_state.menu_selected == DMR_HIDE_ENC)
 #ifdef CONFIG_DMR_TX
                            || (ui_state.menu_selected == DMR_TX_CC_FOLLOW)
-                           || (ui_state.menu_selected == DMR_TX_TYPE)
 #endif
 #ifdef CONFIG_TETRA_CALLREC
                            || (ui_state.menu_selected == DMR_SAVE_CALLS)
@@ -10995,72 +11060,9 @@ void ui_updateFSM(bool *sync_rtx)
                 break;
 #endif
 #ifdef CONFIG_P25
-            // P25 settings: Enter opens hex input for NAC / TX NAC, toggles
-            // booleans / clears lockouts, or edits multi-valued items
+            // P25 settings: Enter toggles booleans / clears lockouts, or
+            // edits multi-valued items
             case SETTINGS_P25:
-                if(ui_state.edit_mode &&
-                   (ui_state.menu_selected == P25_S_NAC
-#ifdef CONFIG_P25_TX
-                    || ui_state.menu_selected == P25_S_TX_NAC
-#endif
-                   ))
-                {
-                    if(msg.keys & KEY_ENTER)
-                    {
-                        _ui_textInputConfirm(ui_state.new_callsign);
-                        if(strcmp(ui_state.new_callsign, "_") == 0)
-                            ui_state.new_callsign[0] = '\0';
-                        if(ui_state.new_callsign[0] == '\0')
-                        {
-                            if(ui_state.menu_selected == P25_S_NAC)
-                            {
-                                state.settings.p25Nac = 0;
-                                if(state.channel.mode == OPMODE_P25)
-                                    state.channel.p25.rxNac = 0;
-                                _ui_p25ApplySettings();
-                            }
-                        }
-                        else
-                        {
-                            char *endp = NULL;
-                            unsigned long v =
-                                strtoul(ui_state.new_callsign, &endp, 16);
-                            if(endp != ui_state.new_callsign && *endp == '\0'
-                               && v <= 0x0FFFu)
-                            {
-                                if(ui_state.menu_selected == P25_S_NAC)
-                                {
-                                    state.settings.p25Nac = (uint16_t)(v + 1u);
-                                    if(state.channel.mode == OPMODE_P25)
-                                        state.channel.p25.rxNac = 0;
-                                    _ui_p25ApplySettings();
-                                }
-#ifdef CONFIG_P25_TX
-                                else
-                                {
-                                    state.settings.p25TxNac =
-                                        (uint16_t)(v + 1u);
-                                }
-#endif
-                            }
-                        }
-                        ui_state.edit_mode = false;
-                        *sync_rtx = true;
-                    }
-                    else if(msg.keys & KEY_ESC)
-                    {
-                        ui_state.edit_mode = false;
-                    }
-                    else if(msg.keys & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT))
-                    {
-                        _ui_textInputDel(ui_state.new_callsign);
-                    }
-                    else if(input_isCharPressed(msg))
-                    {
-                        _ui_textInputKeypadEx(ui_state.new_callsign, 3, msg, 2u);
-                    }
-                    break;
-                }
                 if(ui_state.edit_mode &&
                    (msg.keys & (KEY_UP | KEY_DOWN | KNOB_LEFT | KNOB_RIGHT |
                                 KEY_LEFT | KEY_RIGHT)))
@@ -11088,19 +11090,7 @@ void ui_updateFSM(bool *sync_rtx)
                         *sync_rtx = true;
                     }
                     else
-                    {
                         ui_state.edit_mode = !ui_state.edit_mode;
-                        if(ui_state.edit_mode &&
-                           (ui_state.menu_selected == P25_S_NAC
-#ifdef CONFIG_P25_TX
-                            || ui_state.menu_selected == P25_S_TX_NAC
-#endif
-                           ))
-                        {
-                            _ui_textInputReset(ui_state.new_callsign,
-                                               sizeof(ui_state.new_callsign));
-                        }
-                    }
                 }
                 else if(msg.keys & KEY_ESC)
                     _ui_menuBack(MENU_SETTINGS);

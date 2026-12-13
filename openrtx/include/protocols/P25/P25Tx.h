@@ -45,28 +45,45 @@ static inline uint16_t p25Tx_nac(uint16_t setting)
     return (setting == 0u) ? 0x293u : (uint16_t)((setting - 1u) & 0x0FFFu);
 }
 
-/**
- * Effective TX NAC: prefer a P25 channel's non-wildcard rxNac ($F7E/$F7F
- * ignored), else fall back to settings TX NAC (ignoring $F7E/$F7F -> 0x293).
+/*
+ * The routing in use comes from the channel alone (the VFO has a block of
+ * its own, seeded from the settings): a field left unset is the built-in
+ * default, never a setting.
  */
-static inline uint16_t p25Tx_effectiveNac(const channel_t *ch,
-                                          uint16_t settingNac)
+
+/** RX NAC filter of a channel: 0 = Any, else NAC + 1 */
+static inline uint16_t p25_chNac(const channel_t *ch)
 {
-    if (ch != NULL && ch->mode == OPMODE_P25 && ch->p25.rxNac != 0u) {
-        uint16_t chNac = (uint16_t)((ch->p25.rxNac - 1u) & 0x0FFFu);
+    return (ch != NULL && ch->mode == OPMODE_P25) ? ch->p25.rxNac : 0u;
+}
+
+/**
+ * Effective TX NAC: a P25 channel's non-wildcard rxNac ($F7E/$F7F
+ * ignored), else the default 0x293.
+ */
+static inline uint16_t p25Tx_effectiveNac(const channel_t *ch)
+{
+    uint16_t nac = p25_chNac(ch);
+    if (nac != 0u) {
+        uint16_t chNac = (uint16_t)((nac - 1u) & 0x0FFFu);
         if (chNac != 0xF7Eu && chNac != 0xF7Fu)
             return chNac;
     }
-    uint16_t nac = p25Tx_nac(settingNac);
-    if (nac == 0xF7Eu || nac == 0xF7Fu)
-        return 0x293u;
-    return nac;
+    return 0x293u;
 }
 
 /** TX talkgroup from setting (0 -> default 10, Pi-Star parrot) */
 static inline uint16_t p25Tx_talkgroup(uint16_t setting)
 {
     return (setting == 0u) ? 10u : setting;
+}
+
+/** TX talkgroup of a channel (unset: the default) */
+static inline uint16_t p25Tx_chTalkgroup(const channel_t *ch)
+{
+    return p25Tx_talkgroup((ch != NULL && ch->mode == OPMODE_P25)
+                               ? ch->p25.txTg
+                               : 0u);
 }
 
 /** TX 24-bit Radio ID from P25/DMR settings (fallback to 1) */

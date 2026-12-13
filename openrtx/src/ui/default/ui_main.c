@@ -16,6 +16,9 @@
 #include "core/utils.h"
 #include "ui/utils.h"
 #include "rtx/rtx.h"
+/* Their channel routing getters, in every build */
+#include "protocols/NXDN/NxdnTx.h"
+#include "protocols/P25/P25Tx.h"
 #ifdef CONFIG_CHLIST
 #include "core/chlist.h"
 #endif
@@ -2531,9 +2534,7 @@ void _ui_drawMainTop(ui_state_t * ui_state)
 #endif
 #ifdef CONFIG_NXDN_RX
     if (last_state.channel.mode == OPMODE_NXDN) {
-        uint8_t effRan = (last_state.channel.nxdn.ran != 0)
-                             ? last_state.channel.nxdn.ran
-                             : last_state.settings.nxdnRan;
+        uint8_t effRan = nxdn_chRan(&last_state.channel);
         if (effRan != 0) {
             char nxdnTop[16];
             snprintf(nxdnTop, sizeof(nxdnTop), "RAN %u",
@@ -2555,9 +2556,7 @@ void _ui_drawMainTop(ui_state_t * ui_state)
         char p25Top[28] = "";
         color_t p25Col = { 110, 220, 110, 255 };
         uint16_t held = p25Status_heldTg();
-        uint16_t effNac = (last_state.channel.p25.rxNac != 0)
-                              ? last_state.channel.p25.rxNac
-                              : last_state.settings.p25Nac;
+        uint16_t effNac = p25_chNac(&last_state.channel);
         if (held != 0) {
             const char *alias = NULL;
 #ifdef CONFIG_CHLIST

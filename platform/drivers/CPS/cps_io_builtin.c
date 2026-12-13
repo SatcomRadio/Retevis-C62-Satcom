@@ -151,7 +151,7 @@ int cps_readChannel(channel_t *channel, uint16_t pos)
         if ((c.reserved & 0x80u) != 0u)
             channel->dmr.txFlags |= DMR_CH_PRIVATE;
     } else if (c.mode == OPMODE_NXDN) {
-        channel->nxdn.ran = c.rxTone;
+        channel->nxdn.ran = (c.rxTone <= 64u) ? c.rxTone : 0u;
         channel->nxdn.txTg = (uint16_t)c.txTone | ((uint16_t)c.toneFlags << 8);
         channel->nxdn.lcn = (uint16_t)c.reserved | ((uint16_t)c.extra << 8);
     } else if (c.mode == OPMODE_P25) {

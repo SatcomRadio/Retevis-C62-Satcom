@@ -333,12 +333,9 @@ enum settingsFMItems
 #ifdef CONFIG_NXDN_RX
 enum settingsNxdnItems
 {
-    NXDN_RAN = 0,
-    NXDN_FOLLOW,
+    NXDN_FOLLOW = 0,
     NXDN_ENCRYPTED,
 #ifdef CONFIG_NXDN_TX
-    NXDN_TX_RAN,
-    NXDN_TX_TG,
     NXDN_TX_ID,
     NXDN_ADMIT,
 #endif
@@ -351,15 +348,10 @@ enum settingsNxdnItems
 #ifdef CONFIG_DMR_RX
 enum settingsDmrItems
 {
-    DMR_TIMESLOT = 0,
-    DMR_COLOUR_CODE,
-    DMR_TG_FILTER,
+    DMR_TG_FILTER = 0,
     DMR_HIDE_ENC,
 #ifdef CONFIG_DMR_TX
-    DMR_TX_CC,
     DMR_TX_CC_FOLLOW,
-    DMR_TX_TG,
-    DMR_TX_TYPE,
     DMR_TX_ID,
     DMR_ADMIT,
 #endif
@@ -372,8 +364,7 @@ enum settingsDmrItems
 #ifdef CONFIG_P25
 enum settingsP25Items
 {
-    P25_S_NAC = 0,
-    P25_S_FOLLOW,
+    P25_S_FOLLOW = 0,
     P25_S_ENC,
     P25_S_TG_LIST,
     P25_S_CLEAR_LO,
@@ -381,8 +372,6 @@ enum settingsP25Items
     P25_S_EMERG,
     P25_S_PRIV,
 #ifdef CONFIG_P25_TX
-    P25_S_TX_NAC,
-    P25_S_TX_TG,
     P25_S_TX_ID,
 #endif
 };
@@ -441,6 +430,7 @@ enum cheditActions
     CHEDIT_ACT_SAVE_VFO,
     CHEDIT_ACT_GOTO,
     CHEDIT_ACT_DELETE,
+    CHEDIT_ACT_EDIT_VFO,          // The VFO's own block, on MAIN_VFO only
     CHEDIT_ACT_NUM
 };
 
@@ -459,9 +449,11 @@ enum cheditField
     CHEDIT_F_DMR_CC,
     CHEDIT_F_DMR_SLOT,
     CHEDIT_F_DMR_TX_TG,
+    CHEDIT_F_DMR_CALL,
     CHEDIT_F_NXDN_RAN,
     CHEDIT_F_NXDN_TX_TG,
     CHEDIT_F_P25_NAC,
+    CHEDIT_F_P25_TX_TG,
     CHEDIT_F_YSF_DGID,
     CHEDIT_F_YSF_TX_DGID,
     CHEDIT_F_M17_CAN,
@@ -571,6 +563,7 @@ typedef struct ui_state_t
     bool chedit_overwrite_armed;
     bool chedit_naming;
     bool chedit_hex_edit;
+    bool chedit_vfo;              // CHEDIT_FORM edits the VFO, not a slot
     uint16_t chedit_jump;
     uint8_t chedit_jump_digits;
     long long chedit_jump_tick;
@@ -848,6 +841,8 @@ extern const uint8_t settings_dstar_num;
 extern channel_t ui_chedit_ch;
 uint8_t _ui_cheditFormCount(void);
 uint8_t _ui_cheditFormField(uint8_t row);
+uint8_t _ui_cheditActionCount(void);
+uint8_t _ui_cheditActionAt(uint8_t row);
 #endif
 void _ui_freqTyped(char *buf, const ui_state_t *ui);
 void _ui_channelCacheInvalidate(void);
