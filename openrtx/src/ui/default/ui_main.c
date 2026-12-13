@@ -33,6 +33,7 @@
 #endif
 #ifdef CONFIG_YSF
 #include "protocols/YSF/YsfStatus.h"
+#include "protocols/YSF/YsfTx.h"
 #endif
 
 /* Room left on the top bar between its left part (status, lock) and its
@@ -2593,9 +2594,7 @@ void _ui_drawMainTop(ui_state_t * ui_state)
 #endif
 #ifdef CONFIG_YSF
     if (last_state.channel.mode == OPMODE_YSF) {
-        uint8_t effDg = (last_state.channel.ysf.rxDgId != 0)
-                            ? last_state.channel.ysf.rxDgId
-                            : last_state.settings.ysfDgId;
+        uint8_t effDg = ysfRx_effectiveDgId(&last_state.channel);
         if (effDg != 0 && effDg <= 99u) {
             char ysfTop[16];
             color_t ysfCol = { 110, 220, 110, 255 };

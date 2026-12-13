@@ -825,7 +825,10 @@ int _ui_getM17ValueName(char *buf, uint8_t max_len, uint8_t index)
         break;
 
         case M17_CAN:
-            sniprintf(buf, max_len, "%d", last_state.settings.m17_can);
+            sniprintf(buf, max_len, "%d",
+                      (last_state.channel.mode == OPMODE_M17)
+                          ? last_state.channel.m17.rxCan
+                          : last_state.settings.m17_can);
             break;
         case M17_CAN_RX:
             sniprintf(buf, max_len, "%s", (last_state.settings.m17_can_rx) ?
@@ -2480,7 +2483,7 @@ void _ui_drawSettingsP25(ui_state_t *ui_state)
 }
 #endif
 
-#ifdef CONFIG_YSF
+#ifdef CONFIG_YSF_TX
 static int _ui_getYsfEntryName(char *buf, uint8_t max_len, uint8_t index)
 {
     if (index >= settings_ysf_num)
@@ -2494,18 +2497,6 @@ static int _ui_getYsfValueName(char *buf, uint8_t max_len, uint8_t index)
     if (index >= settings_ysf_num)
         return -1;
     switch (index) {
-        case S_YSF_DGID:
-            if (last_state.settings.ysfDgId == 0)
-                sniprintf(buf, max_len, "Any");
-            else
-                sniprintf(buf, max_len, "%02u",
-                          (unsigned)last_state.settings.ysfDgId);
-            break;
-#ifdef CONFIG_YSF_TX
-        case S_YSF_TX_DGID:
-            sniprintf(buf, max_len, "%02u",
-                      (unsigned)ysfTx_dgId(last_state.settings.ysfTxDgId));
-            break;
         case S_YSF_CALLSIGN:
             sniprintf(buf, max_len, "%s",
                       last_state.settings.callsign[0] != '\0'
@@ -2518,7 +2509,6 @@ static int _ui_getYsfValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s", rid);
             break;
         }
-#endif
         default:
             break;
     }
@@ -2530,7 +2520,6 @@ void _ui_drawSettingsYsf(ui_state_t *ui_state)
     gfx_clearScreen();
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
               color_white, "YSF");
-#ifdef CONFIG_YSF_TX
     if (ui_state->edit_mode
         && (ui_state->menu_selected == S_YSF_CALLSIGN
             || ui_state->menu_selected == S_YSF_RADIO_ID)) {
@@ -2551,7 +2540,6 @@ void _ui_drawSettingsYsf(ui_state_t *ui_state)
                       TEXT_ALIGN_CENTER, color_white, ui_state->new_callsign);
         return;
     }
-#endif
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getYsfEntryName, _ui_getYsfValueName);
 }
@@ -3071,7 +3059,7 @@ static int _ui_cheditFormValue(char *buf, uint8_t max_len, uint8_t index)
             break;
         case CHEDIT_F_YSF_TX_DGID:
             if (ui_chedit_ch.ysf.txDgId == 0)
-                sniprintf(buf, max_len, "Default");
+                sniprintf(buf, max_len, "00");
             else
                 sniprintf(buf, max_len, "%02u",
                           (unsigned)(ui_chedit_ch.ysf.txDgId - 1u));

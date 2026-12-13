@@ -84,6 +84,14 @@ uint8_t ui_modesBuiltIn(uint8_t *modes, uint8_t max);
 void ui_settingsChanged(void);
 
 /**
+ * \brief Whether the radio is in VFO mode (not on a memory channel), also
+ * while a menu is open over the main screen. In VFO mode the per-mode
+ * routing values written to state.channel also go to the settings, the seed
+ * of a new VFO block.
+ */
+bool ui_vfoMode(void);
+
+/**
  * \brief Whether Dual-Watch is currently peeking/holding its priority
  * frequency (read by threads.c to override RX frequency read-only without
  * mutating state.channel).

@@ -34,6 +34,9 @@
 #ifdef CONFIG_TETRA_CALLREC
 #include "protocols/TETRA/TetraCallRec.h"
 #endif
+#ifdef CONFIG_APRS
+#include "core/aprs.h"
+#endif
 #include "pclink_c62.h"
 
 enum kind {
@@ -366,8 +369,16 @@ static void set(settings_t *s, const struct item *it, int32_t v)
         s->txHash1750 = v;
 #endif
 #ifdef CONFIG_M17
-    else if (!strcmp(k, "can"))
-        s->m17_can = v;
+    else if (!strcmp(k, "can")) {
+        /* The M17 channel in use; the settings, its VFO seed, in VFO mode */
+        bool m17 = (state.channel.mode == OPMODE_M17);
+        if (m17) {
+            state.channel.m17.rxCan = (uint8_t)v;
+            state.channel.m17.txCan = (uint8_t)v;
+        }
+        if (!m17 || ui_vfoMode())
+            s->m17_can = v;
+    }
     else if (!strcmp(k, "canrx"))
         s->m17_can_rx = v;
 #endif
@@ -432,8 +443,11 @@ static void set(settings_t *s, const struct item *it, int32_t v)
         s->p25ShowEnc = v;
 #endif
 #ifdef CONFIG_YSF
-    else if (!strcmp(k, "ydgid"))
+    else if (!strcmp(k, "ydgid")) {
         s->ysfDgId = (uint8_t)v;
+        if (ui_vfoMode() && state.channel.mode == OPMODE_YSF)
+            state.channel.ysf.rxDgId = (uint8_t)v;
+    }
 #endif
 #ifdef CONFIG_APRS
     else if (!strcmp(k, "assid"))
@@ -538,6 +552,23 @@ bool pclink_settingsSet(const char *key, const char *value)
         memset(state.settings.aprsComment, 0, sizeof(state.settings.aprsComment));
         memcpy(state.settings.aprsComment, value, strlen(value));
         pthread_mutex_unlock(&state_mutex);
+        ui_settingsChanged();
+        return true;
+    }
+#endif
+#ifdef CONFIG_APRS
+    /* APRS frequency, Hz: 0 for the default, else in a TX-allowed band */
+    if (!strcmp(key, "af")) {
+        char *end;
+        errno = 0;
+        unsigned long hz = strtoul(value, &end, 10);
+        if (value[0] == '-' || errno != 0 || end == value || *end != '\0'
+            || (hz != 0 && (hz > 450000000UL || !aprs_txAllowed(hz))))
+            return false;
+        pthread_mutex_lock(&state_mutex);
+        state.settings.aprsFreq = (uint32_t)hz;
+        pthread_mutex_unlock(&state_mutex);
+        aprs_setFrequency((uint32_t)hz);
         ui_settingsChanged();
         return true;
     }

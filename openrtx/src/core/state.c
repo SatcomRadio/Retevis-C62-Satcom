@@ -24,6 +24,9 @@
 #ifdef CONFIG_P25
 #include "core/chlist.h"
 #endif
+#ifdef CONFIG_APRS
+#include "core/aprs.h"
+#endif
 
 state_t state;
 pthread_mutex_t state_mutex;
@@ -77,6 +80,10 @@ static void state_sanitiseSettings(void)
         s->aprsSymbol = 0;
     if (s->aprsPath > 4)
         s->aprsPath = 0;
+#ifdef CONFIG_APRS
+    if (s->aprsFreq != 0 && !aprs_txAllowed(s->aprsFreq))
+        s->aprsFreq = 0;
+#endif
     if (s->scanRangeStep >= n_freq_steps)
         s->scanRangeStep = 4;
     if (s->ysfDgId > 99)

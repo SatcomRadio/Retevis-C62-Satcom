@@ -1854,19 +1854,26 @@ TEST_CASE("YSF TX DN late-entry Short DCH recovery and default DG-ID 00",
     for (uint8_t e : ctx.harness.vd2Errs)
         REQUIRE(e == 0u);
 
-    /* Per-channel TX DG-ID override helper (YSF-01) */
+    /*
+     * DG-ID getters: the channel is the only source (VFO = channel), so
+     * they take no settings. Unset means RX Any and TX DG-ID 00.
+     */
     channel_t ch;
-    settings_t st;
     memset(&ch, 0, sizeof(ch));
-    memset(&st, 0, sizeof(st));
-    st.ysfTxDgId = 42u;
     ch.mode = OPMODE_YSF;
-    ch.ysf.txDgId = 0u;
-    REQUIRE(ysfTx_effectiveDgId(&ch, &st) == 42u);
+    REQUIRE(ysfRx_effectiveDgId(&ch) == 0u);
+    REQUIRE(ysfTx_effectiveDgId(&ch) == 0u);
+    ch.ysf.rxDgId = 42u;
+    REQUIRE(ysfRx_effectiveDgId(&ch) == 42u);
+    ch.ysf.rxDgId = 120u; /* out of range -> Any */
+    REQUIRE(ysfRx_effectiveDgId(&ch) == 0u);
     ch.ysf.txDgId = 1u; /* 1 -> DG-ID 00 */
-    REQUIRE(ysfTx_effectiveDgId(&ch, &st) == 0u);
+    REQUIRE(ysfTx_effectiveDgId(&ch) == 0u);
     ch.ysf.txDgId = 26u; /* 26 -> DG-ID 25 */
-    REQUIRE(ysfTx_effectiveDgId(&ch, &st) == 25u);
+    REQUIRE(ysfTx_effectiveDgId(&ch) == 25u);
+    ch.ysf.rxDgId = 42u;
     ch.mode = OPMODE_FM;
-    REQUIRE(ysfTx_effectiveDgId(&ch, &st) == 42u);
+    REQUIRE(ysfRx_effectiveDgId(&ch) == 0u);
+    REQUIRE(ysfTx_effectiveDgId(&ch) == 0u);
+    REQUIRE(ysfTx_effectiveDgId(NULL) == 0u);
 }

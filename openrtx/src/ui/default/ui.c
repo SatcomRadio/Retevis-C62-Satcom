@@ -113,9 +113,7 @@ extern void m17_skipCall(void);
 #ifdef CONFIG_YSF
 #include "protocols/YSF/YsfStatus.h"
 #include "protocols/YSF/YsfSpeech.h"
-#ifdef CONFIG_YSF_TX
 #include "protocols/YSF/YsfTx.h"
-#endif
 #endif
 #ifdef CONFIG_DSTAR
 #include "protocols/DSTAR/DstarStatus.h"
@@ -256,7 +254,7 @@ const char *settings_items[] =
 #ifdef CONFIG_P25
     "P25",
 #endif
-#ifdef CONFIG_YSF
+#ifdef CONFIG_YSF_TX
     "YSF",
 #endif
 #ifdef CONFIG_DSTAR
@@ -394,15 +392,11 @@ const char *settings_p25_items[] =
 };
 #endif
 
-#ifdef CONFIG_YSF
+#ifdef CONFIG_YSF_TX
 const char *settings_ysf_items[] =
 {
-    "DG-ID",
-#ifdef CONFIG_YSF_TX
-    "TX DG-ID",
     "Callsign",
     "Radio ID",
-#endif
 };
 #endif
 
@@ -578,7 +572,7 @@ static const uint8_t settingsModeItems[] = { S_FM,
 #ifdef CONFIG_P25
                                              S_P25,
 #endif
-#ifdef CONFIG_YSF
+#ifdef CONFIG_YSF_TX
                                              S_YSF,
 #endif
 #ifdef CONFIG_DSTAR
@@ -601,7 +595,7 @@ static const uint8_t settingsModeOf[] = { OPMODE_FM,
 #ifdef CONFIG_P25
                                           OPMODE_P25,
 #endif
-#ifdef CONFIG_YSF
+#ifdef CONFIG_YSF_TX
                                           OPMODE_YSF,
 #endif
 #ifdef CONFIG_DSTAR
@@ -675,7 +669,7 @@ const uint8_t settings_nxdn_num = sizeof(settings_nxdn_items) / sizeof(settings_
 #ifdef CONFIG_P25
 const uint8_t settings_p25_num = sizeof(settings_p25_items) / sizeof(settings_p25_items[0]);
 #endif
-#ifdef CONFIG_YSF
+#ifdef CONFIG_YSF_TX
 const uint8_t settings_ysf_num = sizeof(settings_ysf_items) / sizeof(settings_ysf_items[0]);
 #endif
 #ifdef CONFIG_DSTAR
@@ -2290,44 +2284,37 @@ extern void _ui_drawYsfRecent(ui_state_t *ui_state);
 extern void _ui_drawSettingsYsf(ui_state_t *ui_state);
 
 /**
- * Push the effective YSF DG-ID filter to YsfStatus.
- * Uses the channel's rxDgId when set, otherwise settings.ysfDgId.
+ * Push the effective YSF DG-ID filter to YsfStatus: the channel's own
+ * rxDgId (0 = Any), never the settings.
  */
 static void _ui_ysfApplySettings(void)
 {
     struct ysfFilter f;
-    uint8_t dgId = (state.channel.mode == OPMODE_YSF
-                    && state.channel.ysf.rxDgId != 0)
-                       ? state.channel.ysf.rxDgId
-                       : state.settings.ysfDgId;
-    f.dgIdFilter = (dgId <= 99u) ? dgId : 0u;
+    f.dgIdFilter = ysfRx_effectiveDgId(&state.channel);
     ysf_setFilter(&f);
 }
 
 /**
- * Change a YSF setting.
+ * Set the DG-IDs of the YSF channel in use. In VFO mode also the settings,
+ * the seed of a new VFO block; a memory channel leaves them alone.
  *
- * @param item: enum settingsYsfItems.
- * @param step: +1 or -1.
+ * @param rx: RX DG-ID, 0 = Any (above 99 counts as 0).
+ * @param tx: TX DG-ID 0..99, or -1 to keep it.
  */
-static void _ui_changeYsfSetting(uint8_t item, int step)
+static void _ui_ysfSetDgIds(uint8_t rx, int tx)
 {
-    switch (item) {
-        case S_YSF_DGID:
-            state.settings.ysfDgId =
-                (uint8_t)((state.settings.ysfDgId + 100 + step) % 100);
-            if (state.channel.mode == OPMODE_YSF)
-                state.channel.ysf.rxDgId = 0;
-            break;
-#ifdef CONFIG_YSF_TX
-        case S_YSF_TX_DGID:
-            state.settings.ysfTxDgId =
-                (uint8_t)((ysfTx_dgId(state.settings.ysfTxDgId) + 100 + step)
-                          % 100);
-            return;
-#endif
-        default:
-            return;
+    bool vfo = ui_vfoMode();
+    if (state.channel.mode != OPMODE_YSF)
+        return;
+    if (rx > 99)
+        rx = 0;
+    state.channel.ysf.rxDgId = rx;
+    if (vfo)
+        state.settings.ysfDgId = rx;
+    if (tx >= 0 && tx <= 99) {
+        state.channel.ysf.txDgId = (tx != 0) ? (uint8_t)(tx + 1) : 0u;
+        if (vfo)
+            state.settings.ysfTxDgId = (uint8_t)tx;
     }
     _ui_ysfApplySettings();
 }
@@ -2343,16 +2330,8 @@ static void _ui_ysfToggleDgId(bool alsoTx)
     static struct ysfStatus ys;
 #endif
     ysf_getStatus(&ys);
-    uint8_t cur = (state.channel.ysf.rxDgId != 0)
-                      ? state.channel.ysf.rxDgId
-                      : state.settings.ysfDgId;
-    state.channel.ysf.rxDgId = 0;
-    if (cur != 0) {
-        state.settings.ysfDgId = 0;
-        if (alsoTx) {
-            state.settings.ysfTxDgId = 0;
-            state.channel.ysf.txDgId = 0;
-        }
+    if (ysfRx_effectiveDgId(&state.channel) != 0) {
+        _ui_ysfSetDgIds(0, alsoTx ? 0 : -1);
         ui_toast(alsoTx ? "DG-ID 00/00" : "RX DG-ID Any", 1500, UI_TOAST_INFO);
     } else {
         const struct ysfStatusCall *sc = ysf_shownCall(&ys, getTick());
@@ -2366,10 +2345,8 @@ static void _ui_ysfToggleDgId(bool alsoTx)
             heard = ys.recent[0].call.dgId;
         if (heard != 0) {
             char t[24];
-            state.settings.ysfDgId = heard;
+            _ui_ysfSetDgIds(heard, alsoTx ? heard : -1);
             if (alsoTx) {
-                state.settings.ysfTxDgId = heard;
-                state.channel.ysf.txDgId = 0;
                 snprintf(t, sizeof(t), "DG-ID %02u/%02u", (unsigned)heard,
                          (unsigned)heard);
             } else {
@@ -2378,7 +2355,6 @@ static void _ui_ysfToggleDgId(bool alsoTx)
             ui_toast(t, 1500, UI_TOAST_OK);
         }
     }
-    _ui_ysfApplySettings();
 }
 
 /**
@@ -2435,6 +2411,32 @@ static bool _ui_ysfKeys(kbd_msg_t msg)
 }
 #endif
 
+/**
+ * Seed a fresh VFO block of YSF or M17 from the settings (the last values
+ * used in VFO mode). The block must already be zeroed; other modes are left
+ * alone.
+ *
+ * @param ch: the VFO channel, its mode already set.
+ */
+void ui_vfoSeedYsfM17(channel_t *ch)
+{
+    (void)ch;
+#ifdef CONFIG_YSF
+    if (ch->mode == OPMODE_YSF) {
+        uint8_t tx = state.settings.ysfTxDgId;
+        ch->ysf.rxDgId = (state.settings.ysfDgId <= 99u)
+                             ? state.settings.ysfDgId : 0u;
+        ch->ysf.txDgId = (tx != 0u && tx <= 99u) ? (uint8_t)(tx + 1u) : 0u;
+    }
+#endif
+#ifdef CONFIG_M17
+    if (ch->mode == OPMODE_M17) {
+        ch->m17.rxCan = state.settings.m17_can;
+        ch->m17.txCan = state.settings.m17_can;
+    }
+#endif
+}
+
 #ifdef CONFIG_DSTAR
 /* In ui_modes.c and ui_menu.c */
 extern void _ui_drawDstarRecent(ui_state_t *ui_state);
@@ -2457,6 +2459,11 @@ static void _ui_dstarApplyHotspot(void)
         ui_toast("Set callsign first", 2000, UI_TOAST_WARN);
         return;
     }
+    /* RPT1 set here would override a repeater channel's own (its name) */
+    if (!ui_vfoMode()) {
+        ui_toast("Hotspot: VFO only", 2000, UI_TOAST_WARN);
+        return;
+    }
     char tmp[12];
     snprintf(tmp, sizeof(tmp), "%.6s B", state.settings.callsign);
     dstarTx_formatRpt(tmp, state.settings.dstarTxRpt1);
@@ -2472,7 +2479,7 @@ static keyboard_t dstarPendingKey;
 /**
  * D-STAR keys on the main screens:
  * - RED (ESC): skip active call; when idle, normal VFO/MEM switch.
- * - * short (release): cycle UR between CQCQCQ / Link / Unlink / Info / Echo.
+ * - * short (release): cycle UR between set UR / Link / Unlink / Info / Echo.
  * - * long: open compact reflector picker.
  * - # short (release): set one-shot reply UR to last heard station.
  * - # long: reset UR to CQCQCQ & clear one-shot.
@@ -2491,15 +2498,22 @@ static bool _ui_dstarKeys(kbd_msg_t msg)
 #ifdef CONFIG_DSTAR_TX
         if (pk == KEY_STAR) {
             static uint8_t urCycle = 0;
-            urCycle = (uint8_t)((urCycle + 1u) % 5u);
             char cmd[9] = "";
+            /* No command pending (sent or cleared): start again at Link */
+            if (!dstarStatus_getOneShotUr(cmd))
+                urCycle = 0;
+            urCycle = (uint8_t)((urCycle + 1u) % 5u);
             const char *label = "UR: CQCQCQ";
             char toastBuf[24];
             switch (urCycle) {
                 case 0:
-                    snprintf(state.settings.dstarTxUr,
-                             sizeof(state.settings.dstarTxUr), "CQCQCQ");
+                    /* Back to the UR as set, a custom one kept */
                     dstarStatus_clearOneShotUr();
+                    if (state.settings.dstarTxUr[0] != '\0') {
+                        snprintf(toastBuf, sizeof(toastBuf), "UR: %.8s",
+                                 state.settings.dstarTxUr);
+                        label = toastBuf;
+                    }
                     break;
                 case 1:
                     _ui_dstarFormatRef(cmd, state.settings.dstarRefPrefix,
@@ -5504,10 +5518,27 @@ static void _ui_changeMacroLatch(bool newVal)
 }
 
 #ifdef CONFIG_M17
+/*
+ * Set the M17 CAN of the M17 channel in use (RX and TX). The settings, the
+ * seed of a new VFO block, change in VFO mode or when not on M17.
+ */
+static void _ui_setM17Can(uint8_t can)
+{
+    bool m17 = (state.channel.mode == OPMODE_M17);
+    can &= 0x0f;
+    if (m17) {
+        state.channel.m17.rxCan = can;
+        state.channel.m17.txCan = can;
+    }
+    if (!m17 || ui_vfoMode())
+        state.settings.m17_can = can;
+}
+
 static inline void _ui_changeM17Can(int variation)
 {
-    uint8_t can = state.settings.m17_can;
-    state.settings.m17_can = (can + variation) % 16;
+    uint8_t can = (state.channel.mode == OPMODE_M17)
+                      ? state.channel.m17.rxCan : state.settings.m17_can;
+    _ui_setM17Can((uint8_t)(can + variation));
 }
 #endif
 
@@ -5821,6 +5852,13 @@ void ui_settingsChanged(void)
 {
     settingsChanged = true;
     ui_pushEvent(EVENT_STATUS, 0);
+}
+
+bool ui_vfoMode(void)
+{
+    return (state.ui_screen != MAIN_MEM)
+        && ((ui_state.last_main_state != MAIN_MEM)
+            || (state.ui_screen == MAIN_VFO));
 }
 
 /**
@@ -7825,22 +7863,6 @@ static bool _ui_menuNumberRange(uint32_t *min, uint32_t *max, bool *zero)
                     return false;
             }
 #endif
-#ifdef CONFIG_YSF
-        case SETTINGS_YSF:
-            switch (ui_state.menu_selected)
-            {
-                case S_YSF_DGID:
-                    *max = 99;
-                    return true;
-#ifdef CONFIG_YSF_TX
-                case S_YSF_TX_DGID:
-                    *max = 99;
-                    return true;
-#endif
-                default:
-                    return false;
-            }
-#endif
         default:
             return false;
     }
@@ -7874,7 +7896,7 @@ static void _ui_menuNumberSet(uint32_t value, bool *sync_rtx)
             break;
 #ifdef CONFIG_M17
         case SETTINGS_M17:
-            state.settings.m17_can = value;
+            _ui_setM17Can((uint8_t)value);
             *sync_rtx = true;
             break;
 #endif
@@ -7943,27 +7965,6 @@ static void _ui_menuNumberSet(uint32_t value, bool *sync_rtx)
 #ifdef CONFIG_P25_TX
                 case P25_S_TX_ID:
                     state.settings.p25TxId = value;
-                    break;
-#endif
-                default:
-                    return;
-            }
-            *sync_rtx = true;
-            break;
-#endif
-#ifdef CONFIG_YSF
-        case SETTINGS_YSF:
-            switch (ui_state.menu_selected)
-            {
-                case S_YSF_DGID:
-                    state.settings.ysfDgId = (uint8_t)value;
-                    if (state.channel.mode == OPMODE_YSF)
-                        state.channel.ysf.rxDgId = 0;
-                    _ui_ysfApplySettings();
-                    break;
-#ifdef CONFIG_YSF_TX
-                case S_YSF_TX_DGID:
-                    state.settings.ysfTxDgId = (uint8_t)value;
                     break;
 #endif
                 default:
@@ -8956,14 +8957,9 @@ void ui_updateFSM(bool *sync_rtx)
                     {
                         uint8_t dg = ys.recent[ui_state.menu_selected].call.dgId;
                         char t[24];
-                        state.settings.ysfDgId = dg;
-                        state.settings.ysfTxDgId = dg;
-                        if(state.channel.mode == OPMODE_YSF)
-                        {
-                            state.channel.ysf.rxDgId = 0;
-                            state.channel.ysf.txDgId = 0;
-                        }
-                        _ui_ysfApplySettings();
+                        if(dg > 99)
+                            dg = 0;
+                        _ui_ysfSetDgIds(dg, dg);
                         *sync_rtx = true;
                         snprintf(t, sizeof(t), "DG-ID %02u/%02u",
                                  (unsigned)dg, (unsigned)dg);
@@ -10121,7 +10117,7 @@ void ui_updateFSM(bool *sync_rtx)
                             state.ui_screen = SETTINGS_P25;
                             break;
 #endif
-#ifdef CONFIG_YSF
+#ifdef CONFIG_YSF_TX
                         case S_YSF:
                             state.ui_screen = SETTINGS_YSF;
                             break;
@@ -11096,11 +11092,9 @@ void ui_updateFSM(bool *sync_rtx)
                     _ui_menuBack(MENU_SETTINGS);
                 break;
 #endif
-#ifdef CONFIG_YSF
-            // YSF settings: Enter, then Up / Down change the value, or keypad
-            // text input for Callsign and Radio ID.
-            case SETTINGS_YSF:
 #ifdef CONFIG_YSF_TX
+            // YSF settings: keypad text input for Callsign and Radio ID.
+            case SETTINGS_YSF:
                 if(ui_state.edit_mode &&
                    (ui_state.menu_selected == S_YSF_CALLSIGN ||
                     ui_state.menu_selected == S_YSF_RADIO_ID))
@@ -11147,24 +11141,13 @@ void ui_updateFSM(bool *sync_rtx)
                     }
                     break;
                 }
-#endif
-                if(ui_state.edit_mode &&
-                   (msg.keys & (KEY_UP | KEY_DOWN | KNOB_LEFT | KNOB_RIGHT |
-                                KEY_LEFT | KEY_RIGHT)))
-                {
-                    int step = (msg.keys & (KEY_UP | KNOB_RIGHT | KEY_RIGHT))
-                             ? 1 : -1;
-                    _ui_changeYsfSetting(ui_state.menu_selected, step);
-                    *sync_rtx = true;
-                }
-                else if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
                     _ui_menuUp(settings_ysf_num);
                 else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
                     _ui_menuDown(settings_ysf_num);
                 else if(msg.keys & KEY_ENTER)
                 {
                     ui_state.edit_mode = !ui_state.edit_mode;
-#ifdef CONFIG_YSF_TX
                     if(ui_state.edit_mode &&
                        (ui_state.menu_selected == S_YSF_CALLSIGN ||
                         ui_state.menu_selected == S_YSF_RADIO_ID))
@@ -11172,7 +11155,6 @@ void ui_updateFSM(bool *sync_rtx)
                         _ui_textInputReset(ui_state.new_callsign,
                                            sizeof(ui_state.new_callsign));
                     }
-#endif
                 }
                 else if(msg.keys & KEY_ESC)
                     _ui_menuBack(MENU_SETTINGS);
@@ -11672,9 +11654,11 @@ bool ui_updateGUI()
         case YSF_RECENT:
             _ui_drawYsfRecent(&ui_state);
             break;
+#ifdef CONFIG_YSF_TX
         case SETTINGS_YSF:
             _ui_drawSettingsYsf(&ui_state);
             break;
+#endif
 #endif
 #ifdef CONFIG_DSTAR
         case DSTAR_RECENT:

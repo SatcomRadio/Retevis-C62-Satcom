@@ -196,8 +196,15 @@ void *ui_threadFunc(void *arg)
                 rtx_cfg.txDisable   = 1;
             }
 
-            // Copy new M17 CAN, source and destination addresses
+            // Copy new M17 CAN (the channel's: the rtx has one CAN for RX
+            // and TX, the UI keeps rxCan = txCan), source and destination
+#ifdef PLATFORM_MOD17
             rtx_cfg.can = state.settings.m17_can;
+#else
+            rtx_cfg.can = (state.channel.mode == OPMODE_M17)
+                              ? state.channel.m17.rxCan
+                              : state.settings.m17_can;
+#endif
             rtx_cfg.canRxEn = state.settings.m17_can_rx;
             strncpy(rtx_cfg.source_address,      state.settings.callsign, 10);
             strncpy(rtx_cfg.destination_address, state.settings.m17_dest, 10);

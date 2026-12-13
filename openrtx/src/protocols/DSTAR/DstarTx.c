@@ -96,6 +96,79 @@ void dstarTx_formatRpt(const char *in, char out[9])
     out[8] = '\0';
 }
 
+static bool deriveRptFromChannelName(const char *name, char rpt1Out[9])
+{
+    if (name == NULL || rpt1Out == NULL)
+        return false;
+
+    while (*name == ' ')
+        name++;
+    size_t len = strlen(name);
+    while (len > 0u && name[len - 1u] == ' ')
+        len--;
+    if (len < 5u || len > 8u)
+        return false;
+
+    char mod = name[len - 1u];
+    if (mod >= 'a' && mod <= 'z')
+        mod = (char)(mod - 'a' + 'A');
+    if (mod != 'A' && mod != 'B' && mod != 'C' && mod != 'D')
+        return false;
+    if (name[len - 2u] != ' ')
+        return false;
+
+    size_t baseLen = len - 2u;
+    while (baseLen > 0u && name[baseLen - 1u] == ' ')
+        baseLen--;
+    if (baseLen < 3u || baseLen > 6u)
+        return false;
+
+    bool hasDigit = false;
+    char base[7];
+    for (size_t i = 0u; i < baseLen; i++) {
+        char c = name[i];
+        if (c >= 'a' && c <= 'z')
+            c = (char)(c - 'a' + 'A');
+        if (c >= '0' && c <= '9')
+            hasDigit = true;
+        else if (c < 'A' || c > 'Z')
+            return false;
+        base[i] = c;
+    }
+    if (!hasDigit)
+        return false;
+
+    memset(rpt1Out, ' ', 8u);
+    memcpy(rpt1Out, base, baseLen);
+    rpt1Out[7] = mod;
+    rpt1Out[8] = '\0';
+    return true;
+}
+
+void dstarTx_resolveRpt(const char *rpt1Set, const char *rpt2Set,
+                        const char *chName, char rpt1[8], char rpt2[8])
+{
+    char fmt[9];
+    dstarTx_formatRpt(rpt1Set, fmt);
+    if (fmt[0] == '\0')
+        (void)deriveRptFromChannelName(chName, fmt);
+    dstarTx_callsign8(fmt, "        ", rpt1);
+
+    dstarTx_formatRpt(rpt2Set, fmt);
+    dstarTx_callsign8(fmt, "        ", rpt2);
+
+    if (dstarTx_isRpt(rpt1) && memcmp(rpt2, "        ", 8u) == 0) {
+        memcpy(rpt2, rpt1, 7u);
+        rpt2[7] = 'G';
+    }
+}
+
+bool dstarTx_isRpt(const char rpt1[8])
+{
+    return memcmp(rpt1, "        ", 8u) != 0
+           && memcmp(rpt1, "DIRECT  ", 8u) != 0;
+}
+
 void dstarTx_ext4(const char *setting, char out[4])
 {
     if (out == NULL)

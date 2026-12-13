@@ -57,9 +57,7 @@
 #include "protocols/P25/P25Tx.h"
 #ifdef CONFIG_YSF
 #include "protocols/YSF/YsfStatus.h"
-#ifdef CONFIG_YSF_TX
 #include "protocols/YSF/YsfTx.h"
-#endif
 #endif
 #ifdef CONFIG_DSTAR
 #include "protocols/DSTAR/DstarStatus.h"
@@ -726,7 +724,7 @@ void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
     snprintf(p[n].text, sizeof(p[n].text), "M17");
     p[n++].color = color_white;
     snprintf(p[n].text, sizeof(p[n].text), "CAN %u",
-             last_state.settings.m17_can);
+             last_state.channel.m17.rxCan);
     p[n++].color = mdMuted;
     snprintf(p[n].text, sizeof(p[n].text), "to %s", dst);
     p[n++].color = mdGroup;
@@ -3472,7 +3470,7 @@ static void _ui_drawYsfTx(bool memory, long long since)
 
     gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, color_white,
               "ID %s  DG %02u", rid,
-              (unsigned)ysfTx_dgId(last_state.settings.ysfTxDgId));
+              (unsigned)ysfTx_effectiveDgId(&last_state.channel));
 
     _ui_mdFreq(freq, sizeof(freq), ch->tx_frequency);
     gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER, mdPlace, "%s",
@@ -3602,12 +3600,8 @@ void _ui_drawYsfMain(ui_state_t *ui_state, bool memory)
         p[n++].color = mdPlace;
     }
     if (n < 4) {
-        uint8_t rxDg = (last_state.channel.ysf.rxDgId != 0)
-                           ? last_state.channel.ysf.rxDgId
-                           : last_state.settings.ysfDgId;
-        uint8_t txDg = (last_state.channel.ysf.txDgId != 0)
-                           ? (uint8_t)(last_state.channel.ysf.txDgId - 1u)
-                           : last_state.settings.ysfTxDgId;
+        uint8_t rxDg = ysfRx_effectiveDgId(&last_state.channel);
+        uint8_t txDg = ysfTx_effectiveDgId(&last_state.channel);
         snprintf(p[n].text, sizeof(p[n].text), "DG %02u/%02u",
                  (unsigned)(rxDg % 100u), (unsigned)(txDg % 100u));
         p[n++].color = (rxDg != 0) ? mdPlace : mdMuted;
@@ -3787,12 +3781,13 @@ static void _ui_drawDstarTx(bool memory, long long since)
     for (int i = 7; i >= 0 && ur[i] == ' '; i--)
         ur[i] = '\0';
 
-    dstarTx_callsign8(last_state.settings.dstarTxRpt1, "        ", rpt1);
+    dstarTx_resolveRpt(last_state.settings.dstarTxRpt1,
+                       last_state.settings.dstarTxRpt2, last_state.channel.name,
+                       rpt1, rpt2);
     rpt1[8] = '\0';
     for (int i = 7; i >= 0 && rpt1[i] == ' '; i--)
         rpt1[i] = '\0';
 
-    dstarTx_callsign8(last_state.settings.dstarTxRpt2, "        ", rpt2);
     rpt2[8] = '\0';
     for (int i = 7; i >= 0 && rpt2[i] == ' '; i--)
         rpt2[i] = '\0';
@@ -3952,6 +3947,17 @@ void _ui_drawDstarMain(ui_state_t *ui_state, bool memory)
     size_t n = 0;
     snprintf(p[n].text, sizeof(p[n].text), "D-STAR");
     p[n++].color = mdMuted;
+    char rpt1[9];
+#ifdef CONFIG_DSTAR_TX
+    char rpt2[8];
+    dstarTx_resolveRpt(last_state.settings.dstarTxRpt1,
+                       last_state.settings.dstarTxRpt2, last_state.channel.name,
+                       rpt1, rpt2);
+    rpt1[8] = '\0';
+#else
+    memcpy(rpt1, last_state.settings.dstarTxRpt1, sizeof(rpt1));
+    rpt1[8] = '\0';
+#endif
     char oneUr[9] = "";
     bool hasCmd = dstarStatus_getOneShotUr(oneUr);
     if (hasCmd) {
@@ -3970,9 +3976,8 @@ void _ui_drawDstarMain(ui_state_t *ui_state, bool memory)
             snprintf(p[n].text, sizeof(p[n].text), "%s ago", age);
             p[n++].color = mdMuted;
         }
-    } else if (_ui_dstarHasCall(last_state.settings.dstarTxRpt1) && n < 4) {
-        snprintf(p[n].text, sizeof(p[n].text), "%s",
-                 last_state.settings.dstarTxRpt1);
+    } else if (_ui_dstarHasCall(rpt1) && n < 4) {
+        snprintf(p[n].text, sizeof(p[n].text), "%s", rpt1);
         p[n++].color = mdPlace;
     } else if (ds.lock && n < 4) {
         snprintf(p[n].text, sizeof(p[n].text), "locked");
