@@ -333,7 +333,7 @@ shortcut mode; press again to unlatch):
 - **Conventional P25 TX** (`ultra62-full.bin` / `-DC62_P25_TX=ON`): Set the
   **NAC** (hex; unset sends `293`) and **TX TG** per channel in the channel
   editor (`Edit VFO` for the VFO); **Radio ID** in **Menu > Settings > P25**.
-  Repeater splits work via `P25_CHANNEL("Rpt", rx_hz, TX(tx_hz), nac, TX)`.
+  Repeater splits work via `P25_CHANNEL("Rpt", rx_hz, TX(tx_hz), nac, TG(tg), TX)`.
   Trunked sites remain RX-only for safety.
 
 ### Yaesu System Fusion / YSF (`Y` mode)
@@ -436,9 +436,9 @@ you can update channels and talkgroup aliases without reflashing the firmware.
 FM_CHANNEL("2m Calling", 146520000, 146520000, 25000, 0, 0)
 FM_CHANNEL("70cm Rptr",  443150000, 448150000, 12500, 1035, 1035)
 
-// P25 Phase 1 conventional (optional TX split & NAC) & trunked site + aliases
+// P25 Phase 1 conventional (optional TX split, NAC & TX TG) & trunked site + aliases
 P25_CHANNEL("P25 Conv",  439125000, 0x293, TX)
-P25_CHANNEL("P25 Rptr",  443150000, TX(448150000), 0x293, TX)
+P25_CHANNEL("P25 Rptr",  443150000, TX(448150000), 0x293, TG(1024), TX)
 P25_SITE("Metro P25",    439125000, 439137500)
 P25_TG(1024, "Dispatch", P25_ALLOW | P25_PRIORITY(5), SYS(0x100))
 P25_RID(123456, "Unit 1")

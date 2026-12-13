@@ -10,6 +10,16 @@ All notable releases of **Ultra 62** firmware and Web Tools for the Retevis C62.
 
 ---
 
+## v2.2.1 (2026-12-14)
+
+- **DSP changed?** No (`dsp_firmware.bin` unchanged).
+- **Channel-list format changed?** Backward-compatible extension. Old lists load unchanged. A list that sets a P25 TX TG needs v2.2.1 firmware; older firmware ignores the TG.
+
+### Highlights
+- **P25 TX TG in channel lists:** Conventional P25 channels take `TG(tg)` (`P25_CHANNEL("Rptr", rx, TX(tx), 0x293, TG(1024), TX)`). The **Browser Channel Editor** has a new **TX TG** field next to NAC, and `chlist.py` and `chlist.js` read and write it (byte-identical output). Empty = TG 10.
+
+---
+
 ## v2.2.0 (2026-12-14)
 
 - **DSP changed?** No (`dsp_firmware.bin` unchanged).
