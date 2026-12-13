@@ -1527,11 +1527,7 @@ static bool _ui_tetraKeys(kbd_msg_t msg)
  * the VFO's routing, so that it is there again after a power cycle.
  */
 
-/** @return true on the VFO, false on a memory channel */
-static bool _ui_onVfo(void)
-{
-    return state.settings.memChannel == 0;
-}
+void ui_vfoSeedYsfM17(channel_t *ch);
 
 /**
  * The routing of a channel's mode from the settings (the seed); the rest of
@@ -1566,8 +1562,8 @@ static void _ui_seedRouting(channel_t *ch)
             ch->p25.rxNac = (s->p25Nac <= 4096) ? s->p25Nac : 0;
             ch->p25.txTg = s->p25TxTg;
             break;
-        /* YSF, M17: their seeds to come */
         default:
+            ui_vfoSeedYsfM17(ch);
             break;
     }
 }
@@ -1605,7 +1601,7 @@ static void _ui_vfoToSeed(void)
     settings_t *s = &state.settings;
     const channel_t *ch = &state.channel;
 
-    if(!_ui_onVfo())
+    if(!ui_vfoMode())
         return;
     switch(ch->mode)
     {
@@ -1629,6 +1625,13 @@ static void _ui_vfoToSeed(void)
             s->p25Nac = ch->p25.rxNac;
             s->p25TxNac = ch->p25.rxNac;
             s->p25TxTg = ch->p25.txTg;
+            break;
+        case OPMODE_YSF:
+            s->ysfDgId = ch->ysf.rxDgId;
+            s->ysfTxDgId = (ch->ysf.txDgId != 0) ? ch->ysf.txDgId - 1 : 0;
+            break;
+        case OPMODE_M17:
+            s->m17_can = ch->m17.txCan;
             break;
         default:
             break;
@@ -5874,7 +5877,7 @@ static void _ui_takeSettingsChange(bool *sync_rtx)
         display_setBacklightLevel(dimmed ? _ui_dimLevel()
                                          : state.settings.brightness);
     /* Routing set from the PC is the VFO's (kept equal to it otherwise) */
-    if(_ui_onVfo())
+    if(ui_vfoMode())
         _ui_seedRouting(&state.channel);
 #ifdef CONFIG_DMR_RX
     _ui_dmrApplySettings();
@@ -6684,7 +6687,7 @@ void ui_init()
 #endif
     /* The VFO's routing is kept in the settings (and a VFO stored by
      * earlier firmware followed them); a memory channel keeps its own */
-    if(_ui_onVfo())
+    if(ui_vfoMode())
         _ui_seedRouting(&state.channel);
 #ifdef CONFIG_DMR_RX
     _ui_dmrApplySettings();

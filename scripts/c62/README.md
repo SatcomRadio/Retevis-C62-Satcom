@@ -326,9 +326,9 @@ shortcut mode; press again to unlatch):
   supports **16-entry RAM talkgroup lockouts**, **Monitor-All**, patch
   supergroups, and multi-system `P25_TG(..., SYS(sysId))` aliases, and hunts
   alternate CCs if the primary CC fades.
-- **Conventional P25 TX** (`ultra62-full.bin` / `-DC62_P25_TX=ON`): Configure
-  **TX NAC** (hex, default `293`; per-channel NAC overrides settings),
-  **Talkgroup**, **Radio ID**, and **Power** in **Menu > Settings > P25**.
+- **Conventional P25 TX** (`ultra62-full.bin` / `-DC62_P25_TX=ON`): Set the
+  **NAC** (hex; unset sends `293`) and **TX TG** per channel in the channel
+  editor (`Edit VFO` for the VFO); **Radio ID** in **Menu > Settings > P25**.
   Repeater splits work via `P25_CHANNEL("Rpt", rx_hz, TX(tx_hz), nac, TX)`.
   Trunked sites remain RX-only for safety.
 
@@ -336,10 +336,11 @@ shortcut mode; press again to unlatch):
 
 - **C4FM RX:** Decodes both **DN** (`DT=2`, AMBE+2) and **VW** (`DT=3`, IMBE
   7200×4400) frames, displays source/destination callsigns and DG-ID, filters by
-  DG-ID (`*` or **Settings > YSF**), and logs recent calls (`0`).
+  DG-ID (`*`, or per channel in the channel editor), and logs recent calls
+  (`0`).
 - **YSF DN TX & Pi-Star DGIdGateway** (`ultra62-full.bin` / `-DC62_YSF_TX=ON`):
-  Configure **TX DG-ID** (`00–99`, or per-channel `tx_dgid`), **Callsign**,
-  **Radio ID**, and **Power** in **Menu > Settings > YSF**. For **Pi-Star
+  Set **TX DG-ID** (`00–99`) per channel in the channel editor, and
+  **Callsign** and **Radio ID** in **Menu > Settings > YSF**. For **Pi-Star
   DGIdGateway**, set `TX DG-ID` to the room's configured DG-ID (or `00` for
   static room) and mark your `YSF_CHANNEL` with `TX` (supporting simplex or
   repeater splits).
@@ -354,9 +355,10 @@ shortcut mode; press again to unlatch):
 - **Simplex DMO TX** (`ultra62-full.bin` / `-DC62_DMR_TX=ON`): Designed for
   direct simplex QSOs and **simplex DMO hotspots** (Pi-Star / MMDVM simplex
   boards — full two-slot TDMA repeater timing synchronization is not
-  implemented). Configure **Radio ID**, **Talkgroup**, **TX colour code**,
-  **Admit**, and **Power** in **Menu > Settings > DMR** (or override TG/CC/TS
-  per channel in `DMR_CHANNEL`).
+  implemented). Set **TX TG**, **Call** (Group/Private), **CC** and **Slot**
+  per channel in the channel editor (`Edit VFO` for the VFO, or `DMR_CHANNEL`
+  in the channel list); **Radio ID** and **Admit** stay in
+  **Menu > Settings > DMR**.
 
 ### TETRA (`T` mode) & NXDN48 (`N` mode)
 
@@ -369,8 +371,14 @@ shortcut mode; press again to unlatch):
 - **NXDN48 (`N`):** Receives conventional and NEXEDGE Type-C trunked networks
   with RAN filtering, per-channel RAN/TG/LCN, and talkgroup aliases
   (`NXDN_ID`), plus **NXDN48 conventional TX** enabled in `ultra62-full.bin`
-  (`-DC62_NXDN_TX=ON`; configure RAN, Talkgroup, Unit ID, Admit, and Power in
-  **Settings > NXDN**).
+  (`-DC62_NXDN_TX=ON`; RAN and TX TG per channel in the channel editor,
+  Unit ID and Admit in **Settings > NXDN**).
+- **Settings vs channel (all digital modes):** identity (callsign, Radio/Unit
+  ID) and radio-wide behaviour stay in **Settings**; routing (talkgroup, colour
+  code, timeslot, RAN, NAC, DG-ID, M17 CAN) belongs to the channel. In VFO mode
+  the VFO is its own channel: change it with the main-screen keys or
+  **Menu > Channel edit > Edit VFO**. An unset channel field means the built-in default
+  (TG default, CC/RAN/NAC/DG-ID Any), never a value from Settings.
 
 ### Host Tools & Live Monitor
 
