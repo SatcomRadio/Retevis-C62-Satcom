@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
   <meta name="description" content="Browser-based firmware flasher, visual channel editor, and live PC monitor for Ultra 62 custom firmware on the Retevis C62 handheld radio.">
-  <title>Ultra 62 — Retevis C62 Web Flasher, Channel Editor &amp; Live Monitor</title>
+  <title>Ultra 62 — Retevis C62 Web Flasher, Channels, Zones &amp; Live Monitor</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0e14'/%3E%3Crect x='3' y='3' width='58' height='58' rx='11' fill='none' stroke='%23fab413' stroke-width='3'/%3E%3Ctext x='32' y='41' text-anchor='middle' font-family='system-ui,sans-serif' font-weight='800' font-size='26' fill='%23fab413'%3EU62%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -72,7 +72,7 @@
         data-tab="channels"
       >
         <span class="tab-num" aria-hidden="true">2</span>
-        <span>Channel Editor</span>
+        <span>Channels &amp; Zones</span>
       </button>
       <button
         type="button"
@@ -350,7 +350,7 @@
           <div class="details-body">
             <p class="helper-text">
               Writes an optional channel list (up to 64&nbsp;KB) to <code>0x2C0000</code> during the same flash session.
-              You can build one visually in the <strong>Channel Editor</strong> tab!
+              You can build one visually in the <strong>Channels &amp; Zones</strong> tab!
             </p>
             <div class="file-row">
               <label class="file-picker-btn" for="channels-file-input">Choose Channel List (.bin)</label>
@@ -426,11 +426,18 @@
         <button type="button" id="btn-ch-disconnect-monitor" class="btn btn-secondary btn-sm">Disconnect Live Monitor</button>
       </div>
 
+      <div class="callout callout-info" role="note">
+        <strong>Two places hold channels.</strong>
+        The <strong>channel list</strong> (below, <code>0x2C0000</code>) holds any mode, including trunking, contacts and talkgroups, and is written from a PC (the radio only keeps small tweaks like power or tones).
+        <strong><a href="#zones">Zones</a></strong> are the radio's 20 &times; 100 memory channels, which you can also edit on the keypad, and <strong>P2</strong> scans them.
+        Each is flashed on its own. <a href="#zones">Jump to Zones &darr;</a>
+      </div>
+
       <section class="step-card">
         <div class="step-header">
           <span class="step-num step-num-accent" aria-hidden="true">2</span>
           <div>
-            <h2>Visual Channel Editor</h2>
+            <h2>Channel List</h2>
             <p class="step-lead">Build, import, or edit your C62 channel list &mdash; then flash only <code>0x2C0000</code> in ~2 seconds without touching firmware or settings.</p>
           </div>
         </div>
@@ -607,7 +614,7 @@
         <div class="step-header">
           <span class="step-num step-num-accent" aria-hidden="true">Z</span>
           <div>
-            <h2>Zones (radio memory, <code>0x380000</code>)</h2>
+            <h2>Zones (memory channels, <code>0x380000</code>)</h2>
             <p class="step-lead">The radio's memory channels: 20 named zones &times; 100 channels. Edited here or on the radio; flashed separately from the channel list above (192 KB at <code>0x380000</code>).</p>
           </div>
         </div>
@@ -869,7 +876,7 @@
           </article>
           <article class="mini-card">
             <h3>Channel Zones &amp; Zone Scan</h3>
-            <p>20 named zones of 100 channels, edited on the C62 keypad or in Tab 2. P2 scans the current zone; long P2 plays the Instant Replay. New in v2.4.0.</p>
+            <p>20 named zones of 100 channels, edited on the C62 keypad or in the <a href="#zones">Channels &amp; Zones</a> tab. P2 scans the current zone; long P2 plays the Instant Replay. New in v2.4.0.</p>
           </article>
           <article class="mini-card">
             <h3>Browser Live Monitor &amp; Audio</h3>

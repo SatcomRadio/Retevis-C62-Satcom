@@ -473,6 +473,7 @@ const VALID_TABS = new Set(['flash', 'channels', 'monitor']);
 
 function readTabFromHash() {
   const h = (window.location.hash || '').replace(/^#/, '').toLowerCase();
+  if (h === 'zones') return 'channels';
   return VALID_TABS.has(h) ? h : 'flash';
 }
 
@@ -4517,8 +4518,15 @@ function init() {
   for (const btn of [els.tabBtnFlash, els.tabBtnChannels, els.tabBtnMonitor]) {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab, true));
   }
-  window.addEventListener('hashchange', () => switchTab(readTabFromHash(), false));
-  switchTab(readTabFromHash(), false);
+  // #zones opens the Channels & Zones tab at the Zones card
+  const followHash = () => {
+    switchTab(readTabFromHash(), false);
+    if (window.location.hash.toLowerCase() === '#zones') {
+      document.getElementById('zones-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+  window.addEventListener('hashchange', followHash);
+  followHash();
 
   // Quick disconnect monitor buttons in Flash & Channel Editor serial-lock bars
   els.btnFlashDisconnectMonitor.addEventListener('click', disconnectMonitor);
