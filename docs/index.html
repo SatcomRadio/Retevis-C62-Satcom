@@ -31,6 +31,8 @@
       </div>
 
       <ul class="pill-strip" aria-label="Supported radio modes and features">
+        <li>Zones &amp; Zone Scan</li>
+        <li>Pager</li>
         <li>Band Scope</li>
         <li>APRS</li>
         <li>P25 Trunking</li>
@@ -331,7 +333,7 @@
 
         <div class="callout-row">
           <div class="callout callout-info" role="note">
-            <strong>What an update keeps:</strong> Flashing firmware preserves your saved settings &amp; on-radio M1&ndash;M200 channels (<code>0x2B0000</code>), your custom channel list (<code>0x2C0000</code> unless replaced), and factory calibration (<code>0x3B0000</code>).
+            <strong>What an update keeps:</strong> Flashing firmware preserves your saved settings (<code>0x2B0000</code>), your channel zones (<code>0x380000</code>), your custom channel list (<code>0x2C0000</code> unless replaced), and factory calibration (<code>0x3B0000</code>).
           </div>
           <div class="callout callout-info" role="note">
             <strong>Full vs No-Voice:</strong> <strong>Full</strong> includes AMBE/IMBE digital voice &amp; TX for DMR/P25/YSF/D-STAR/NXDN. <strong>No-Voice</strong> omits AMBE/IMBE vocoders for patent-free regions while keeping FM, APRS, M17, TETRA OpenACELP, and digital metadata.
@@ -650,7 +652,7 @@
           </div>
         </div>
         <p class="helper-text editor-burn-note">
-          Flashing writes all 20 zones and replaces the zones on the radio. Use <strong>Read from Radio</strong> first to keep what you saved on the radio.
+          Flashing writes all 20 zones and replaces the zones on the radio. Use <strong>Read from Radio</strong> first to keep what you saved on the radio. Needs Ultra 62 v2.4.0 or later on the radio: older firmware keeps saved TETRA calls at <code>0x380000</code>, and writing zones there erases them.
         </p>
 
         <div id="zn-progress-box" class="progress-box hidden" aria-live="polite">
@@ -850,8 +852,8 @@
         <h2 class="section-heading">What's New in Ultra 62</h2>
         <div class="mini-grid">
           <article class="mini-card">
-            <h3>D-STAR RX &amp; TX</h3>
-            <p>Full D-STAR digital voice receive and transmit with MY/UR/RPT callsigns, slow-data text messages, and simplex/repeater channels.</p>
+            <h3>Pager Receive (POCSAG / FLEX)</h3>
+            <p>Menu &gt; Pager decodes POCSAG (512/1200/2400) and FLEX (1600/3200/6400) pages on any frequency into an on-radio log. Receive only; new in v2.4.0.</p>
           </article>
           <article class="mini-card">
             <h3>On-Radio APRS Beacons</h3>
@@ -866,8 +868,8 @@
             <p>Monitor two frequencies at once with Dual-Watch, sweep any frequency range automatically, or view signals live on the Band Scope.</p>
           </article>
           <article class="mini-card">
-            <h3>On-Radio Channel Editor</h3>
-            <p>Add, rename, and tweak channels directly on the C62 keypad without a PC &mdash; or build full multi-mode channel lists right in Tab 2.</p>
+            <h3>Channel Zones &amp; Zone Scan</h3>
+            <p>20 named zones of 100 channels, edited on the C62 keypad or in Tab 2. P2 scans the current zone; long P2 plays the Instant Replay. New in v2.4.0.</p>
           </article>
           <article class="mini-card">
             <h3>Browser Live Monitor &amp; Audio</h3>

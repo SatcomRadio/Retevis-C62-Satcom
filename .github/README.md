@@ -15,7 +15,7 @@
 > **[GitHub Repo](https://github.com/ralfstingervip/Retevis-C62-Ultra62)** ·
 > OpenRTX README: [README.md](../README.md) · Source: [scripts/c62/README.md](../scripts/c62/README.md)
 
-# Ultra 62 v2.3 — Multi-Mode Firmware for the Retevis C62
+# Ultra 62 v2.4 — Multi-Mode Firmware for the Retevis C62
 
 **Ultra 62** turns the affordable Retevis C62 handheld into an 8-mode digital
 and analog transceiver/scanner — forked from
@@ -93,20 +93,25 @@ Retevis C62.
   (Torch, Monitor, Reverse, Replay, Band Scope, etc.), plus digital RX boost,
   TX mic gain, key beep, and startup sound toggle.
 
-- **On-Radio Channel Editor (`Menu > Channel edit`)** — Create, edit, jump to,
-  or delete up to **200 multi-mode channels** (`M1–M200`) right on the radio
-  keypad across all 8 modes (Name, Mode, RX/TX freq, Bandwidth, Power, RX-Only,
-  CTCSS/DCS tones, DMR CC/Slot, P25 NAC, YSF DG-ID, M17 CAN).
+- **Channel Zones & On-Radio Channel Editor (`Menu > Channel edit`)** —
+  **20 named zones × 100 multi-mode channels** (2000 in all), created, edited,
+  jumped to or deleted right on the radio keypad across all 8 modes (Name,
+  Mode, RX/TX freq, Bandwidth, Power, RX-Only, CTCSS/DCS tones, DMR CC/Slot,
+  P25 NAC, YSF DG-ID, M17 CAN). Pick the zone in use with **Menu > Zone**;
+  **P2** scans it.
 - **Dual-Watch / Priority Channel (`Menu > Dual watch`)** — Set a priority
   frequency and toggle On/Off; the radio periodically checks it while idle on
   FM and holds on activity (`DW` / `DW RX` badge).
 - **Custom Range Scanner (`Menu > Range scan`)** — Scan any frequency span with
   custom step and live **CTCSS / DCS tone readout** via BK4819 (`Up`/`Down`
   skip, `Enter` tune VFO).
+- **Pager Receive (`Menu > Pager`)** — Decodes **POCSAG** (512 / 1200 /
+  2400) and **FLEX** (1600 / 3200 / 6400) pages on any receivable frequency,
+  newest first in an on-radio log. Receive only.
 - **Broadcast FM Radio (`Menu > FM radio`)** — 87.5–108 MHz on the built-in
   BK1080 chip with seek & 9 station presets (mutes automatically when your FM
   channel receives).
-- **Instant Replay (`P2`)** — Replays the last **15 s** of received audio in
+- **Instant Replay (long `P2`)** — Replays the last **15 s** of received audio in
   any mode, plus on-radio call history (`0`). Tuned alongside a 64 KB TETRA log
   ring for generous PSRAM headroom even with all voice & TX modes enabled.
 - **Torch (`P1`)** — Top white LED on/off anytime, even with the screen asleep.
@@ -194,23 +199,24 @@ cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v --verify-all 0x2c0000 channels.bin
 | Green key (top left) | **Enter** / **Green** (opens Menu) |
 | Red key (top right) | **ESC** / **Red** (back, cancel, VFO/Memory) |
 | Round rocker between them | **Up** / **Down** |
-| **P1** / **P2** | Torch / Instant Replay |
+| **P1** / **P2** | Torch / Zone scan (hold: Instant Replay) |
 | Side button below PTT | **Side key** (shortcut modifier) |
 
 ### Main Screen (Any Mode)
 
 | Button | Action |
 |---|---|
-| **Green** (Enter) | Open **Menu** (`Channels`, `Channel edit`, `Dual watch`, `Band scope`, `Range scan`, `APRS`, `Settings`, `FM radio`, `Self test`, `Info`, `About`) |
+| **Green** (Enter) | Open **Menu** (`Channels`, `Zone`, `Channel edit`, `Dual watch`, `Band scope`, `Range scan`, `APRS`, `Pager`, `Settings`, `FM radio`, `Self test`, `Info`, `About`) |
 | **Red** (ESC) | Switch VFO / Memory mode (FM; long **Red** in T mode) · Skip active call in DMR / P25 / YSF / D-STAR / NXDN |
 | **Up** / **Down** | VFO: step frequency · Memory: previous / next channel in the same mode |
 | **1–9** | VFO: direct frequency entry (7 digits, or **Enter** early) · Memory: type channel number |
 | Long **1–9** | Same as **Side key + number** without holding the side key (long **9** also unlocks keypad) |
 | **0** | Call history / recent calls (`FM`, `M17`, `D`, `N`, `P`, `Y`, `S`) · Calls list (`T`) |
-| Long **0** | FM: scan memory channels or VFO band · T: best-signal cell search |
+| Long **0** | Scan, as **P2** · T: best-signal cell search |
 | Long **\*** | FM: **Fast Copy** frequency + CTCSS/DCS from a nearby radio |
 | **P1** | **Torch** LED on / off (any screen, even asleep) |
-| **P2** | **Instant Replay** last transmission (press again for older; hold to stop) |
+| **P2** | Memory: **scan the current zone** · VFO: scan the band · press again to stop |
+| Long **P2** | **Instant Replay** of the last transmission (press again for older; **Red** stops) |
 
 ### Shortcuts (`Side key + number`)
 
@@ -242,14 +248,36 @@ shortcut mode; press again to unlatch):
 
 ## Mode & Feature Guides
 
-### On-Radio Channel Editor (`Menu > Channel edit`)
+### Channel Zones & On-Radio Channel Editor (`Menu > Channel edit`)
 
-- Create, edit, jump to, or delete up to **200 multi-mode channels** (`M1–M200`)
-  directly on the radio keypad — no PC required.
+- **20 zones of 100 channels** (2000 in all), each zone with a name of up to
+  15 characters (`Zone 1` … `Zone 20` until named). Memory mode shows the
+  channel list's channels first, then the used channels of the **current
+  zone**. The top bar shows the zone's name in memory mode (FM, M17, DMR and
+  D-STAR screens).
+- **Menu > Zone** (`Menu`, `2`): the 20 zones with their channel count, `*`
+  on the current one. **Green** makes the zone current and opens memory mode on
+  its first channel.
+- **Menu > Channel edit**: pick a zone, then **Channels** (its 100 slots),
+  **Rename** (keypad text entry, as for channel names) or **Use this zone**.
+  In the slots, `1–100` jumps to a slot, `#` to the next empty one, `*` to
+  the next used one; **Green** on a slot: **Edit fields**, **Save VFO here**,
+  **Go to channel** (makes its zone current), **Delete slot**. Slots show as
+  `Z2-15` (zone 2, slot 15).
 - Supports all **8 modes** (FM, DMR, P25, YSF, D-STAR, TETRA, NXDN, M17) with
   per-channel settings: **Name**, **Mode**, **RX/TX frequency**, **Bandwidth**,
   **Power**, **RX-Only**, **CTCSS/DCS tones**, **DMR CC/Slot**, **P25 NAC**,
   **YSF DG-ID**, and **M17 CAN**.
+- **Fast Copy** `#` saves to the first free slot of the current zone.
+- **Zone scan (`P2`)**: in memory mode, scans the used channels of the
+  current zone (at least 2), of the channel's mode or all modes. Up / Down
+  turn it, **Green** while paused stays there, any other key stops it back on
+  the channel it started from. **Menu > Settings > Scan**: **Resume** (Carrier,
+  Time 2 / 5 / 10 / 15 / 30 s, Stop), **Speed** (Fast, Normal, Slow: how long
+  each channel is listened to) and **Modes**.
+- The zones are kept on the radio at `0x380000` (192 KiB) and read / written
+  by the PC Programmer and the website in burn mode. At the first start, the
+  old memory channels `M1–M100` become **Zone 1** and `M101–M200` **Zone 2**.
 
 ### Dual-Watch (`Menu > Dual watch`) & Range Scanner (`Menu > Range scan`)
 
@@ -308,6 +336,24 @@ shortcut mode; press again to unlatch):
 
   TX uses CSMA (squelch-gated, 100 ms slots) and is restricted to amateur VHF/UHF
   bands (`144–148 MHz` and `420–450 MHz`).
+
+### Pager (`Menu > Pager`)
+
+- **Receive only** decoder for **POCSAG** (512, 1200, 2400 baud) and **FLEX**
+  (1600, 3200, 6400 bit/s). PTT does nothing while the pager runs.
+- **Protocol** (FLEX / POCSAG), **Speed** (**Auto**, or a fixed rate; kept per
+  protocol) and **Freq** (any receivable frequency, typed like the VFO;
+  default `148.8125 MHz`) are saved with the settings. **Start** opens the log.
+- **Log:** a header (protocol, speed, frequency, message count, AF peak %),
+  then the messages newest first in the small font: age, RIC / capcode, type
+  (`T` tone, `N` numeric, `A` alphanumeric, `B` binary) and bit rate, then the
+  text. **Up** / **Down** scroll, **Red** stops and goes back to the menu.
+  The last **32 messages** stay in RAM until the radio is switched off.
+- **Status:** not yet tested on the radio. The decoders agree with
+  multimon-ng on generated POCSAG (all 3 speeds) and FLEX (1600 / 3200 / 6400)
+  signals; FLEX 1600 also on an off-air recording made with a HackRF.
+- Only receive pages you are allowed to: in many countries the content of
+  pager messages is private by law.
 
 ### D-STAR DV (`S` mode)
 
@@ -419,8 +465,8 @@ Ready-to-flash binaries are hosted on the
 
 | Image | Voice Codecs & Digital TX | Best For |
 |---|---|---|
-| **`ultra62-full.bin`** | **Full Voice + TX:** OpenACELP (TETRA), Codec2 (M17), plus `mbelib-neo` AMBE+2, AMBE 3600×2400 & IMBE RX/TX for **P25, YSF, D-STAR, DMR & NXDN** | Full v2.3 experience: FM, APRS (+ beacons & inbox), D-STAR RX/TX, P25 conv/trunked + TX, YSF DN/VW + TX, DMR RX/TX, NXDN RX/TX, TETRA, M17, Band Scope, Dual-Watch, Range Scan & Channel Editor |
-| **`ultra62-novoice.bin`** | **Patent-Free / No-Voice:** FM, Band Scope, Dual-Watch, Range Scan, Channel Editor, APRS, M17, TETRA clear speech (OpenACELP), plus metadata/trunking/header decode for P25, YSF, D-STAR, DMR & NXDN (omits AMBE / IMBE) | Regions or uses requiring patent-free builds without AMBE / IMBE |
+| **`ultra62-full.bin`** | **Full Voice + TX:** OpenACELP (TETRA), Codec2 (M17), plus `mbelib-neo` AMBE+2, AMBE 3600×2400 & IMBE RX/TX for **P25, YSF, D-STAR, DMR & NXDN** | Full v2.4 experience: FM, APRS (+ beacons & inbox), Pager RX (POCSAG / FLEX), D-STAR RX/TX, P25 conv/trunked + TX, YSF DN/VW + TX, DMR RX/TX, NXDN RX/TX, TETRA, M17, Band Scope, Dual-Watch, Range Scan, Channel Zones + Zone Scan & Channel Editor |
+| **`ultra62-novoice.bin`** | **Patent-Free / No-Voice:** FM, Band Scope, Dual-Watch, Range Scan, Channel Zones + Zone Scan, Channel Editor, APRS, Pager RX (POCSAG / FLEX), M17, TETRA clear speech (OpenACELP), plus metadata/trunking/header decode for P25, YSF, D-STAR, DMR & NXDN (omits AMBE / IMBE) | Regions or uses requiring patent-free builds without AMBE / IMBE |
 | **`dsp_firmware.bin`** | Required CSK6 DSP image (flash once at `0x100000`) | First-time installation |
 
 Every push to GitHub also runs the **Build C62** GitHub Actions workflow

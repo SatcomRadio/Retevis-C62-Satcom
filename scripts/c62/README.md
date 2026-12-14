@@ -4,7 +4,7 @@
  - SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# Ultra 62 v2.3 — Multi-Mode Firmware for the Retevis C62
+# Ultra 62 v2.4 — Multi-Mode Firmware for the Retevis C62
 
 **Ultra 62** turns the affordable Retevis C62 handheld into an 8-mode digital
 and analog transceiver/scanner — forked from
@@ -94,10 +94,13 @@ Retevis C62.
 - **Custom Range Scanner (`Menu > Range scan`)** — Scan any frequency span with
   custom step and live **CTCSS / DCS tone readout** via BK4819 (`Up`/`Down`
   skip, `Enter` tune VFO).
+- **Pager Receive (`Menu > Pager`)** — Decodes **POCSAG** (512 / 1200 /
+  2400) and **FLEX** (1600 / 3200 / 6400) pages on any receivable frequency,
+  newest first in an on-radio log. Receive only.
 - **Broadcast FM Radio (`Menu > FM radio`)** — 87.5–108 MHz on the built-in
   BK1080 chip with seek & 9 station presets (mutes automatically when your FM
   channel receives).
-- **Instant Replay (`P2`)** — Replays the last **15 s** of received audio in
+- **Instant Replay (long `P2`)** — Replays the last **15 s** of received audio in
   any mode, plus on-radio call history (`0`). Tuned alongside a 64 KB TETRA log
   ring for generous PSRAM headroom even with all voice & TX modes enabled.
 - **Torch (`P1`)** — Top white LED on/off anytime, even with the screen asleep.
@@ -192,7 +195,7 @@ cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v --verify-all 0x2c0000 channels.bin
 
 | Button | Action |
 |---|---|
-| **Green** (Enter) | Open **Menu** (`Channels`, `Zone`, `Channel edit`, `Dual watch`, `Band scope`, `Range scan`, `APRS`, `Settings`, `FM radio`, `Self test`, `Info`, `About`) |
+| **Green** (Enter) | Open **Menu** (`Channels`, `Zone`, `Channel edit`, `Dual watch`, `Band scope`, `Range scan`, `APRS`, `Pager`, `Settings`, `FM radio`, `Self test`, `Info`, `About`) |
 | **Red** (ESC) | Switch VFO / Memory mode (FM; long **Red** in T mode) · Skip active call in DMR / P25 / YSF / D-STAR / NXDN |
 | **Up** / **Down** | VFO: step frequency · Memory: previous / next channel in the same mode |
 | **1–9** | VFO: direct frequency entry (7 digits, or **Enter** early) · Memory: type channel number |
@@ -323,6 +326,24 @@ shortcut mode; press again to unlatch):
   TX uses CSMA (squelch-gated, 100 ms slots) and is restricted to amateur VHF/UHF
   bands (`144–148 MHz` and `420–450 MHz`).
 
+### Pager (`Menu > Pager`)
+
+- **Receive only** decoder for **POCSAG** (512, 1200, 2400 baud) and **FLEX**
+  (1600, 3200, 6400 bit/s). PTT does nothing while the pager runs.
+- **Protocol** (FLEX / POCSAG), **Speed** (**Auto**, or a fixed rate; kept per
+  protocol) and **Freq** (any receivable frequency, typed like the VFO;
+  default `148.8125 MHz`) are saved with the settings. **Start** opens the log.
+- **Log:** a header (protocol, speed, frequency, message count, AF peak %),
+  then the messages newest first in the small font: age, RIC / capcode, type
+  (`T` tone, `N` numeric, `A` alphanumeric, `B` binary) and bit rate, then the
+  text. **Up** / **Down** scroll, **Red** stops and goes back to the menu.
+  The last **32 messages** stay in RAM until the radio is switched off.
+- **Status:** not yet tested on the radio. The decoders agree with
+  multimon-ng on generated POCSAG (all 3 speeds) and FLEX (1600 / 3200 / 6400)
+  signals; FLEX 1600 also on an off-air recording made with a HackRF.
+- Only receive pages you are allowed to: in many countries the content of
+  pager messages is private by law.
+
 ### D-STAR DV (`S` mode)
 
 - **4800 baud GMSK RX:** Decodes D-STAR DV voice (`AMBE 3600×2400` in
@@ -433,8 +454,8 @@ Ready-to-flash binaries are hosted on the
 
 | Image | Voice Codecs & Digital TX | Best For |
 |---|---|---|
-| **`ultra62-full.bin`** | **Full Voice + TX:** OpenACELP (TETRA), Codec2 (M17), plus `mbelib-neo` AMBE+2, AMBE 3600×2400 & IMBE RX/TX for **P25, YSF, D-STAR, DMR & NXDN** | Full v2.3 experience: FM, APRS (+ beacons & inbox), D-STAR RX/TX, P25 conv/trunked + TX, YSF DN/VW + TX, DMR RX/TX, NXDN RX/TX, TETRA, M17, Band Scope, Dual-Watch, Range Scan & Channel Editor |
-| **`ultra62-novoice.bin`** | **Patent-Free / No-Voice:** FM, Band Scope, Dual-Watch, Range Scan, Channel Editor, APRS, M17, TETRA clear speech (OpenACELP), plus metadata/trunking/header decode for P25, YSF, D-STAR, DMR & NXDN (omits AMBE / IMBE) | Regions or uses requiring patent-free builds without AMBE / IMBE |
+| **`ultra62-full.bin`** | **Full Voice + TX:** OpenACELP (TETRA), Codec2 (M17), plus `mbelib-neo` AMBE+2, AMBE 3600×2400 & IMBE RX/TX for **P25, YSF, D-STAR, DMR & NXDN** | Full v2.4 experience: FM, APRS (+ beacons & inbox), Pager RX (POCSAG / FLEX), D-STAR RX/TX, P25 conv/trunked + TX, YSF DN/VW + TX, DMR RX/TX, NXDN RX/TX, TETRA, M17, Band Scope, Dual-Watch, Range Scan, Channel Zones + Zone Scan & Channel Editor |
+| **`ultra62-novoice.bin`** | **Patent-Free / No-Voice:** FM, Band Scope, Dual-Watch, Range Scan, Channel Zones + Zone Scan, Channel Editor, APRS, Pager RX (POCSAG / FLEX), M17, TETRA clear speech (OpenACELP), plus metadata/trunking/header decode for P25, YSF, D-STAR, DMR & NXDN (omits AMBE / IMBE) | Regions or uses requiring patent-free builds without AMBE / IMBE |
 | **`dsp_firmware.bin`** | Required CSK6 DSP image (flash once at `0x100000`) | First-time installation |
 
 Every push to GitHub also runs the **Build C62** GitHub Actions workflow

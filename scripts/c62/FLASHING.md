@@ -4,7 +4,7 @@
  - SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# Flashing Ultra 62 v2.3 on the Retevis C62
+# Flashing Ultra 62 v2.4 on the Retevis C62
 
 You can flash **Ultra 62** straight from your browser with the **Ultra 62
 Browser Suite** (no software to install), or from the command line with
@@ -31,9 +31,14 @@ these USB-UART bridge chips:
 ## What an Update Keeps
 
 When you update Ultra 62 firmware (`0x000000`) later:
-- **Kept:** Saved settings and on-radio channels `M1–M200` (`0x2B0000`), your
+- **Kept:** Saved settings (`0x2B0000`), the channel zones (`0x380000`), your
   custom channel list (`0x2C0000`, unless you flash a new `channels.bin`), and
   per-unit factory RF calibration (`0x3B0000`).
+- **Updating to v2.4 from older firmware:** at the first start the old
+  on-radio channels `M1–M100` become **Zone 1** and `M101–M200` **Zone 2**
+  (the old copy at `0x2B0000` stays as it was). Flash v2.4 **before** you
+  write zones from the PC Programmer or the website: on older firmware
+  `0x380000` holds saved TETRA calls, and writing zones there erases them.
 - **Auto-skipped in Browser Suite:** The Web Flasher checks the hardware MD5 of
   each region before writing, so `dsp_firmware.bin` (`0x100000`) is
   automatically skipped when already up to date (saving ~40 s).

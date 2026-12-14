@@ -4,10 +4,10 @@
  - SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# Ultra 62 v2.3 First-Flash Checklist
+# Ultra 62 v2.4 First-Flash Checklist
 
 A practical walk-through to verify your Retevis C62 after flashing **Ultra 62
-v2.3** for the first time.
+v2.4** for the first time.
 
 ## First 10 Minutes (Quickstart)
 
@@ -108,13 +108,21 @@ Stock Backup** (or flash `c62-backup-YYYY-MM-DD.bin` at `0x000000` with
       **Upper**, and **Step**, then pick **Start** — verify scanning with live
       **CTCSS / DCS tone readout**, **Up / Down** skip, and **Green** (`Enter`)
       to tune the VFO.
-- [ ] **On-Radio Channel Editor**: open **Menu > Channel edit** — create, edit,
-      jump to, or delete a channel in `M1–M200` (supports all 8 modes, RX/TX
-      freq, bandwidth, power, tones, DMR CC/Slot, P25 NAC, YSF DG-ID, M17 CAN).
-- [ ] **Scan**: with squelch above Off, long-press **0** to scan memory
-      channels or VFO band.
-- [ ] **Instant Replay**: after receiving any transmission, press **P2** — the
+- [ ] **Channel Zones**: coming from older firmware, your old `M1–M100` are
+      now **Zone 1** and `M101–M200` **Zone 2**. **Menu > Zone** picks the
+      current zone; the top bar shows its name in memory mode.
+- [ ] **On-Radio Channel Editor**: open **Menu > Channel edit**, pick a zone —
+      create, edit, jump to, or delete a channel in its 100 slots (supports all
+      8 modes, RX/TX freq, bandwidth, power, tones, DMR CC/Slot, P25 NAC, YSF
+      DG-ID, M17 CAN), or rename the zone.
+- [ ] **Zone scan**: with squelch above Off, press **P2** in memory mode to
+      scan the current zone (VFO mode: the band); press again to stop.
+      **Menu > Settings > Scan** sets Resume and Speed.
+- [ ] **Instant Replay**: after receiving any transmission, hold **P2** — the
       last 15 s of audio replays (`Replay 1/N` at the top).
+- [ ] *(PC zones)* Write zones from the PC Programmer or the website only
+      after this firmware is on the radio: older firmware keeps saved TETRA
+      calls at `0x380000`.
 - [ ] **Broadcast FM Radio**: **Menu > FM radio** tunes 87.5–108 MHz (hold
       **Up/Down** to seek).
 - [ ] **Band Scope (works from any mode)**:
@@ -128,7 +136,7 @@ Stock Backup** (or flash `c62-backup-YYYY-MM-DD.bin` at `0x000000` with
   - At squelch `0–6` the top line shows `SQx MUTE` (silent sweep); at squelch
     `7+` a signal at the cursor opens live audio with a green `RX` indicator.
 
-## 3. APRS (1200 baud AFSK / AX.25 + Standalone Beacons)
+## 3. APRS (1200 baud AFSK / AX.25 + Standalone Beacons) & Pager
 
 - [ ] Open **Menu > APRS**, choose a regional **Preset** (or **Custom**
       frequency), configure **SSID**, **Message** (6 canned messages), and
@@ -146,6 +154,9 @@ Stock Backup** (or flash `c62-backup-YYYY-MM-DD.bin` at `0x000000` with
 
       or connect YAAC / Xastir / PinPoint / APRSIS32 to `localhost:8001` as a
       KISS-over-TCP TNC (TX allowed on 144–148 MHz and 420–450 MHz with CSMA).
+- [ ] **Pager (receive only)**: open **Menu > Pager**, set **Protocol**
+      (FLEX / POCSAG), **Speed** (Auto) and **Freq** of a local paging
+      channel, then **Start** — pages appear newest first; **Red** stops.
 
 ## 4. P25 Phase 1 (`P` mode)
 

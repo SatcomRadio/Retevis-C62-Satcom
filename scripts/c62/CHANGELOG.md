@@ -10,11 +10,13 @@ All notable releases of **Ultra 62** firmware and Web Tools for the Retevis C62.
 
 ---
 
-## Unreleased
+## v2.4.0 (2026-12-15)
 
 - **DSP changed?** No (`dsp_firmware.bin` unchanged).
 - **Channel-list format changed?** No. The saved memory channels move to a new
   flash area (below).
+- **Tested on the radio?** Not yet. Zones and Pager are checked with unit
+  tests and the emulator; the Pager decoders also on recorded signals (below).
 
 ### Firmware Highlights
 - **Channel zones:** the radio's memory channels are now **20 named zones of
@@ -41,6 +43,19 @@ All notable releases of **Ultra 62** firmware and Web Tools for the Retevis C62.
   longer listed. Flash this firmware before writing zones from the PC: on
   older firmware `0x380000` is still saved-call space, and writing zones there
   erases those calls (nothing else).
+- **Pager receive (Menu > Pager, right after APRS):** decodes **POCSAG**
+  (512 / 1200 / 2400) and **FLEX** (1600 / 3200 / 6400) pages. **Protocol**,
+  **Speed** (Auto or a fixed rate, kept per protocol) and **Freq** (any
+  receivable frequency; default 148.8125 MHz) are saved; **Start** opens the
+  log: the newest first in the small font, with age, RIC / capcode, type and
+  bit rate per message, Up / Down scroll, **Red** stops. The last 32 messages
+  are kept until power off. **Receive only:** PTT does nothing while the pager
+  runs. Not yet tested on the radio: the decoders agree with multimon-ng on
+  generated POCSAG (all 3 speeds) and FLEX (1600 / 3200 / 6400) signals, and
+  FLEX 1600 also on an off-air recording made with a HackRF.
+- **New menu order:** Channels, Zone, Channel edit, Dual watch, Band scope,
+  Range scan, APRS, Pager, Settings, FM radio, Self test, Info, About. The
+  number shortcuts in the menu move with it (`Menu`, `2` is now Zone).
 
 ---
 
