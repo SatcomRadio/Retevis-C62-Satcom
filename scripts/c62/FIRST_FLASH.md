@@ -193,7 +193,7 @@ Stock Backup** (or flash `c62-backup-YYYY-MM-DD.bin` at `0x000000` with
       history. For simplex DMO TX (`ultra62-full.bin` / `C62_DMR_TX=ON`), set
       Radio ID, Talkgroup, TX colour code, and Power in **Settings > DMR**.
 - [ ] **TETRA (`T`)**: tune a TETRA downlink carrier — verify cell lock,
-      OpenACELP clear speech, **Menu > Field test**, **# / \*** talkgroup
+      OpenACELP clear speech, **# / \*** talkgroup
       filter / hold, and **0** calls list (plus call following & cell tracking
       in **Settings > TETRA**).
 - [ ] **NXDN48 (`N`)**: tune a conventional or NEXEDGE Type-C trunked channel —

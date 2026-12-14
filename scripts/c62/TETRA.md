@@ -7,8 +7,8 @@
 # Ultra 62 TETRA Mode Manual (`T` Mode)
 
 This manual covers TETRA reception, call following, cell tracking/roaming,
-talkgroup filters, saved calls, SDS messages, activity statistics, Field Test,
-and serial receive logging in **Ultra 62** on the Retevis C62.
+talkgroup filters, saved calls, SDS messages, demodulator figures, and
+serial receive logging in **Ultra 62** on the Retevis C62.
 
 Return to the main guide: **[README.md](README.md)** · **[FLASHING.md](FLASHING.md)** · **[CHANGELOG.md](CHANGELOG.md)**
 
@@ -54,7 +54,7 @@ type-1 repeater or gateway display the repeater/gateway address.
 | **0** | **Short press:** open Calls list (recent + flash-saved calls) · **Long press:** best-signal cell search across neighbours and channel list |
 | **Up / Down** | VFO: step frequency · Memory: previous / next TETRA channel |
 | **P2** | **Instant Replay** of the last **15 seconds** of received audio (press again for older clips; hold to stop) |
-| **Green** (`Enter`) | Open Menu (`Channels`, `Saved calls`, `Messages`, `Activity`, `Field test`, `Band scope`, `Settings > TETRA`, …) |
+| **Green** (`Enter`) | Open Menu (`Channels`, `Band scope`, `Settings > TETRA`, …) |
 
 ### Idle & Active Call Screen
 
@@ -88,14 +88,14 @@ yellow, or `Hold <name>` in yellow while a talkgroup is held).
 
 ### On-Radio Talkgroup Ignore & Save
 
-From the **Calls list** (`0`) or **Activity** screen (`Menu > Activity`), you
-can manage talkgroups directly on the radio without rebuilding `channels.bin`:
+From the **Calls list** (`0`), you can manage talkgroups directly on the
+radio without rebuilding `channels.bin`:
 - **Ignore (runtime lockout):** temporarily mute/skip a noisy talkgroup so its
   calls are ignored in both main-carrier playback and call following.
 - **Save (mark for recording):** mark a talkgroup so its calls are saved to
   flash when **Settings > TETRA > Save calls** is set to **Marked**.
 
-### Demodulator Figures & Field Test (`Menu > Field test`)
+### Demodulator Figures
 
 Long-pressing **\*** toggles compact demodulator figures on Line 1, e.g.
 `e11% -234Hz o0 r1`:
@@ -104,9 +104,7 @@ Long-pressing **\*** toggles compact demodulator figures on Line 1, e.g.
 - **`o`**: Sample overruns (should stay `0`; rising values indicate CPU starvation).
 - **`r`**: Burst synchronizer restarts (at start, after overrun, or timing jump).
 
-For full diagnostics, open **Menu > Field test**, which shows live TMO/DMO
-mode, cell MCC/MNC/LA/CC, RMS phase error, carrier offset, learned **AFC**
-frequency correction, **CPU** utilization, overruns/resyncs, neighbour list,
+The PC link status packet also reports cell load, neighbour list, roaming state
 and recent carrier RSSI measurements.
 
 ---
@@ -178,27 +176,21 @@ start **On** by default):
 
 ---
 
-## Saved Calls, Instant Replay, Messages & Activity
+## Saved Calls, Instant Replay & Messages
 
 ### Saved Calls & 15 s Instant Replay
 - **Instant Replay (`P2`):** Replays the last **15 seconds** of received audio
   from RAM in any mode, even with *Save calls* off.
-- **Flash-Saved Calls (`0` or `Menu > Saved calls`):** When *Save calls* is
+- **Flash-Saved Calls (`0`, Calls list):** When *Save calls* is
   enabled, clear speech calls (1 s to 3 min) are stored compressed (~38 KB/min)
   in a 512 KB flash ring after the channel list (~13 minutes of audio, oldest
   evicted automatically). Press **Green** to inspect, **Green** again to play,
   or hold **Green** twice to delete. Incoming alarm calls preempt playback.
 
-### Messages (`Menu > Messages`)
-Keeps the last 20 TETRA short data messages (**SDS**, text and status) newest
-first (deduplicated within 30 s, showing `x3` repeat count). Press **Green** to
-read up to 127 wrapped characters. Cleared on power off.
-
-### Activity (`Menu > Activity`)
-Tracks the 32 busiest talkgroups and radios since power on (sorted by total
-talk time, regardless of active filter). Press **Green** on any entry for talk
-time, call/transmission counts, last-heard age, and a 24-hour activity bar
-chart (current hour in amber).
+### Messages (SDS)
+The last TETRA short data message (**SDS**, text or status) shows on the main
+screen for 30 seconds. The PC link gets its full text (up to 127
+characters) and sender.
 
 ---
 

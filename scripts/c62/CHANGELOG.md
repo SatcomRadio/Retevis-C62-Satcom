@@ -10,6 +10,18 @@ All notable releases of **Ultra 62** firmware and Web Tools for the Retevis C62.
 
 ---
 
+## Unreleased
+
+- **DSP changed?** No (`dsp_firmware.bin` unchanged).
+- **Channel-list format changed?** No.
+
+### Firmware Highlights
+- **Menu cleanup:** **Field test**, **Activity**, **Messages** and **Contacts** are gone from the main menu, with their screens and code (frees flash). To call a DMR talkgroup or radio, set it in **Channel edit** (TG and Call type) or call back from the call history (`0`). The last TETRA SDS still shows on the main screen and goes to the PC link; cell, neighbour and signal figures still go to the PC link.
+- **New menu order:** Channels, Channel edit, Dual watch, Band scope, Range scan, APRS, Settings, FM radio, Self test, Info, About.
+- **More free flash:** the voice codec lookup tables were stored twice (decoder and encoder); each is now stored once. With the menu cleanup the Full build drops from 90.1% to 83.1% of the 1 MB flash (about 72 KB freed). Decoded and encoded audio is unchanged.
+
+---
+
 ## v2.2.1 (2026-12-14)
 
 - **DSP changed?** No (`dsp_firmware.bin` unchanged).

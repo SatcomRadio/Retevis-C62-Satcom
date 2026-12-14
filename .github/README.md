@@ -79,7 +79,7 @@ Retevis C62.
 - **TETRA** (`T` mode) — TMO downlink & DMO RX with OpenACELP clear speech,
   multi-carrier call following, automatic cell roaming, flash-saved calls,
   talkgroup filters/holds/priorities/alarms, on-radio Ignore/Save talkgroups,
-  SDS messages, activity stats, and Field Test screen. See the complete
+  and last-SDS display. See the complete
   **[TETRA Mode Manual (TETRA.md)](../scripts/c62/TETRA.md)**.
 - **NXDN48** (`N` mode) — Conventional & NEXEDGE Type-C trunked RX with RAN
   filter, per-channel RAN/TG/LCN, and talkgroup aliases, plus **NXDN48
@@ -201,7 +201,7 @@ cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v --verify-all 0x2c0000 channels.bin
 
 | Button | Action |
 |---|---|
-| **Green** (Enter) | Open **Menu** (`Channels`, `Channel edit`, `Band scope`, `Range scan`, `Dual watch`, `APRS`, `FM radio`, `Field test`, `Self test`, `Settings`, …) |
+| **Green** (Enter) | Open **Menu** (`Channels`, `Channel edit`, `Dual watch`, `Band scope`, `Range scan`, `APRS`, `Settings`, `FM radio`, `Self test`, `Info`, `About`) |
 | **Red** (ESC) | Switch VFO / Memory mode (FM; long **Red** in T mode) · Skip active call in DMR / P25 / YSF / D-STAR / NXDN |
 | **Up** / **Down** | VFO: step frequency · Memory: previous / next channel in the same mode |
 | **1–9** | VFO: direct frequency entry (7 digits, or **Enter** early) · Memory: type channel number |
@@ -380,8 +380,8 @@ shortcut mode; press again to unlatch):
 - **TETRA (`T`):** Receives TMO downlinks and DMO bursts in the **400–480 MHz**
   C62 UHF range with **OpenACELP** clear speech (patent-free, included in all
   builds), multi-carrier call following, automatic cell roaming, flash-saved
-  calls (`0`), on-radio Ignore/Save talkgroups, SDS `Menu > Messages`,
-  `Menu > Activity`, **Menu > Field test**, and a 64 KB PSRAM receive log.
+  calls (`0`), on-radio Ignore/Save talkgroups, the last SDS on the main
+  screen, and a 64 KB PSRAM receive log.
   **See [TETRA.md](../scripts/c62/TETRA.md) for the full TETRA manual.**
 - **NXDN48 (`N`):** Receives conventional and NEXEDGE Type-C trunked networks
   with RAN filtering, per-channel RAN/TG/LCN, and talkgroup aliases
