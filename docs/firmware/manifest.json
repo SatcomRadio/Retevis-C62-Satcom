@@ -1,5 +1,5 @@
 {
-  "version": "Ultra 62 v2.3.0",
+  "version": "Ultra 62 v2.3.1",
   "updated": "2026-12-14",
   "notes": "https://github.com/ralfstingervip/Retevis-C62-Ultra62/blob/main/scripts/c62/CHANGELOG.md",
   "burner": {
@@ -18,23 +18,23 @@
       "id": "full",
       "name": "Ultra 62 Full",
       "badge": "Recommended",
-      "tagline": "All Modes + Digital Voice + TX (v2.3.0)",
+      "tagline": "All Modes + Digital Voice + TX (v2.3.1)",
       "description": "FM (TOT/BCL/Monitor/Reverse), Band Scope, APRS Position Beacons & Message Inbox, D-STAR RX/TX + Reflector Quick-Link, P25 Phase 1 + Multi-System Trunking/Lockouts + Voice/TX, YSF DN/VW + TX DG-ID/Splits, DMR Voice/TX + Talker Alias/TG Filter, NXDN48 Voice/TX, TETRA + Ignore/Save, M17, Dual-Watch, Range Scan, Programmable P1/P2 Keys, and On-Radio Channel Editor with Edit VFO (VFO = channel routing).",
       "file": "ultra62-full.bin",
       "address": 0,
-      "size": 871780,
-      "md5": "f1a070d7d369368489c17920e8b6de14"
+      "size": 871764,
+      "md5": "386041e9f9440edd6ddd78214c89ba78"
     },
     {
       "id": "novoice",
       "name": "Ultra 62 No-Voice",
       "badge": "Patent-Free",
-      "tagline": "All Modes without AMBE/IMBE Vocoders (v2.3.0)",
+      "tagline": "All Modes without AMBE/IMBE Vocoders (v2.3.1)",
       "description": "FM (TOT/BCL/Monitor/Reverse), Band Scope, APRS Position Beacons & Message Inbox, M17, TETRA + Ignore/Save, Dual-Watch, Range Scan, Programmable P1/P2 Keys, On-Radio Channel Editor with Edit VFO, plus D-STAR, P25 Phase 1 (Multi-System Trunking/Lockouts), YSF, DMR (Talker Alias/TG Filter), and NXDN metadata without vocoder audio.",
       "file": "ultra62-novoice.bin",
       "address": 0,
-      "size": 615944,
-      "md5": "9f7b70c83d5d41ba3687060e3afe98ae"
+      "size": 615968,
+      "md5": "aaca00f7c1b1077b1a5e13056aa6c420"
     }
   ]
 }
