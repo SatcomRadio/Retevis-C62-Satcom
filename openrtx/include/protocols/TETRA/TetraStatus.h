@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-/** Neighbour cells kept for the field test screen */
+/** Neighbour cells kept, for the PC link */
 #define TETRA_STATUS_NEIGHBOURS 7
 /** Carriers of the last signal measurement kept, strongest first */
 #define TETRA_STATUS_MEASURED 6
@@ -84,7 +84,7 @@ struct tetraStatus {
     uint16_t resyncs;         /**< Burst synchronisation restarts */
     int16_t carrierHz;        /**< Carrier offset estimate */
 
-    /* Field test */
+    /* Cell details, for the PC link */
     uint8_t load;        /**< Serving cell load: 0 unknown, 1 low .. 3 high */
     uint8_t nNeighbours; /**< Neighbour cells broadcast */
     struct tetraStatusNeighbour neighbour[TETRA_STATUS_NEIGHBOURS];
@@ -176,8 +176,8 @@ void tetraStatus_endCall(void);
 void tetraStatus_select(uint16_t callId, uint32_t dst, uint32_t talker,
                         bool group);
 
-/** Messages (SDS) kept, newest first */
-#define TETRA_MESSAGES_KEPT 20
+/** Messages (SDS) kept, newest first: the PC link reads only the newest */
+#define TETRA_MESSAGES_KEPT 1
 
 struct tetraMessage {
     uint32_t src;    /**< Sender SSI */
@@ -196,20 +196,6 @@ uint8_t tetraStatus_messageCount(void);
  * @return false past the oldest.
  */
 bool tetraStatus_message(uint8_t n, struct tetraMessage *out);
-
-struct tetraActivityEntry;
-
-/** @return the number of talkgroups and radios in the activity log. */
-uint8_t tetraStatus_activityCount(void);
-
-/**
- * Activity log since power on (TetraActivity.h).
- *
- * @param n: 0 for the busiest, by talk time.
- * @param out: its calls, talk time and talk time per hour.
- * @return false past the last.
- */
-bool tetraStatus_activity(uint8_t n, struct tetraActivityEntry *out);
 
 /**
  * The call heard now, without copying the whole status (for the call
@@ -318,16 +304,6 @@ void tetra_getDiag(struct tetraDiag *out);
  * (CONFIG_TETRA_EQ_INIT) rather than a pass-through.
  */
 void tetra_requestReset(bool seedEqualizer);
-
-/**
- * Return the AFC fine-tuning offset currently applied to the receiver, Hz.
- */
-int32_t tetra_afcApplied(void);
-
-/**
- * Reset the learned and applied TETRA AFC offset to 0 Hz.
- */
-void tetra_resetAfc(void);
 
 #ifdef __cplusplus
 }

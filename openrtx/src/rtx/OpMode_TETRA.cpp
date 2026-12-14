@@ -885,7 +885,6 @@ static long long afcStart;
 static long long lastCrcTick;
 static volatile int32_t afcApplied;
 static bool afcLoaded; /* Stored correction read, once per power on */
-static volatile bool afcResetRequest;
 
 static int32_t afcStored(void)
 {
@@ -922,31 +921,11 @@ static void afcApply(int32_t offset)
     }
 }
 
-static bool afcCheckReset(void)
-{
-    if (!afcResetRequest)
-        return false;
-    afcResetRequest = false;
-    afcOffset = 0;
-    afcLoaded = true;
-    afcSum = 0;
-    afcCount = 0;
-    afcStart = getTick();
-    lastCrcTick = afcStart;
-    afcApply(0);
-    pthread_mutex_lock(&state_mutex);
-    state.settings.tetraAfcOffset = 0;
-    pthread_mutex_unlock(&state_mutex);
-    return true;
-}
-
 /**
  * Called after each block of samples.
  */
 static void afcUpdate(void)
 {
-    if (afcCheckReset())
-        return;
     if (!afcEnabled()) {
         afcApply(0);
         afcSum = 0;
@@ -1132,21 +1111,19 @@ void OpMode_TETRA::enable()
     platform_ledOff(GREEN); /* Lit only while speech plays (TetraSpeech.c) */
 #ifdef CONFIG_TETRA_AFC
     /* The stored correction, once per power on */
-    if (!afcCheckReset()) {
-        if (!afcLoaded) {
-            int32_t stored = afcStored();
-            if (stored > AFC_RANGE || stored < -AFC_RANGE)
-                stored = 0;
-            afcOffset = (stored / 10) * 10;
-            afcLoaded = true;
-        }
-        /* Before receiving starts: no retune once it has settled */
-        afcApply(afcEnabled() ? afcOffset : 0);
-        afcSum = 0;
-        afcCount = 0;
-        afcStart = getTick();
-        lastCrcTick = afcStart; /* Not "lost" before trying */
+    if (!afcLoaded) {
+        int32_t stored = afcStored();
+        if (stored > AFC_RANGE || stored < -AFC_RANGE)
+            stored = 0;
+        afcOffset = (stored / 10) * 10;
+        afcLoaded = true;
     }
+    /* Before receiving starts: no retune once it has settled */
+    afcApply(afcEnabled() ? afcOffset : 0);
+    afcSum = 0;
+    afcCount = 0;
+    afcStart = getTick();
+    lastCrcTick = afcStart; /* Not "lost" before trying */
 #endif
     reset();
     tetraSpeech_start();
@@ -1249,9 +1226,6 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
     }
 
     rtxCfg = rtx;
-#ifdef CONFIG_TETRA_AFC
-    afcCheckReset();
-#endif
     if (startRx) {
         startSampling();
         radio_enableRx();
@@ -1574,20 +1548,4 @@ void tetra_requestReset(bool seedEqualizer)
 {
     eqSeed = seedEqualizer;
     resetRequest = true;
-}
-
-int32_t tetra_afcApplied(void)
-{
-#ifdef CONFIG_TETRA_AFC
-    return afcApplied;
-#else
-    return 0;
-#endif
-}
-
-void tetra_resetAfc(void)
-{
-#ifdef CONFIG_TETRA_AFC
-    afcResetRequest = true;
-#endif
 }

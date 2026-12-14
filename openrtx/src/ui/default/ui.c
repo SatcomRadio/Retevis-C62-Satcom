@@ -93,7 +93,6 @@ extern void m17_skipCall(void);
 #include "protocols/TETRA/TetraIds.h"
 #include "protocols/TETRA/TetraStatus.h"
 #include "protocols/TETRA/TetraSpeech.h"
-#include "protocols/TETRA/TetraActivity.h"
 #endif
 #ifdef CONFIG_DMR_RX
 #include "protocols/DMR/DmrStatus.h"
@@ -150,8 +149,6 @@ extern void _ui_drawMenuChannel(ui_state_t* ui_state);
 extern int _ui_channelOfMode(uint8_t mode, uint8_t n);
 extern int _ui_channelModeAt(uint8_t n);
 extern int _ui_channelModeIndex(uint8_t mode);
-extern int _ui_getContactName(char *buf, uint8_t max_len, uint8_t index);
-extern void _ui_drawMenuContacts(ui_state_t* ui_state);
 #ifdef CONFIG_GPS
 extern void _ui_drawMenuGPS();
 extern void _ui_drawSettingsGPS(ui_state_t* ui_state);
@@ -188,40 +185,32 @@ extern void _ui_reset_menu_anouncement_tracking();
 // TODO: get these from ui strings / currentLanguage
 const char *menu_items[] =
 {
-    "Settings",
+    "Channels",
 #ifndef CONFIG_CHLIST
     "Banks",
-#endif
-    "Channels",
-    "Contacts",
-#ifdef CONFIG_GPS
-    "GPS",
-#endif
-#ifdef CONFIG_BCAST_FM
-    "FM radio",
-#endif
-#ifdef CONFIG_SPECTRUM
-    "Band scope",
-#endif
-#ifdef CONFIG_APRS
-    "APRS",
-#endif
-    "Dual watch",
-#ifdef CONFIG_SCAN
-    "Range scan",
 #endif
 #ifdef CONFIG_MEMCH
     "Channel edit",
 #endif
-#ifdef CONFIG_TETRA
-    "Messages",
-    "Activity",
+    "Dual watch",
+#ifdef CONFIG_SPECTRUM
+    "Band scope",
+#endif
+#ifdef CONFIG_SCAN
+    "Range scan",
+#endif
+#ifdef CONFIG_APRS
+    "APRS",
+#endif
+    "Settings",
+#ifdef CONFIG_BCAST_FM
+    "FM radio",
+#endif
+#ifdef CONFIG_GPS
+    "GPS",
 #endif
 #ifdef CONFIG_SELFTEST
     "Self test",
-#endif
-#ifdef CONFIG_TETRA
-    "Field test",
 #endif
     "Info",
     "About"
@@ -1311,14 +1300,9 @@ static void _ui_fsm_confirmVFOInput(bool *sync_rtx)
 /* In ui_main.c */
 extern void _ui_tetraToggleLine1(void);
 extern void _ui_drawTetraRecent(ui_state_t *ui_state);
-extern void _ui_drawTetraFieldTest(ui_state_t *ui_state);
 extern void _ui_drawSettingsTetra(ui_state_t *ui_state);
 extern uint32_t _ui_tetraHoldCandidate(void);
 extern void _ui_drawTetraRecentDetail(ui_state_t *ui_state);
-extern void _ui_drawTetraMessages(ui_state_t *ui_state);
-extern void _ui_drawTetraMessage(ui_state_t *ui_state);
-extern void _ui_drawTetraActivity(ui_state_t *ui_state);
-extern void _ui_drawTetraActivityDetail(ui_state_t *ui_state);
 extern bool _ui_tetraCallActive(void);
 
 /**
@@ -1713,7 +1697,7 @@ static void _ui_dmrStepSlot(void)
     _ui_dmrApplySettings();
 }
 
-#ifdef CONFIG_DMR_TX
+#if defined(CONFIG_DMR_TX) && defined(CONFIG_TETRA)
 /**
  * The DMR channel in use calls id from now on (a memory channel until it
  * is loaded again).
@@ -7630,7 +7614,6 @@ static bool _ui_repeatScreen()
         case MENU_TOP:
         case MENU_BANK:
         case MENU_CHANNEL:
-        case MENU_CONTACTS:
         case MENU_SETTINGS:
         case MENU_BACKUP_RESTORE:
         case MENU_INFO:
@@ -7645,9 +7628,6 @@ static bool _ui_repeatScreen()
         case SETTINGS_TETRA:
         case TONE_PICK:
         case TETRA_RECENT:
-        case TETRA_FIELD_TEST:
-        case TETRA_MESSAGES:
-        case TETRA_ACTIVITY:
 #ifdef CONFIG_DMR_RX
         case SETTINGS_DMR:
 #endif
@@ -9753,33 +9733,6 @@ void ui_updateFSM(bool *sync_rtx)
             case TETRA_RECENT_DETAIL:
                 _ui_callDetailKey(msg);
                 break;
-            // TETRA field test: scrolls; Enter searches for the best signal
-            case TETRA_FIELD_TEST:
-                if(msg.long_press)
-                    break;
-                if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
-                {
-                    if(ui_state.menu_selected > 0)
-                        ui_state.menu_selected--;
-                }
-                else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
-                {
-                    ui_state.menu_selected++;
-                }
-                else if(msg.keys & KEY_ENTER)
-                {
-                    tetraStatus_requestSearch();
-                }
-                else if(msg.keys & KEY_HASH)
-                {
-                    tetra_resetAfc();
-                    ui_toast("AFC reset", 1500, UI_TOAST_OK);
-                }
-                else if(msg.keys & KEY_ESC)
-                {
-                    _ui_menuBack(MENU_TOP);
-                }
-                break;
             #endif
             case MENU_TOP:
             {
@@ -9809,9 +9762,6 @@ void ui_updateFSM(bool *sync_rtx)
                         case M_CHANNEL:
                             state.ui_screen = MENU_CHANNEL;
                             ui_state.channel_mode = 0;
-                            break;
-                        case M_CONTACTS:
-                            state.ui_screen = MENU_CONTACTS;
                             break;
 #ifdef CONFIG_GPS
                         case M_GPS:
@@ -9857,17 +9807,6 @@ void ui_updateFSM(bool *sync_rtx)
                             state.ui_screen = CHEDIT_LIST;
                             break;
 #endif
-#ifdef CONFIG_TETRA
-                        case M_MESSAGES:
-                            ui_state.msg_sel = 0;
-                            state.ui_screen = TETRA_MESSAGES;
-                            break;
-                        case M_ACTIVITY:
-                            ui_state.activity_sel = 0;
-                            state.ui_screen = TETRA_ACTIVITY;
-                            break;
-#endif
-
                         case M_SETTINGS:
                             state.ui_screen = MENU_SETTINGS;
                             break;
@@ -9877,11 +9816,6 @@ void ui_updateFSM(bool *sync_rtx)
 #ifdef CONFIG_SELFTEST
                         case M_SELF_TEST:
                             _ui_selfTestOpen();
-                            break;
-#endif
-#ifdef CONFIG_TETRA
-                        case M_FIELD_TEST:
-                            state.ui_screen = TETRA_FIELD_TEST;
                             break;
 #endif
                         case M_ABOUT:
@@ -9899,8 +9833,6 @@ void ui_updateFSM(bool *sync_rtx)
             case MENU_BANK:
             // Channel menu screen
             case MENU_CHANNEL:
-            // Contacts menu screen
-            case MENU_CONTACTS:
                 if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
                     // Using 1 as parameter disables menu wrap around
                     _ui_menuUp(1);
@@ -9925,13 +9857,6 @@ void ui_updateFSM(bool *sync_rtx)
                                                        next) >= 0);
                         if(more)
                             ui_state.menu_selected = next;
-                    }
-                    else if(state.ui_screen == MENU_CONTACTS)
-                    {
-                        char name[CPS_STR_SIZE];
-                        if(_ui_getContactName(name, sizeof(name),
-                                              ui_state.menu_selected + 1) != -1)
-                            ui_state.menu_selected += 1;
                     }
                 }
                 else if((state.ui_screen == MENU_CHANNEL)
@@ -10005,29 +9930,6 @@ void ui_updateFSM(bool *sync_rtx)
                             state.ui_screen = MAIN_MEM;
                         }
                     }
-#if defined(CONFIG_CHLIST) && defined(CONFIG_DMR_TX)
-                    if(state.ui_screen == MENU_CONTACTS)
-                    {
-                        // A DMR contact picked: talkgroup or private call
-                        uint32_t id;
-                        const char *name;
-                        uint8_t flags = 0;
-                        if(chlist_dmrContactEx(ui_state.menu_selected, &id,
-                                               &name, &flags))
-                        {
-                            char t[24];
-                            bool priv = ((flags & (uint8_t)(CHLIST_DMR_PRIVATE >> 24)) != 0);
-                            if(_ui_dmrCall(id, priv))
-                            {
-                                *sync_rtx = true;
-                                snprintf(t, sizeof(t), "%s %lu",
-                                         priv ? "PC" : "TG", (unsigned long)id);
-                                ui_toast(t, 1500, UI_TOAST_OK);
-                                _ui_menuBack(ui_state.last_main_state);
-                            }
-                        }
-                    }
-#endif
                 }
                 else if(msg.keys & KEY_ESC)
                 {
@@ -10779,91 +10681,6 @@ void ui_updateFSM(bool *sync_rtx)
                 break;
             #endif
 
-
-            #ifdef CONFIG_TETRA
-            // Messages: up / down select, green opens one, red goes back
-            case TETRA_MESSAGES:
-            case TETRA_MESSAGE:
-            {
-                uint8_t count = tetraStatus_messageCount();
-                if(msg.long_press || msg.keys == 0)
-                    break;
-                if(msg.keys & (KEY_UP | KNOB_LEFT))
-                {
-                    if(ui_state.msg_sel > 0)
-                        ui_state.msg_sel--;
-                }
-                else if(msg.keys & (KEY_DOWN | KNOB_RIGHT))
-                {
-                    if(ui_state.msg_sel + 1 < count)
-                        ui_state.msg_sel++;
-                }
-                else if((msg.keys & KEY_ENTER) && count > 0
-                        && state.ui_screen == TETRA_MESSAGES)
-                    state.ui_screen = TETRA_MESSAGE;
-                else if(msg.keys & KEY_ESC)
-                {
-                    if(state.ui_screen == TETRA_MESSAGE)
-                        state.ui_screen = TETRA_MESSAGES;
-                    else
-                        _ui_menuBack(MENU_TOP);
-                }
-                break;
-            }
-
-            // Activity: up/down select, green shows one, * ignore, # save, red back
-            case TETRA_ACTIVITY:
-            case TETRA_ACTIVITY_DETAIL:
-            {
-                uint8_t count = tetraStatus_activityCount();
-                if(msg.long_press || msg.keys == 0)
-                    break;
-                if(msg.keys & (KEY_UP | KNOB_LEFT))
-                {
-                    if(ui_state.activity_sel > 0)
-                        ui_state.activity_sel--;
-                }
-                else if(msg.keys & (KEY_DOWN | KNOB_RIGHT))
-                {
-                    if(ui_state.activity_sel + 1 < count)
-                        ui_state.activity_sel++;
-                }
-                else if((msg.keys & KEY_STAR) && (count > 0))
-                {
-                    struct tetraActivityEntry e;
-                    if(tetraStatus_activity(ui_state.activity_sel, &e)
-                       && (e.dst != 0))
-                    {
-                        bool ign = tetraIds_toggleIgnore(e.dst);
-                        ui_toast(ign ? "TG ignored" : "TG unignored", 1500,
-                                 ign ? UI_TOAST_WARN : UI_TOAST_OK);
-                    }
-                }
-                else if((msg.keys & KEY_HASH) && (count > 0))
-                {
-                    struct tetraActivityEntry e;
-                    if(tetraStatus_activity(ui_state.activity_sel, &e)
-                       && (e.dst != 0))
-                    {
-                        bool sv = tetraIds_toggleSave(e.dst);
-                        ui_toast(sv ? "TG marked save" : "TG unmarked", 1500,
-                                 UI_TOAST_OK);
-                    }
-                }
-                else if((msg.keys & KEY_ENTER) && count > 0
-                        && state.ui_screen == TETRA_ACTIVITY)
-                    state.ui_screen = TETRA_ACTIVITY_DETAIL;
-                else if(msg.keys & KEY_ESC)
-                {
-                    if(state.ui_screen == TETRA_ACTIVITY_DETAIL)
-                        state.ui_screen = TETRA_ACTIVITY;
-                    else
-                        _ui_menuBack(MENU_TOP);
-                }
-                break;
-            }
-            #endif
-
             case SETTINGS_ACCESSIBILITY:
                 if(msg.keys & KEY_LEFT || (ui_state.edit_mode &&
                    (msg.keys & KEY_DOWN || msg.keys & KNOB_LEFT)))
@@ -11610,10 +11427,6 @@ bool ui_updateGUI()
         case MENU_CHANNEL:
             _ui_drawMenuChannel(&ui_state);
             break;
-        // Contacts menu screen
-        case MENU_CONTACTS:
-            _ui_drawMenuContacts(&ui_state);
-            break;
 #ifdef CONFIG_GPS
         // GPS menu screen
         case MENU_GPS:
@@ -11631,9 +11444,6 @@ bool ui_updateGUI()
             break;
         case TETRA_RECENT_DETAIL:
             _ui_drawTetraRecentDetail(&ui_state);
-            break;
-        case TETRA_FIELD_TEST:
-            _ui_drawTetraFieldTest(&ui_state);
             break;
 #endif
 #ifdef CONFIG_DMR_RX
@@ -11782,20 +11592,6 @@ bool ui_updateGUI()
 #ifdef CONFIG_BCAST_FM
         case BCAST_FM:
             _ui_drawBcast(&ui_state);
-            break;
-#endif
-#ifdef CONFIG_TETRA
-        case TETRA_MESSAGES:
-            _ui_drawTetraMessages(&ui_state);
-            break;
-        case TETRA_MESSAGE:
-            _ui_drawTetraMessage(&ui_state);
-            break;
-        case TETRA_ACTIVITY:
-            _ui_drawTetraActivity(&ui_state);
-            break;
-        case TETRA_ACTIVITY_DETAIL:
-            _ui_drawTetraActivityDetail(&ui_state);
             break;
 #endif
 #ifdef CONFIG_SELFTEST

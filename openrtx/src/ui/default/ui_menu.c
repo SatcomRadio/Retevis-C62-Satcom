@@ -123,7 +123,7 @@ static bool DidSelectedMenuItemChange(char* menuName, char* menuValue)
 Normally we determine if we should say the word menu if a menu entry has no
 associated value that can be changed.
 There are some menus however with no associated value which are not submenus,
-e.g. the entries under Channels, contacts, Info,
+e.g. the entries under Channels, Info,
 which are navigable but not modifyable.
 */
 static bool ScreenContainsReadOnlyEntries(int menuScreen)
@@ -131,7 +131,6 @@ static bool ScreenContainsReadOnlyEntries(int menuScreen)
     switch (menuScreen)
     {
     case MENU_CHANNEL:
-    case MENU_CONTACTS:
     case MENU_INFO:
         return true;
     }
@@ -1857,25 +1856,6 @@ static int _ui_getChannelOfModeName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-int _ui_getContactName(char *buf, uint8_t max_len, uint8_t index)
-{
-#if defined(CONFIG_CHLIST) && defined(CONFIG_DMR_RX)
-    /* The DMR contacts of the channel list: name and ID */
-    uint32_t id;
-    const char *name;
-    if (!chlist_dmrContact(index, &id, &name))
-        return -1;
-    sniprintf(buf, max_len, "%s  %lu", name, (unsigned long)id);
-    return 0;
-#else
-    contact_t contact;
-    int result = cps_readContact(&contact, index);
-    if(result != -1)
-        sniprintf(buf, max_len, "%s", contact.name);
-    return result;
-#endif
-}
-
 void _ui_drawMenuTop(ui_state_t* ui_state)
 {
     gfx_clearScreen();
@@ -1912,16 +1892,6 @@ void _ui_drawMenuChannel(ui_state_t* ui_state)
               color_white, "%s %s", _ui_channelModeName(listedMode),
               currentLanguage->channels);
     _ui_drawMenuList(ui_state->menu_selected, _ui_getChannelOfModeName);
-}
-
-void _ui_drawMenuContacts(ui_state_t* ui_state)
-{
-    gfx_clearScreen();
-    // Print "Contacts" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->contacts);
-    // Print contact entries
-    _ui_drawMenuList(ui_state->menu_selected, _ui_getContactName);
 }
 
 #ifdef CONFIG_GPS

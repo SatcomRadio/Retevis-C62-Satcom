@@ -41,7 +41,6 @@ enum uiScreen
     MENU_TOP,
     MENU_BANK,
     MENU_CHANNEL,
-    MENU_CONTACTS,
     MENU_GPS,
     MENU_SETTINGS,
     MENU_BACKUP_RESTORE,
@@ -61,16 +60,11 @@ enum uiScreen
     LOW_BAT,
     TETRA_RECENT,
     TETRA_RECENT_DETAIL,
-    TETRA_FIELD_TEST,
     SETTINGS_TETRA,
     FAST_COPY,
     SPECTRUM,
     TONE_PICK,
     BCAST_FM,
-    TETRA_MESSAGES,
-    TETRA_MESSAGE,
-    TETRA_ACTIVITY,
-    TETRA_ACTIVITY_DETAIL,
     SELF_TEST,
     SETTINGS_DMR,
     CALL_HISTORY,
@@ -125,40 +119,32 @@ enum SetRxTx
 // menu elements even if some elements may be missing (GPS)
 enum menuItems
 {
-    M_SETTINGS = 0,
+    M_CHANNEL = 0,
 #ifndef CONFIG_CHLIST
     M_BANK,   /* The channel list has no banks */
-#endif
-    M_CHANNEL,
-    M_CONTACTS,
-#ifdef CONFIG_GPS
-    M_GPS,
-#endif
-#ifdef CONFIG_BCAST_FM
-    M_BCAST,
-#endif
-#ifdef CONFIG_SPECTRUM
-    M_SPECTRUM,
-#endif
-#ifdef CONFIG_APRS
-    M_APRS,
-#endif
-    M_DUALWATCH,
-#ifdef CONFIG_SCAN
-    M_RANGE_SCAN,
 #endif
 #ifdef CONFIG_MEMCH
     M_CHEDIT,
 #endif
-#ifdef CONFIG_TETRA
-    M_MESSAGES,
-    M_ACTIVITY,
+    M_DUALWATCH,
+#ifdef CONFIG_SPECTRUM
+    M_SPECTRUM,
+#endif
+#ifdef CONFIG_SCAN
+    M_RANGE_SCAN,
+#endif
+#ifdef CONFIG_APRS
+    M_APRS,
+#endif
+    M_SETTINGS,
+#ifdef CONFIG_BCAST_FM
+    M_BCAST,
+#endif
+#ifdef CONFIG_GPS
+    M_GPS,
 #endif
 #ifdef CONFIG_SELFTEST
     M_SELF_TEST,
-#endif
-#ifdef CONFIG_TETRA
-    M_FIELD_TEST,
 #endif
     M_INFO,
     M_ABOUT
@@ -588,12 +574,6 @@ typedef struct ui_state_t
     uint8_t dstar_ref_prefix;
     uint16_t dstar_ref_num;
     uint8_t dstar_ref_mod;
-#endif
-#ifdef CONFIG_TETRA
-    // Messages: the one selected or shown, 0 the newest
-    uint8_t msg_sel;
-    // Activity: the talkgroup selected or shown, 0 the busiest
-    uint8_t activity_sel;
 #endif
 #ifdef CONFIG_SELFTEST
     // Self test: the page (SELFTEST_PAGE_...), the first line shown, the

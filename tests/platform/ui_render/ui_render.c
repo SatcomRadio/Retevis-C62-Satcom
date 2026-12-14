@@ -38,7 +38,6 @@
 #include "core/graphics.h"
 #include "interfaces/display.h"
 #include "interfaces/cps_io.h"
-#include "protocols/TETRA/TetraActivity.h"
 #include "protocols/TETRA/TetraCalls.h"
 #include "protocols/TETRA/TetraIds.h"
 #include "protocols/TETRA/TetraStatus.h"
@@ -74,15 +73,10 @@ void _ui_drawMainMEM(ui_state_t *ui_state);
 void _ui_drawMainVFOInput(ui_state_t *ui_state);
 void _ui_drawTetraRecent(ui_state_t *ui_state);
 void _ui_drawTetraRecentDetail(ui_state_t *ui_state);
-void _ui_drawTetraFieldTest(ui_state_t *ui_state);
 void _ui_drawFastCopy(ui_state_t *ui_state);
 void _ui_drawSpectrum(ui_state_t *ui_state);
 void _ui_drawBcast(ui_state_t *ui_state);
 void _ui_drawReplay(void);
-void _ui_drawTetraMessages(ui_state_t *ui_state);
-void _ui_drawTetraActivity(ui_state_t *ui_state);
-void _ui_drawTetraActivityDetail(ui_state_t *ui_state);
-void _ui_drawTetraMessage(ui_state_t *ui_state);
 void _ui_drawSettingsMemory(ui_state_t *ui_state);
 void _ui_drawDmrRecent(ui_state_t *ui_state);
 
@@ -216,90 +210,6 @@ uint16_t memch_count(void)
 void fastCopy_get(struct fastCopyResult *out)
 {
     *out = fastCopy;
-}
-
-/* TETRA messages: a few, as on the network */
-static uint8_t msgCount;
-
-uint8_t tetraStatus_messageCount(void)
-{
-    return msgCount;
-}
-
-bool tetraStatus_message(uint8_t n, struct tetraMessage *out)
-{
-    static const struct tetraMessage msgs[3] = {
-        { 6053, 101011, 0, 2,
-          "Delay northbound at St Clair, trains holding "
-          "at Eglinton, about 10 min. Shuttle buses "
-          "requested" },
-        { 40106, 100010, 0, 0, "Status 32769" },
-        { 5217, 100004, 0, 0, "Yard move complete, track 4 clear" },
-    };
-    static const long long ago[3] = { 120000, 840000, 3900000 };
-    if (n >= msgCount || n >= 3)
-        return false;
-    *out = msgs[n];
-    out->time = now - ago[n];
-    return true;
-}
-
-/* TETRA activity: a day on the TTC network, from the real log code, on a
- * clock of its own that has run for a day (the harness clock is at 100 s) */
-#define ACT_NOW (100 * 3600000LL)
-static struct tetraActivity activity;
-static bool activityFilled;
-
-static void activityCall(uint16_t id, uint32_t dst, long long start,
-                         uint32_t ms)
-{
-    tetraActivity_note(&activity, TETRA_ACTIVITY_TALK, id, dst, true, start);
-    for (uint32_t t = 10000; t < ms; t += 10000)
-        tetraActivity_note(&activity, TETRA_ACTIVITY_SEEN, id, 0, false,
-                           start + t);
-    tetraActivity_note(&activity, TETRA_ACTIVITY_RELEASE, id, 0, false,
-                       start + ms);
-}
-
-static void activityFill(void)
-{
-    const long long hour = 3600000LL;
-    uint16_t id = 1;
-
-    if (activityFilled)
-        return;
-    activityFilled = true;
-    tetraActivity_init(&activity, ACT_NOW - 20 * hour);
-    /* Line 1 busy all day, more at the rush hours */
-    for (int h = 19; h >= 0; h--) {
-        int calls = (h == 1 || h == 2 || h == 10 || h == 11) ? 9 : 3;
-        for (int c = 0; c < calls; c++)
-            activityCall(id++, 101011, ACT_NOW - h * hour - (c + 1) * 300000,
-                         8000 + c * 2500);
-    }
-    for (int h = 6; h >= 0; h -= 2)
-        activityCall(id++, 101162, ACT_NOW - h * hour - 900000, 25000);
-    activityCall(id++, 101167, ACT_NOW - 3 * hour, 12000);
-    activityCall(id++, 100010, ACT_NOW - 50 * 60000, 4000);
-    /* Line 2 talking ACT_NOW */
-    tetraActivity_note(&activity, TETRA_ACTIVITY_TALK, id, 101012, true,
-                       ACT_NOW - 6000);
-}
-
-uint8_t tetraStatus_activityCount(void)
-{
-    activityFill();
-    return activity.count;
-}
-
-bool tetraStatus_activity(uint8_t n, struct tetraActivityEntry *out)
-{
-    activityFill();
-    if (!tetraActivity_get(&activity, n, ACT_NOW, out))
-        return false;
-    out->first += now - ACT_NOW;
-    out->last += now - ACT_NOW;
-    return true;
 }
 
 /* Self test: what a radio with no channel list and a dead FM chip shows */
@@ -712,13 +622,10 @@ enum screen {
     SCREEN_MEM,
     SCREEN_RECENT,
     SCREEN_DETAIL,
-    SCREEN_FIELD_TEST,
     SCREEN_FAST_COPY,
     SCREEN_SPECTRUM,
     SCREEN_BCAST,
     SCREEN_SAVED,
-    SCREEN_MESSAGES,
-    SCREEN_MESSAGE,
     SCREEN_VFO_INPUT,
     SCREEN_NONE,
     SCREEN_DMR_RECENT
@@ -794,19 +701,11 @@ static void draw(const char *name, enum screen screen)
         _ui_drawTetraRecent(&ui);
     else if (screen == SCREEN_DETAIL)
         _ui_drawTetraRecentDetail(&ui);
-    else if (screen == SCREEN_FIELD_TEST)
-        _ui_drawTetraFieldTest(&ui);
     else if (screen == SCREEN_FAST_COPY)
         _ui_drawFastCopy(&ui);
     else if (screen == SCREEN_SPECTRUM)
         _ui_drawSpectrum(&ui);
-    else if (screen == SCREEN_MESSAGES) {
-        ui.msg_sel = 1;
-        _ui_drawTetraMessages(&ui);
-    } else if (screen == SCREEN_MESSAGE) {
-        ui.msg_sel = 0;
-        _ui_drawTetraMessage(&ui);
-    } else if (screen == SCREEN_SAVED) {
+    else if (screen == SCREEN_SAVED) {
         /* The calls list, saved ones among them */
         ui.menu_selected = 1;
         _ui_drawTetraRecent(&ui);
@@ -889,14 +788,6 @@ static void tetraScenes(unsigned mcc, unsigned mnc, uint32_t group,
     tetra.phaseErr = 12;
     tetra.carrierHz = -234;
     scene("tetra-2-cell", false);
-    /* Messages: none yet, the list, one in full */
-    msgCount = 0;
-    draw("tetra-17-messages-empty", SCREEN_MESSAGES);
-    msgCount = 3;
-    draw("tetra-17b-messages", SCREEN_MESSAGES);
-    draw("tetra-17c-message", SCREEN_MESSAGE);
-    msgCount = 0;
-
     /* Saved calls: none yet, three, one playing */
     savedCount = 0;
     draw("tetra-16-saved-empty", SCREEN_SAVED);
@@ -926,37 +817,8 @@ static void tetraScenes(unsigned mcc, unsigned mnc, uint32_t group,
     scene("tetra-2d-best-signal", false);
     tetra.searching = false;
 
-    /* Field test: neighbours, a measurement, network time; then scrolled */
     tetra.tunedHz = cellFreq;
-    tetra.load = 1;
     tetra.resyncs = 2;
-    tetra.time = true;
-    tetra.timeLocal = true;
-    tetra.timeOfDay = 8 * 3600 + 14 * 60 + 5;
-    tetra.timeTick = now - 30000;
-    tetra.roamState = 0;
-    tetra.nNeighbours = 3;
-    tetra.neighbour[0] = (struct tetraStatusNeighbour){ prevFreq, 3801, 2, 2,
-                                                        false };
-    tetra.neighbour[1] = (struct tetraStatusNeighbour){ cellFreq + 50000, 3805,
-                                                        3, 1, false };
-    tetra.neighbour[2] = (struct tetraStatusNeighbour){ 0, 1234, 0xffff, 0,
-                                                        true };
-    tetra.nMeasured = 3;
-    tetra.measured[0] = (struct tetraStatusMeasured){ cellFreq, -84 };
-    tetra.measured[1] = (struct tetraStatusMeasured){ prevFreq, -97 };
-    tetra.measured[2] = (struct tetraStatusMeasured){ cellFreq + 50000, -109 };
-    tetra.measuredTime = now - 12000;
-    draw("tetra-15-field-test", SCREEN_FIELD_TEST);
-    scroll = 7;
-    draw("tetra-15a-field-test-middle", SCREEN_FIELD_TEST);
-    scroll = 255;
-    draw("tetra-15b-field-test-end", SCREEN_FIELD_TEST);
-    scroll = 0;
-    tetra.nNeighbours = 0;
-    tetra.nMeasured = 0;
-    tetra.time = false;
-    tetra.roamState = 0xff;
 
     /* Last SDS text, from the example talker */
     tetra.sdsSrc = talker;
@@ -1550,18 +1412,6 @@ static void channelsOfFm(ui_state_t *ui_state)
     _ui_drawMenuChannel(ui_state);
 }
 
-static void activityList(ui_state_t *ui_state)
-{
-    ui_state->activity_sel = 1;
-    _ui_drawTetraActivity(ui_state);
-}
-
-static void activityDetail(ui_state_t *ui_state)
-{
-    ui_state->activity_sel = 0;
-    _ui_drawTetraActivityDetail(ui_state);
-}
-
 static void selfTestParts(ui_state_t *ui_state)
 {
     ui_state->selftest_page = SELFTEST_PAGE_PARTS;
@@ -1691,7 +1541,7 @@ static void menuScenes(void)
     _ui_callListMode(OPMODE_TETRA);
     menu("history-3-saved-calls", callsMenu, 0);
     menu("menu-01c-channels-analog", channelsOfFm, 0);
-    menu("menu-02-top-field-test", _ui_drawMenuTop, M_FIELD_TEST);
+    menu("menu-02-top-about", _ui_drawMenuTop, M_ABOUT);
     menu("menu-03-settings", _ui_drawMenuSettings, 0);
     menu("menu-04-display", _ui_drawSettingsDisplay, 0);
     /* The display dimmed after 15 s, the dim timer selected */
@@ -1733,8 +1583,6 @@ static void menuScenes(void)
     menu("menu-07g-memory-name", memoryNaming, 0);
     menu("menu-08c-dmr", _ui_drawSettingsDmr, 0);
     menu("menu-09-reset", _ui_drawSettingsReset2Defaults, 0);
-    menu("menu-09m-activity", activityList, 0);
-    menu("menu-09n-activity-detail", activityDetail, 0);
     menu("menu-10-info", _ui_drawMenuInfo, 0);
     menu("menu-10b-selftest-parts", selfTestParts, 0);
     menu("menu-10c-selftest-live", selfTestLive, 0);

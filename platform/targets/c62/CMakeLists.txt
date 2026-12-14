@@ -228,7 +228,6 @@ if(C62_TETRA)
     $<TARGET_PROPERTY:zephyr_interface,INTERFACE_SYSTEM_INCLUDE_DIRECTORIES>)
   target_link_libraries(app PRIVATE tetra)
   target_sources(app PRIVATE
-    ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraActivity.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraCalls.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraBurst.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraDemod.c

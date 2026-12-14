@@ -558,7 +558,7 @@ static void infoPacket(long long now)
                       local ? 'L' : 'U');
 
             if (tetra.sdsSrc != 0) {
-                /* The whole text, as the radio's message list keeps it
+                /* The whole text, as the message store keeps it
                  * (127 letters), not line 1's 63 */
                 struct tetraMessage msg;
                 if (tetraStatus_messageCount() > 0
