@@ -15,7 +15,7 @@
 > **[GitHub Repo](https://github.com/ralfstingervip/Retevis-C62-Ultra62)** ·
 > OpenRTX README: [README.md](../README.md) · Source: [scripts/c62/README.md](../scripts/c62/README.md)
 
-# Ultra 62 v2.2 — Multi-Mode Firmware for the Retevis C62
+# Ultra 62 v2.3 — Multi-Mode Firmware for the Retevis C62
 
 **Ultra 62** turns the affordable Retevis C62 handheld into an 8-mode digital
 and analog transceiver/scanner — forked from
@@ -419,7 +419,7 @@ Ready-to-flash binaries are hosted on the
 
 | Image | Voice Codecs & Digital TX | Best For |
 |---|---|---|
-| **`ultra62-full.bin`** | **Full Voice + TX:** OpenACELP (TETRA), Codec2 (M17), plus `mbelib-neo` AMBE+2, AMBE 3600×2400 & IMBE RX/TX for **P25, YSF, D-STAR, DMR & NXDN** | Full v2.2 experience: FM, APRS (+ beacons & inbox), D-STAR RX/TX, P25 conv/trunked + TX, YSF DN/VW + TX, DMR RX/TX, NXDN RX/TX, TETRA, M17, Band Scope, Dual-Watch, Range Scan & Channel Editor |
+| **`ultra62-full.bin`** | **Full Voice + TX:** OpenACELP (TETRA), Codec2 (M17), plus `mbelib-neo` AMBE+2, AMBE 3600×2400 & IMBE RX/TX for **P25, YSF, D-STAR, DMR & NXDN** | Full v2.3 experience: FM, APRS (+ beacons & inbox), D-STAR RX/TX, P25 conv/trunked + TX, YSF DN/VW + TX, DMR RX/TX, NXDN RX/TX, TETRA, M17, Band Scope, Dual-Watch, Range Scan & Channel Editor |
 | **`ultra62-novoice.bin`** | **Patent-Free / No-Voice:** FM, Band Scope, Dual-Watch, Range Scan, Channel Editor, APRS, M17, TETRA clear speech (OpenACELP), plus metadata/trunking/header decode for P25, YSF, D-STAR, DMR & NXDN (omits AMBE / IMBE) | Regions or uses requiring patent-free builds without AMBE / IMBE |
 | **`dsp_firmware.bin`** | Required CSK6 DSP image (flash once at `0x100000`) | First-time installation |
 

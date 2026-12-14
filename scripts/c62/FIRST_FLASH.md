@@ -4,10 +4,10 @@
  - SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# Ultra 62 v2.2 First-Flash Checklist
+# Ultra 62 v2.3 First-Flash Checklist
 
 A practical walk-through to verify your Retevis C62 after flashing **Ultra 62
-v2.2** for the first time.
+v2.3** for the first time.
 
 ## First 10 Minutes (Quickstart)
 

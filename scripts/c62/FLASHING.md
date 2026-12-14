@@ -4,7 +4,7 @@
  - SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# Flashing Ultra 62 v2.2 on the Retevis C62
+# Flashing Ultra 62 v2.3 on the Retevis C62
 
 You can flash **Ultra 62** straight from your browser with the **Ultra 62
 Browser Suite** (no software to install), or from the command line with

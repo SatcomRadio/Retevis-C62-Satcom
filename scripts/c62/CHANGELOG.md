@@ -10,7 +10,7 @@ All notable releases of **Ultra 62** firmware and Web Tools for the Retevis C62.
 
 ---
 
-## Unreleased
+## v2.3.0 (2026-12-14)
 
 - **DSP changed?** No (`dsp_firmware.bin` unchanged).
 - **Channel-list format changed?** No.
