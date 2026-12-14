@@ -449,7 +449,9 @@ if((C62_DMR AND C62_DMR_VOICE) OR (C62_P25 AND C62_P25_VOICE)
       ${MBELIB_NEO}/src/core/mbe_unvoiced_fft.c
       ${MBELIB_NEO}/src/core/mbe_cpu.c
       ${MBELIB_NEO}/src/ambe/ambe3600x2450.c
+      ${MBELIB_NEO}/src/ambe/ambe3600x2450_const.c
       ${MBELIB_NEO}/src/ambe/ambe3600x2400.c
+      ${MBELIB_NEO}/src/ambe/ambe3600x2400_const.c
       ${MBELIB_NEO}/src/ambe/dstar_frame.c
       ${MBELIB_NEO}/src/ambe/ambe_common.c
       ${MBELIB_NEO}/src/ecc/ecc.c
@@ -457,6 +459,7 @@ if((C62_DMR AND C62_DMR_VOICE) OR (C62_P25 AND C62_P25_VOICE)
       ${MBELIB_NEO}/src/ecc/ecc_soft.c
       ${MBELIB_NEO}/src/ecc/ecc_soft_search.c
       ${MBELIB_NEO}/src/imbe/imbe7200x4400.c
+      ${MBELIB_NEO}/src/imbe/imbe7200x4400_const.c
       ${MBELIB_NEO}/pffft/src/pffft.c
       ${MBELIB_NEO}/pffft/src/pffft_common.c
       ${MBELIB_NEO}/openrtx_alloc.c

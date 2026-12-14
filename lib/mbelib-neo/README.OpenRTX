@@ -35,6 +35,12 @@ Changes for OpenRTX, marked "OpenRTX" in the sources:
   call progress): the tone detector, in double precision, kept the encoder
   behind real time on the C62. Every frame is coded as speech.
 - include/mbelib-neo/version.h: made from version.h.in.
+- src/internal/ambe3600x2450_const.h, ambe3600x2400_const.h and
+  imbe7200x4400_const.h: declarations only; their tables, unchanged, are
+  defined once in src/ambe/ambe3600x2450_const.c, ambe3600x2400_const.c and
+  src/imbe/imbe7200x4400_const.c (new), as ecc_const.c does. As static
+  tables in the headers, the decoder and the encoder each linked a copy:
+  65 kB of flash twice.
 - openrtx_float.h (new), included before each source but PFFFT's (the
   C62's CMakeLists.txt), with -fsingle-precision-constant: the library in
   single precision, every double a float and the double maths functions
