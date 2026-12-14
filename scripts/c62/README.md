@@ -82,10 +82,12 @@ Retevis C62.
   (Torch, Monitor, Reverse, Replay, Band Scope, etc.), plus digital RX boost,
   TX mic gain, key beep, and startup sound toggle.
 
-- **On-Radio Channel Editor (`Menu > Channel edit`)** — Create, edit, jump to,
-  or delete up to **200 multi-mode channels** (`M1–M200`) right on the radio
-  keypad across all 8 modes (Name, Mode, RX/TX freq, Bandwidth, Power, RX-Only,
-  CTCSS/DCS tones, DMR CC/Slot, P25 NAC, YSF DG-ID, M17 CAN).
+- **Channel Zones & On-Radio Channel Editor (`Menu > Channel edit`)** —
+  **20 named zones × 100 multi-mode channels** (2000 in all), created, edited,
+  jumped to or deleted right on the radio keypad across all 8 modes (Name,
+  Mode, RX/TX freq, Bandwidth, Power, RX-Only, CTCSS/DCS tones, DMR CC/Slot,
+  P25 NAC, YSF DG-ID, M17 CAN). Pick the zone in use with **Menu > Zone**;
+  **P2** scans it.
 - **Dual-Watch / Priority Channel (`Menu > Dual watch`)** — Set a priority
   frequency and toggle On/Off; the radio periodically checks it while idle on
   FM and holds on activity (`DW` / `DW RX` badge).
@@ -183,23 +185,24 @@ cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v --verify-all 0x2c0000 channels.bin
 | Green key (top left) | **Enter** / **Green** (opens Menu) |
 | Red key (top right) | **ESC** / **Red** (back, cancel, VFO/Memory) |
 | Round rocker between them | **Up** / **Down** |
-| **P1** / **P2** | Torch / Instant Replay |
+| **P1** / **P2** | Torch / Zone scan (hold: Instant Replay) |
 | Side button below PTT | **Side key** (shortcut modifier) |
 
 ### Main Screen (Any Mode)
 
 | Button | Action |
 |---|---|
-| **Green** (Enter) | Open **Menu** (`Channels`, `Channel edit`, `Dual watch`, `Band scope`, `Range scan`, `APRS`, `Settings`, `FM radio`, `Self test`, `Info`, `About`) |
+| **Green** (Enter) | Open **Menu** (`Channels`, `Zone`, `Channel edit`, `Dual watch`, `Band scope`, `Range scan`, `APRS`, `Settings`, `FM radio`, `Self test`, `Info`, `About`) |
 | **Red** (ESC) | Switch VFO / Memory mode (FM; long **Red** in T mode) · Skip active call in DMR / P25 / YSF / D-STAR / NXDN |
 | **Up** / **Down** | VFO: step frequency · Memory: previous / next channel in the same mode |
 | **1–9** | VFO: direct frequency entry (7 digits, or **Enter** early) · Memory: type channel number |
 | Long **1–9** | Same as **Side key + number** without holding the side key (long **9** also unlocks keypad) |
 | **0** | Call history / recent calls (`FM`, `M17`, `D`, `N`, `P`, `Y`, `S`) · Calls list (`T`) |
-| Long **0** | FM: scan memory channels or VFO band · T: best-signal cell search |
+| Long **0** | Scan, as **P2** · T: best-signal cell search |
 | Long **\*** | FM: **Fast Copy** frequency + CTCSS/DCS from a nearby radio |
 | **P1** | **Torch** LED on / off (any screen, even asleep) |
-| **P2** | **Instant Replay** last transmission (press again for older; hold to stop) |
+| **P2** | Memory: **scan the current zone** · VFO: scan the band · press again to stop |
+| Long **P2** | **Instant Replay** of the last transmission (press again for older; **Red** stops) |
 
 ### Shortcuts (`Side key + number`)
 
@@ -231,14 +234,36 @@ shortcut mode; press again to unlatch):
 
 ## Mode & Feature Guides
 
-### On-Radio Channel Editor (`Menu > Channel edit`)
+### Channel Zones & On-Radio Channel Editor (`Menu > Channel edit`)
 
-- Create, edit, jump to, or delete up to **200 multi-mode channels** (`M1–M200`)
-  directly on the radio keypad — no PC required.
+- **20 zones of 100 channels** (2000 in all), each zone with a name of up to
+  15 characters (`Zone 1` … `Zone 20` until named). Memory mode shows the
+  channel list's channels first, then the used channels of the **current
+  zone**. The top bar shows the zone's name in memory mode (FM, M17, DMR and
+  D-STAR screens).
+- **Menu > Zone** (`Menu`, `2`): the 20 zones with their channel count, `*`
+  on the current one. **Green** makes the zone current and opens memory mode on
+  its first channel.
+- **Menu > Channel edit**: pick a zone, then **Channels** (its 100 slots),
+  **Rename** (keypad text entry, as for channel names) or **Use this zone**.
+  In the slots, `1–100` jumps to a slot, `#` to the next empty one, `*` to
+  the next used one; **Green** on a slot: **Edit fields**, **Save VFO here**,
+  **Go to channel** (makes its zone current), **Delete slot**. Slots show as
+  `Z2-15` (zone 2, slot 15).
 - Supports all **8 modes** (FM, DMR, P25, YSF, D-STAR, TETRA, NXDN, M17) with
   per-channel settings: **Name**, **Mode**, **RX/TX frequency**, **Bandwidth**,
   **Power**, **RX-Only**, **CTCSS/DCS tones**, **DMR CC/Slot**, **P25 NAC**,
   **YSF DG-ID**, and **M17 CAN**.
+- **Fast Copy** `#` saves to the first free slot of the current zone.
+- **Zone scan (`P2`)**: in memory mode, scans the used channels of the
+  current zone (at least 2), of the channel's mode or all modes. Up / Down
+  turn it, **Green** while paused stays there, any other key stops it back on
+  the channel it started from. **Menu > Settings > Scan**: **Resume** (Carrier,
+  Time 2 / 5 / 10 / 15 / 30 s, Stop), **Speed** (Fast, Normal, Slow: how long
+  each channel is listened to) and **Modes**.
+- The zones are kept on the radio at `0x380000` (192 KiB) and read / written
+  by the PC Programmer and the website in burn mode. At the first start, the
+  old memory channels `M1–M100` become **Zone 1** and `M101–M200` **Zone 2**.
 
 ### Dual-Watch (`Menu > Dual watch`) & Range Scanner (`Menu > Range scan`)
 

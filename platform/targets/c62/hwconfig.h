@@ -107,6 +107,8 @@ extern "C" {
 #define CONFIG_GFX_DL_SECTION ".psram_section"
 /* The band scope's waterfall (spectrum.c), in PSRAM */
 #define CONFIG_SPECTRUM_SECTION ".psram_section"
+/* The channel zones (core/memch.h), 64 KB, in PSRAM */
+#define CONFIG_MEMCH_SECTION ".psram_section"
 /* APRS receive (Menu > APRS, core/aprs.h): heard list and buffers in PSRAM */
 #define CONFIG_APRS
 #define CONFIG_APRS_SECTION ".psram_section"

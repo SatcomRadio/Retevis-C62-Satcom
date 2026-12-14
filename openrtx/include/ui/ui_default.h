@@ -92,6 +92,9 @@ enum uiScreen
     MODE_PICK,
     PAGER_MENU,
     PAGER_LOG,
+    CHEDIT_ZONES,
+    CHEDIT_ZONE_ACT,
+    SETTINGS_SCAN,
     UI_SCREEN_COUNT
 };
 
@@ -102,14 +105,28 @@ enum uiScreen
 #define UI_CALL_HISTORY
 #endif
 
-/* FM scan: what it does after stopping on a signal (settings.scanResume) */
+/*
+ * Scan: what it does after stopping on a signal, bits 0..3 of
+ * settings.scanResume (Settings > Scan > Resume, PC link "scanr")
+ */
 enum scanResume
 {
     SCAN_RESUME_CARRIER = 0, // Goes on once the signal has gone a while
-    SCAN_RESUME_TIME,        // Goes on after a few seconds, signal or not
+    SCAN_RESUME_TIME,        // Goes on after 5 s, signal or not
     SCAN_RESUME_STOP,        // Ends the scan there
+    SCAN_RESUME_TIME_2S,     // As SCAN_RESUME_TIME, after 2 s
+    SCAN_RESUME_TIME_10S,
+    SCAN_RESUME_TIME_15S,
+    SCAN_RESUME_TIME_30S,
     SCAN_RESUME_NUM
 };
+#define SCAN_RESUME_MASK 0x0Fu
+
+/* How long each channel is listened to, bits 4..5 of settings.scanResume
+ * (Settings > Scan > Speed, PC link "scansp"): fast, normal, slow */
+#define SCAN_SPEED_SHIFT 4
+#define SCAN_SPEED_MASK 0x30u
+#define SCAN_SPEED_NUM 3
 
 enum SetRxTx
 {
@@ -122,6 +139,9 @@ enum SetRxTx
 enum menuItems
 {
     M_CHANNEL = 0,
+#ifdef CONFIG_MEMCH
+    M_ZONE,
+#endif
 #ifndef CONFIG_CHLIST
     M_BANK,   /* The channel list has no banks */
 #endif
@@ -166,6 +186,9 @@ enum settingsItems
 #endif
     S_RADIO,
     S_REPEATER,
+#ifdef CONFIG_SCAN
+    S_SCAN,
+#endif
 #ifdef CONFIG_M17
     S_M17,
 #endif
@@ -284,6 +307,7 @@ enum settingsRadioItems
 #ifdef CONFIG_SCAN
     R_SCAN_RESUME,
     R_SCAN_MODES,
+    R_SCAN_SPEED,
 #endif
     R_DIG_RX_BOOST,
     R_DIG_MIC_GAIN,
@@ -432,6 +456,15 @@ enum cheditActions
     CHEDIT_ACT_NUM
 };
 
+/* Channel edit, on a zone */
+enum zoneActions
+{
+    ZONE_ACT_OPEN = 0,            // Its 100 slots
+    ZONE_ACT_RENAME,
+    ZONE_ACT_USE,                 // Make it the current zone
+    ZONE_ACT_NUM
+};
+
 /* Logical field IDs in CHEDIT_FORM (dynamic rows by channel mode) */
 enum cheditField
 {
@@ -554,7 +587,8 @@ typedef struct ui_state_t
 #ifdef CONFIG_MEMCH
     // Menu > Channel edit: full on-radio channel editor state
     char new_name[16];
-    uint8_t chedit_slot;
+    uint16_t chedit_slot;         // 0..1999: its zone is the one listed
+    bool chedit_pick;             // Menu > Zone: CHEDIT_ZONES picks one
     uint8_t chedit_action;
     uint8_t chedit_row;
     bool chedit_delete_armed;
@@ -835,6 +869,8 @@ extern const uint8_t settings_dstar_num;
 #endif
 #ifdef CONFIG_MEMCH
 extern channel_t ui_chedit_ch;
+/** A saved channel's name on the screen: "Z2-15", zone then slot */
+void _ui_slotLabel(char *buf, size_t len, uint16_t slot);
 uint8_t _ui_cheditFormCount(void);
 uint8_t _ui_cheditFormField(uint8_t row);
 uint8_t _ui_cheditActionCount(void);
@@ -922,17 +958,17 @@ extern const uint8_t settings_gps_num;
 extern const uint8_t settings_radio_num;
 
 /**
- * Settings > Radio and Settings > Repeater show the items of
- * enum settingsRadioItems: Repeater the offset and its direction, Radio the
- * others.
+ * Settings > Radio, Repeater and Scan show the items of
+ * enum settingsRadioItems: Repeater the offset and its direction, Scan the
+ * scan's, Radio the others.
  *
- * @param screen: SETTINGS_RADIO or SETTINGS_REPEATER.
+ * @param screen: SETTINGS_RADIO, SETTINGS_REPEATER or SETTINGS_SCAN.
  * @param row: the row shown.
  * @return the item, enum settingsRadioItems.
  */
 uint8_t _ui_radioItemAt(uint8_t screen, uint8_t row);
 
-/** @return the rows of Settings > Radio or Settings > Repeater */
+/** @return the rows of Settings > Radio, Repeater or Scan */
 uint8_t _ui_radioRows(uint8_t screen);
 extern const uint8_t settings_m17_num;
 extern const uint8_t settings_fm_num;

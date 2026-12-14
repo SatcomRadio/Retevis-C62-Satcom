@@ -10,6 +10,40 @@ All notable releases of **Ultra 62** firmware and Web Tools for the Retevis C62.
 
 ---
 
+## Unreleased
+
+- **DSP changed?** No (`dsp_firmware.bin` unchanged).
+- **Channel-list format changed?** No. The saved memory channels move to a new
+  flash area (below).
+
+### Firmware Highlights
+- **Channel zones:** the radio's memory channels are now **20 named zones of
+  100 channels** (2000 in all), kept at `0x380000` (192 KiB) and read and
+  written by the PC Programmer and the website in burn mode. At the first
+  start, `M1–M100` become **Zone 1** and `M101–M200` **Zone 2** (the old store
+  is left as it was). Memory mode shows the channel list's channels, then the
+  current zone's.
+- **Menu > Zone** (second in the menu: `Menu`, `2`) picks the current zone and
+  opens memory mode on its first channel. **Menu > Channel edit** first lists
+  the zones: open one's 100 slots, rename it, or make it current. Slots show
+  as `Z2-15`; Fast Copy `#` saves to the current zone. Memory mode shows the
+  zone's name on the top bar (FM, M17, DMR, D-STAR).
+- **Zone scan:** **P2** now scans the current zone in memory mode (the band in
+  VFO mode; at least 2 used channels, else a message); **long P2** plays the
+  Instant Replay. Both stay reassignable in **Settings > Radio**.
+- **Menu > Settings > Scan:** **Resume** gains Time 2, 10, 15 and 30 s
+  (Carrier, Time 5 s and Stop as before) and the new **Speed** sets how long
+  each channel is listened to (Fast 90 ms as before, Normal 250 ms, Slow
+  500 ms); **Modes** moves here from Settings > Radio. PC link: `scanr` takes
+  0..6 and `scansp` (0..2) is new.
+- **Saved TETRA calls:** the call store shrinks from 896 kB to 704 kB to make
+  room for the zones. A call saved before that runs past the new end is no
+  longer listed. Flash this firmware before writing zones from the PC: on
+  older firmware `0x380000` is still saved-call space, and writing zones there
+  erases those calls (nothing else).
+
+---
+
 ## v2.3.1 (2026-12-14)
 
 - **DSP changed?** No (`dsp_firmware.bin` unchanged).

@@ -77,7 +77,9 @@ static const struct item items[] = {
     { "voxd", NUMBER, 0, VOX_DELAYS - 1, 0 },
 #endif
 #ifdef CONFIG_SCAN
-    { "scanr", NUMBER, 0, 2, 0 },
+    /* scanResume: resume in bits 0..3, speed in bits 4..5 */
+    { "scanr", NUMBER, 0, 6, 0 },
+    { "scansp", NUMBER, 0, 2, 0 },
     { "scanall", ON, 0, 1, 0 },
 #endif
     /* FM */
@@ -205,7 +207,9 @@ static int32_t get(const settings_t *s, const struct item *it)
 #endif
 #ifdef CONFIG_SCAN
     if (!strcmp(k, "scanr"))
-        return s->scanResume;
+        return s->scanResume & 0x0F;
+    if (!strcmp(k, "scansp"))
+        return (s->scanResume >> 4) & 0x03;
     if (!strcmp(k, "scanall"))
         return s->scanAllModes;
 #endif
@@ -354,7 +358,9 @@ static void set(settings_t *s, const struct item *it, int32_t v)
 #endif
 #ifdef CONFIG_SCAN
     else if (!strcmp(k, "scanr"))
-        s->scanResume = v;
+        s->scanResume = (uint8_t)((s->scanResume & 0xF0) | v);
+    else if (!strcmp(k, "scansp"))
+        s->scanResume = (uint8_t)((s->scanResume & 0xCF) | (v << 4));
     else if (!strcmp(k, "scanall"))
         s->scanAllModes = v;
 #endif

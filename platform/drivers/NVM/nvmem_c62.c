@@ -24,7 +24,7 @@
 #include "drivers/NVM/eeep.h"
 #include "drivers/NVM/flash_zephyr.h"
 #include "hwconfig.h"
-#if defined(CONFIG_MEMCH) || defined(CONFIG_TETRA_CALLREC)
+#ifdef CONFIG_TETRA_CALLREC
 #include "core/chlist.h"
 #endif
 #ifdef CONFIG_TETRA_CALLREC
@@ -33,7 +33,6 @@
 #include "protocols/TETRA/TetraCallStore.h"
 #endif
 #ifdef CONFIG_MEMCH
-#include <stdio.h>
 #include "core/memch.h"
 #endif
 
@@ -92,421 +91,53 @@ const struct nvmTable nvmTab = {
 
 #ifdef CONFIG_MEMCH
 /*
- * Saved FM channels (core/memch.h), after the eeep area in
- * storage_partition: two banks of 8 KiB, written in turn. A bank is the
- * slot table then, written last, a header with a sequence number and the
- * table's CRC: at power on the valid bank with the highest sequence number
- * is used, so a write cut short leaves the previous table.
+ * Channel zones (core/memch.h, stored by core/memch.c) in zone_partition;
+ * the old M1-M200 store, read once to move it to zones 1 and 2, was after
+ * the eeep area in storage_partition.
  */
-#define MEMCH_BANK_SIZE (8 * 1024)
-#define MEMCH_BANK0 (C62_EEEP_OFFSET + C62_EEEP_SIZE)
-#define MEMCH_MAGIC 0x48434d4fu /* "OMCH" */
-#define MEMCH_VERSION 1
+#define ZONE_BASE FIXED_PARTITION_OFFSET(zone_partition)
+#define MEMCH_OLD_BASE (C62_EEEP_OFFSET + C62_EEEP_SIZE)
+#define MEMCH_OLD_SIZE (16 * 1024)
 
-BUILD_ASSERT(C62_EEEP_SIZE + 2 * MEMCH_BANK_SIZE
+BUILD_ASSERT(FIXED_PARTITION_SIZE(zone_partition) == 0x30000,
+             "zone partition is not the 192 KiB of zones_design.md");
+BUILD_ASSERT(FIXED_PARTITION_OFFSET(call_store_partition)
+                     + FIXED_PARTITION_SIZE(call_store_partition)
+                 <= ZONE_BASE,
+             "saved calls overlap the zones");
+BUILD_ASSERT(C62_EEEP_SIZE + MEMCH_OLD_SIZE
                  <= FIXED_PARTITION_SIZE(storage_partition),
-             "saved channels outside the storage partition");
+             "old saved channels outside the storage partition");
 
-/* One slot, 32 bytes */
-struct memchRecord {
-    char name[MEMCH_NAME_LEN + 1];
-    uint32_t rx;
-    uint32_t tx;
-    uint8_t flags; /* MEMCH_F_... */
-    uint8_t rxTone;
-    uint8_t txTone;
-    uint8_t power; /* Hundreds of mW */
-    /*
-     * Multi-mode extension (all zero on legacy FM slots):
-     *   reserved[0]: bits 6..0 = enum opmode (0 -> legacy OPMODE_FM),
-     *                bit 7     = MEMCH_M_RX_ONLY
-     *   reserved[1..3]: mode-specific parameters:
-     *     DMR:  [1] = rxColorCode | (txColorCode << 4), [2] = dmr_timeslot,
-     *           rxTone/txTone/[3] = txTg (24-bit LE),
-     *           flags MEMCH_F_RX_TONE/TX_TONE/RX_DCS = DMR_CH_CC_SET/PRIVATE/TS_SET;
-     *           [2] is 0 without TS_SET, so that a record of before the flags
-     *           (flags 0, [2] set: CC and TS) is told apart
-     *     NXDN: [1] = ran, [2..3] = txTg (16-bit LE), rxTone/txTone = lcn (16-bit LE)
-     *     P25:  [1] = rxNac & 0xFF, [2] = (rxNac >> 8) & 0xFF, [3] = p25.flags,
-     *           rxTone/txTone = txTg (16-bit LE)
-     *     YSF:  [1] = rxDgId, [2] = txDgId
-     *     M17:  [1] = rxCan | (txCan << 4)
-     */
-    uint8_t reserved[4];
-} __attribute__((packed));
+/* Never past the zones: factory_cal follows them */
+#define ZONE_SIZE FIXED_PARTITION_SIZE(zone_partition)
 
-#define MEMCH_F_USED 0x01
-#define MEMCH_F_WIDE 0x02
-#define MEMCH_F_RX_TONE 0x04
-#define MEMCH_F_TX_TONE 0x08
-#define MEMCH_F_RX_DCS 0x10
-#define MEMCH_F_TX_DCS 0x20
-#define MEMCH_F_RX_INV 0x40
-#define MEMCH_F_TX_INV 0x80
-
-#define MEMCH_M_MODE_MASK 0x7Fu
-#define MEMCH_M_RX_ONLY   0x80u
-
-struct memchHeader {
-    uint32_t magic;
-    uint16_t version;
-    uint16_t slots;
-    uint32_t seq;
-    uint32_t crc;
-} __attribute__((packed));
-
-BUILD_ASSERT(sizeof(struct memchHeader)
-                     + MEMCH_SLOTS * sizeof(struct memchRecord)
-                 <= MEMCH_BANK_SIZE,
-             "saved channel table larger than a bank");
-
-static struct memchRecord memTable[MEMCH_SLOTS]
-    __attribute__((section(".psram_section")));
-static uint32_t memSeq;
-static uint8_t memBank; /* Bank holding the current table */
-static bool memReady;
-static K_MUTEX_DEFINE(memchMutex);
-
-static bool memchUsedLocked(uint16_t slot)
+int memch_flashRead(uint32_t off, void *buf, size_t len)
 {
-    return memReady && slot < MEMCH_SLOTS
-        && (memTable[slot].flags & MEMCH_F_USED);
-}
-
-static void memchLoad(void)
-{
-    int best = -1;
-    struct memchHeader h, bestH = { 0 };
-
-    memset(memTable, 0, sizeof(memTable));
-    memReady = true;
-    for (int b = 0; b < 2; b++) {
-        uint32_t base = MEMCH_BANK0 + (uint32_t)b * MEMCH_BANK_SIZE;
-        if (nvm_devRead(&eflash, base, &h, sizeof(h)) < 0)
-            continue;
-        if (h.magic != MEMCH_MAGIC || h.version != MEMCH_VERSION
-            || h.slots != MEMCH_SLOTS)
-            continue;
-        if (best >= 0 && (int32_t)(h.seq - bestH.seq) <= 0)
-            continue;
-        if (nvm_devRead(&eflash, base + sizeof(h), memTable, sizeof(memTable))
-            < 0)
-            continue;
-        if (chlist_crc32(memTable, sizeof(memTable)) != h.crc)
-            continue;
-        best = b;
-        bestH = h;
-    }
-
-    if (best < 0) {
-        memset(memTable, 0, sizeof(memTable));
-        memSeq = 0;
-        memBank = 1; /* The first write goes to bank 0 */
-        return;
-    }
-
-    /* Read the chosen bank again: the loop may have left the other one */
-    if (nvm_devRead(&eflash,
-                    MEMCH_BANK0 + (uint32_t)best * MEMCH_BANK_SIZE
-                        + sizeof(struct memchHeader),
-                    memTable, sizeof(memTable))
-        < 0) {
-        memset(memTable, 0, sizeof(memTable));
-        memReady = false;
-        return;
-    }
-    memSeq = bestH.seq;
-    memBank = (uint8_t)best;
-}
-
-/** Write the table to the other bank, then make it the current one */
-static int memchStore(void)
-{
-    uint8_t bank = memBank ^ 1;
-    uint32_t base = MEMCH_BANK0 + (uint32_t)bank * MEMCH_BANK_SIZE;
-    struct memchHeader h = {
-        .magic = MEMCH_MAGIC,
-        .version = MEMCH_VERSION,
-        .slots = MEMCH_SLOTS,
-        .seq = memSeq + 1,
-        .crc = chlist_crc32(memTable, sizeof(memTable)),
-    };
-
-    if (nvm_devErase(&eflash, base, MEMCH_BANK_SIZE) < 0)
+    if (off > ZONE_SIZE || len > ZONE_SIZE - off)
         return -1;
-    if (nvm_devWrite(&eflash, base + sizeof(h), memTable, sizeof(memTable)) < 0)
-        return -1;
-    if (nvm_devWrite(&eflash, base, &h, sizeof(h)) < 0)
-        return -1;
-
-    memSeq = h.seq;
-    memBank = bank;
-    return 0;
+    return nvm_devRead(&eflash, ZONE_BASE + off, buf, len) < 0 ? -1 : 0;
 }
 
-bool memch_ready(void)
+int memch_flashErase(uint32_t off)
 {
-    return memReady;
-}
-
-bool memch_used(uint16_t slot)
-{
-    k_mutex_lock(&memchMutex, K_FOREVER);
-    bool used = memchUsedLocked(slot);
-    k_mutex_unlock(&memchMutex);
-    return used;
-}
-
-static bool memchValidMode(uint8_t mode)
-{
-    switch (mode) {
-        case OPMODE_FM:
-        case OPMODE_DMR:
-        case OPMODE_M17:
-        case OPMODE_TETRA:
-        case OPMODE_NXDN:
-        case OPMODE_P25:
-        case OPMODE_YSF:
-        case OPMODE_DSTAR:
-            return true;
-        default:
-            return false;
-    }
-}
-
-bool memch_read(uint16_t slot, channel_t *ch)
-{
-    k_mutex_lock(&memchMutex, K_FOREVER);
-    if (!memchUsedLocked(slot)) {
-        k_mutex_unlock(&memchMutex);
-        return false;
-    }
-
-    const struct memchRecord *r = &memTable[slot];
-    memset(ch, 0, sizeof(*ch));
-
-    uint8_t mode = r->reserved[0] & MEMCH_M_MODE_MASK;
-    if (mode == 0 || !memchValidMode(mode))
-        mode = OPMODE_FM;
-
-    ch->mode = mode;
-    ch->bandwidth = (r->flags & MEMCH_F_WIDE) ? BW_25 : BW_12_5;
-    ch->rx_only = (r->reserved[0] & MEMCH_M_RX_ONLY) ? 1 : 0;
-    ch->rx_frequency = r->rx;
-    ch->tx_frequency = r->tx;
-    ch->power = (uint32_t)r->power * 100;
-
-    switch (mode) {
-        case OPMODE_FM:
-            ch->fm.rxToneEn = (r->flags & MEMCH_F_RX_TONE) ? 1 : 0;
-            ch->fm.txToneEn = (r->flags & MEMCH_F_TX_TONE) ? 1 : 0;
-            ch->fm.rxTone = r->rxTone & 0x7f;
-            ch->fm.txTone = r->txTone & 0x7f;
-            ch->rxDcs = (r->flags & MEMCH_F_RX_DCS) ? 1 : 0;
-            ch->txDcs = (r->flags & MEMCH_F_TX_DCS) ? 1 : 0;
-            ch->rxDcsInv = (r->flags & MEMCH_F_RX_INV) ? 1 : 0;
-            ch->txDcsInv = (r->flags & MEMCH_F_TX_INV) ? 1 : 0;
-            break;
-        case OPMODE_DMR:
-            ch->dmr.rxColorCode = r->reserved[1] & 0x0f;
-            ch->dmr.txColorCode = (r->reserved[1] >> 4) & 0x0f;
-            ch->dmr.dmr_timeslot = r->reserved[2];
-            ch->dmr.txTg = (uint32_t)r->rxTone | ((uint32_t)r->txTone << 8)
-                         | ((uint32_t)r->reserved[3] << 16);
-            if (r->flags & MEMCH_F_RX_TONE)
-                ch->dmr.txFlags |= DMR_CH_CC_SET;
-            if (r->flags & MEMCH_F_TX_TONE)
-                ch->dmr.txFlags |= DMR_CH_PRIVATE;
-            if (r->flags & MEMCH_F_RX_DCS)
-                ch->dmr.txFlags |= DMR_CH_TS_SET;
-            if (ch->dmr.txFlags == 0u && r->reserved[2] != 0u)
-                ch->dmr.txFlags = DMR_CH_CC_SET | DMR_CH_TS_SET;
-            break;
-        case OPMODE_NXDN:
-            ch->nxdn.ran = r->reserved[1];
-            ch->nxdn.txTg = (uint16_t)r->reserved[2]
-                          | ((uint16_t)r->reserved[3] << 8);
-            ch->nxdn.lcn = (uint16_t)r->rxTone | ((uint16_t)r->txTone << 8);
-            break;
-        case OPMODE_M17:
-            ch->m17.rxCan = r->reserved[1] & 0x0f;
-            ch->m17.txCan = (r->reserved[1] >> 4) & 0x0f;
-            break;
-        case OPMODE_P25:
-            ch->p25.rxNac = (uint16_t)r->reserved[1]
-                          | ((uint16_t)r->reserved[2] << 8);
-            ch->p25.flags = r->reserved[3];
-            ch->p25.siteIdx = 0xFF;
-            ch->p25.txTg = (uint16_t)r->rxTone | ((uint16_t)r->txTone << 8);
-            break;
-        case OPMODE_YSF:
-            ch->ysf.rxDgId = r->reserved[1];
-            ch->ysf.txDgId = r->reserved[2];
-            break;
-        default:
-            break;
-    }
-
-    strncpy(ch->name, r->name, sizeof(ch->name) - 1);
-    k_mutex_unlock(&memchMutex);
-    return true;
-}
-
-int memch_save(uint16_t slot, const channel_t *ch)
-{
-    if (slot >= MEMCH_SLOTS || !memchValidMode(ch->mode))
+    if ((off % 4096) != 0 || off >= ZONE_SIZE)
         return -1;
-
-    struct memchRecord r;
-    memset(&r, 0, sizeof(r));
-    r.rx = ch->rx_frequency;
-    r.tx = ch->tx_frequency;
-    r.flags = MEMCH_F_USED | ((ch->bandwidth == BW_25) ? MEMCH_F_WIDE : 0);
-    r.reserved[0] = (uint8_t)((ch->mode & MEMCH_M_MODE_MASK)
-                              | (ch->rx_only ? MEMCH_M_RX_ONLY : 0u));
-
-    switch (ch->mode) {
-        case OPMODE_FM:
-            r.flags |= (ch->fm.rxToneEn ? MEMCH_F_RX_TONE : 0)
-                    | (ch->fm.txToneEn ? MEMCH_F_TX_TONE : 0)
-                    | (ch->rxDcs ? MEMCH_F_RX_DCS : 0)
-                    | (ch->txDcs ? MEMCH_F_TX_DCS : 0)
-                    | (ch->rxDcsInv ? MEMCH_F_RX_INV : 0)
-                    | (ch->txDcsInv ? MEMCH_F_TX_INV : 0);
-            r.rxTone = ch->fm.rxTone;
-            r.txTone = ch->fm.txTone;
-            break;
-        case OPMODE_DMR:
-            r.reserved[1] = (uint8_t)((ch->dmr.rxColorCode & 0x0f)
-                                      | ((ch->dmr.txColorCode & 0x0f) << 4));
-            /* Else, with no flags, memch_read() takes it as CC and TS set */
-            if (ch->dmr.txFlags & DMR_CH_TS_SET)
-                r.reserved[2] = ch->dmr.dmr_timeslot;
-            r.rxTone = (uint8_t)(ch->dmr.txTg & 0xffu);
-            r.txTone = (uint8_t)((ch->dmr.txTg >> 8) & 0xffu);
-            r.reserved[3] = (uint8_t)((ch->dmr.txTg >> 16) & 0xffu);
-            if (ch->dmr.txFlags & DMR_CH_CC_SET)
-                r.flags |= MEMCH_F_RX_TONE;
-            if (ch->dmr.txFlags & DMR_CH_PRIVATE)
-                r.flags |= MEMCH_F_TX_TONE;
-            if (ch->dmr.txFlags & DMR_CH_TS_SET)
-                r.flags |= MEMCH_F_RX_DCS;
-            break;
-        case OPMODE_NXDN:
-            r.reserved[1] = ch->nxdn.ran;
-            r.reserved[2] = (uint8_t)(ch->nxdn.txTg & 0xffu);
-            r.reserved[3] = (uint8_t)((ch->nxdn.txTg >> 8) & 0xffu);
-            r.rxTone = (uint8_t)(ch->nxdn.lcn & 0xffu);
-            r.txTone = (uint8_t)((ch->nxdn.lcn >> 8) & 0xffu);
-            break;
-        case OPMODE_M17:
-            r.reserved[1] = (uint8_t)((ch->m17.rxCan & 0x0f)
-                                      | ((ch->m17.txCan & 0x0f) << 4));
-            break;
-        case OPMODE_P25:
-            r.reserved[1] = (uint8_t)(ch->p25.rxNac & 0xff);
-            r.reserved[2] = (uint8_t)((ch->p25.rxNac >> 8) & 0xff);
-            r.reserved[3] = ch->p25.flags;
-            r.rxTone = (uint8_t)(ch->p25.txTg & 0xffu);
-            r.txTone = (uint8_t)((ch->p25.txTg >> 8) & 0xffu);
-            break;
-        case OPMODE_YSF:
-            r.reserved[1] = ch->ysf.rxDgId;
-            r.reserved[2] = ch->ysf.txDgId;
-            break;
-        default:
-            break;
-    }
-
-    uint32_t p = (ch->power + 50) / 100;
-    r.power = (uint8_t)((p > 255) ? 255 : p);
-    if (ch->name[0] != '\0')
-        strncpy(r.name, ch->name, MEMCH_NAME_LEN);
-    else
-        snprintf(r.name, sizeof(r.name), "%lu.%05lu",
-                 (unsigned long)(ch->rx_frequency / 1000000),
-                 (unsigned long)(ch->rx_frequency % 1000000 / 10));
-
-    k_mutex_lock(&memchMutex, K_FOREVER);
-    if (!memReady) {
-        k_mutex_unlock(&memchMutex);
-        return -1;
-    }
-    struct memchRecord old = memTable[slot];
-    memTable[slot] = r;
-    if (memchStore() < 0) {
-        memTable[slot] = old;
-        k_mutex_unlock(&memchMutex);
-        return -1;
-    }
-    k_mutex_unlock(&memchMutex);
-    return 0;
+    return nvm_devErase(&eflash, ZONE_BASE + off, 4096) < 0 ? -1 : 0;
 }
 
-int memch_rename(uint16_t slot, const char *name)
+int memch_flashWrite(uint32_t off, const void *buf, size_t len)
 {
-    k_mutex_lock(&memchMutex, K_FOREVER);
-    if (!memReady || !memchUsedLocked(slot)) {
-        k_mutex_unlock(&memchMutex);
+    if (off > ZONE_SIZE || len > ZONE_SIZE - off)
         return -1;
-    }
-
-    struct memchRecord old = memTable[slot];
-    memset(memTable[slot].name, 0, sizeof(memTable[slot].name));
-    strncpy(memTable[slot].name, name, MEMCH_NAME_LEN);
-    if (memchStore() < 0) {
-        memTable[slot] = old;
-        k_mutex_unlock(&memchMutex);
-        return -1;
-    }
-    k_mutex_unlock(&memchMutex);
-    return 0;
+    return nvm_devWrite(&eflash, ZONE_BASE + off, buf, len) < 0 ? -1 : 0;
 }
 
-int memch_delete(uint16_t slot)
+int memch_legacyRead(uint32_t off, void *buf, size_t len)
 {
-    k_mutex_lock(&memchMutex, K_FOREVER);
-    if (!memReady) {
-        k_mutex_unlock(&memchMutex);
+    if (off + len > MEMCH_OLD_SIZE)
         return -1;
-    }
-    if (!memchUsedLocked(slot)) {
-        k_mutex_unlock(&memchMutex);
-        return 0;
-    }
-
-    struct memchRecord old = memTable[slot];
-    memset(&memTable[slot], 0, sizeof(memTable[slot]));
-    if (memchStore() < 0) {
-        memTable[slot] = old;
-        k_mutex_unlock(&memchMutex);
-        return -1;
-    }
-    k_mutex_unlock(&memchMutex);
-    return 0;
-}
-
-uint16_t memch_count(void)
-{
-    k_mutex_lock(&memchMutex, K_FOREVER);
-    uint16_t n = 0;
-    for (uint16_t i = 0; i < MEMCH_SLOTS; i++)
-        n += memchUsedLocked(i) ? 1 : 0;
-    k_mutex_unlock(&memchMutex);
-    return n;
-}
-
-int memch_nth(uint16_t n)
-{
-    k_mutex_lock(&memchMutex, K_FOREVER);
-    for (uint16_t i = 0; i < MEMCH_SLOTS; i++) {
-        if (memchUsedLocked(i) && n-- == 0) {
-            k_mutex_unlock(&memchMutex);
-            return i;
-        }
-    }
-    k_mutex_unlock(&memchMutex);
-    return -1;
+    return nvm_devRead(&eflash, MEMCH_OLD_BASE + off, buf, len) < 0 ? -1 : 0;
 }
 #endif /* CONFIG_MEMCH */
 
@@ -518,7 +149,8 @@ int memch_nth(uint16_t n)
  * written last, so that a call cut short by a power loss is not seen. A
  * new call goes after the newest one, back at the start when it would not
  * fit before the end, and the calls it writes over are dropped. Deleting
- * clears a word of the header.
+ * clears a word of the header. A call saved when the store was larger
+ * (896 kB, before the zones) that runs past its end now is not listed.
  */
 #define CALL_BASE FIXED_PARTITION_OFFSET(call_store_partition)
 #define CALL_SIZE FIXED_PARTITION_SIZE(call_store_partition)
@@ -779,7 +411,7 @@ void nvm_init()
     eflashInfo.write_size = 1;
     ready = eeep_init(&eeep, 0, 0) == 0;
 #ifdef CONFIG_MEMCH
-    memchLoad();
+    memch_init();
 #endif
 #ifdef CONFIG_TETRA_CALLREC
     callsLoad();

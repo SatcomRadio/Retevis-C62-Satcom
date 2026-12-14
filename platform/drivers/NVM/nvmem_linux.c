@@ -12,6 +12,9 @@
 #include "drivers/NVM/posix_file.h"
 #include "core/nvmem_access.h"
 #include "interfaces/nvmem.h"
+#ifdef CONFIG_MEMCH
+#include "core/memch.h"
+#endif
 
 #define NVM_MAX_PATHLEN 256
 
@@ -77,6 +80,68 @@ static int create_dir(const char *path)
 }
 
 
+#ifdef CONFIG_MEMCH
+/*
+ * The channel zones (core/memch.h): zones.bin in the working directory,
+ * 192 KiB, as the radio's zone partition (0xFF when new).
+ */
+#define ZONES_FILE "zones.bin"
+#define ZONES_SIZE 0x30000
+
+static FILE *zonesFile(void)
+{
+    static FILE *f;
+    if(f != NULL)
+        return f;
+
+    f = fopen(ZONES_FILE, "r+b");
+    if(f == NULL)
+    {
+        f = fopen(ZONES_FILE, "w+b");
+        if(f == NULL)
+            return NULL;
+        for(int i = 0; i < ZONES_SIZE; i++)
+            fputc(0xFF, f);
+        fflush(f);
+    }
+    return f;
+}
+
+int memch_flashRead(uint32_t off, void *buf, size_t len)
+{
+    FILE *f = zonesFile();
+    if((f == NULL) || (off + len > ZONES_SIZE) || fseek(f, off, SEEK_SET))
+        return -1;
+    return (fread(buf, 1, len, f) == len) ? 0 : -1;
+}
+
+int memch_flashWrite(uint32_t off, const void *buf, size_t len)
+{
+    FILE *f = zonesFile();
+    if((f == NULL) || (off + len > ZONES_SIZE) || fseek(f, off, SEEK_SET))
+        return -1;
+    if(fwrite(buf, 1, len, f) != len)
+        return -1;
+    return fflush(f) ? -1 : 0;
+}
+
+int memch_flashErase(uint32_t off)
+{
+    uint8_t ff[4096];
+    memset(ff, 0xFF, sizeof(ff));
+    return memch_flashWrite(off & ~0xFFFu, ff, sizeof(ff));
+}
+
+/* No old M1-M200 store here */
+int memch_legacyRead(uint32_t off, void *buf, size_t len)
+{
+    (void)off;
+    (void)buf;
+    (void)len;
+    return -1;
+}
+#endif
+
 void nvm_init()
 {
     const char *env_state_path = getenv("XDG_STATE_HOME");
@@ -130,6 +195,9 @@ void nvm_init()
     if(ret < 0)
         printf("Opening of state file failed with status %d\n", ret);
 
+#ifdef CONFIG_MEMCH
+    memch_init();
+#endif
     return;
 
 toolong:

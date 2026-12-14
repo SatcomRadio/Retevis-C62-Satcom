@@ -174,8 +174,11 @@ size_t selftest_run(struct selftestItem *items, size_t max)
 #ifdef CONFIG_MEMCH
     {
         ITEM("Memories");
+        unsigned n = 0;
+        for (uint8_t z = 0; z < MEMCH_ZONES; z++)
+            n += memch_zoneCount(z);
         if (memch_ready())
-            snprintf(it->value, sizeof(it->value), "%u saved", memch_count());
+            snprintf(it->value, sizeof(it->value), "%u saved", n);
         else
             snprintf(it->value, sizeof(it->value), "not read");
         it->result = memch_ready() ? SELFTEST_PASS : SELFTEST_FAIL;

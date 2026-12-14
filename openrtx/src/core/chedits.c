@@ -241,14 +241,6 @@ void chedits_task(void)
         snap = record;
         snapAt = changedAt;
     }
-#ifdef CONFIG_MEMCH
-    bool writeSaved = savedPending && ((now - savedAt) >= SAVE_DELAY_MS);
-    uint16_t slot = savedSlot;
-    long long snapSavedAt = savedAt;
-    channel_t saved = savedChannel;
-    if (writeSaved)
-        savedPending = false;
-#endif
     pthread_mutex_unlock(&mutex);
 
     if (write) {
@@ -266,14 +258,19 @@ void chedits_task(void)
         }
     }
 #ifdef CONFIG_MEMCH
-    if (writeSaved && memch_save(slot, &saved) < 0) {
-        pthread_mutex_lock(&mutex);
-        if (!savedPending && savedSlot == slot && savedAt == snapSavedAt) {
+    /*
+     * Written under the lock: chedits_cancelSaved() waits for it, so a slot
+     * cleared or saved again by the UI is not written over just after.
+     */
+    pthread_mutex_lock(&mutex);
+    if (savedPending && ((getTick() - savedAt) >= SAVE_DELAY_MS)) {
+        savedPending = false;
+        if (memch_save(savedSlot, &savedChannel) < 0) {
             savedPending = true;
             savedAt = getTick() + SAVE_RETRY_MS - SAVE_DELAY_MS;
         }
-        pthread_mutex_unlock(&mutex);
     }
+    pthread_mutex_unlock(&mutex);
 #endif
 }
 

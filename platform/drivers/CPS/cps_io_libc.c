@@ -8,6 +8,9 @@
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
+#ifdef CONFIG_MEMCH
+#include "core/memch.h"
+#endif
 
 #define CPS_CHUNK_SIZE 1024
 
@@ -257,9 +260,16 @@ int cps_readContact(contact_t *contact, uint16_t pos)
 int cps_readChannel(channel_t *channel, uint16_t pos)
 {
     cps_header_t header = { 0 };
-    if (_readHeader(&header))
-        return -1;
-    if (pos >= header.ch_count)
+    bool ok = (_readHeader(&header) == 0);
+#ifdef CONFIG_MEMCH
+    /* After the codeplug's channels: the current zone's (core/memch.h) */
+    uint16_t count = ok ? header.ch_count : 0;
+    if (pos >= count) {
+        int slot = memch_nth((uint16_t)(pos - count));
+        return (slot >= 0 && memch_read((uint16_t)slot, channel)) ? 0 : -1;
+    }
+#endif
+    if (!ok || (pos >= header.ch_count))
         return -1;
     fseek(cps_file,
           header.ct_count * sizeof(contact_t) +

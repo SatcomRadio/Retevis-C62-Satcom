@@ -109,7 +109,7 @@ int cps_readChannel(channel_t *channel, uint16_t pos)
     struct chlistChannel c;
 
 #ifdef CONFIG_MEMCH
-    /* After the list's channels: the FM channels saved on the radio */
+    /* After the list's channels: the current zone's channels */
     if (pos >= chlist_channelCount()) {
         int slot = memch_nth((uint16_t)(pos - chlist_channelCount()));
         return (slot >= 0 && memch_read((uint16_t)slot, channel)) ? 0 : -1;

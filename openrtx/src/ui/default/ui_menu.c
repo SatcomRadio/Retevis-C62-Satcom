@@ -252,7 +252,7 @@ static uint8_t _ui_probeMenuCount(int (*getCurrentEntry)(char *buf, uint8_t max_
     }
 #ifdef CONFIG_MEMCH
     if (getCurrentEntry == _ui_cheditListEntry)
-        return (MEMCH_SLOTS > 255) ? 255 : (uint8_t)MEMCH_SLOTS;
+        return MEMCH_ZONE_SLOTS;
 #endif
     char tmp[MAX_ENTRY_LEN];
     uint8_t count = 0;
@@ -677,10 +677,22 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
                                           "All modes" : "This mode");
             return 0;
         case R_SCAN_RESUME: {
-            static const char *names[] = { "Carrier", "Time", "Stop" };
-            uint8_t r = last_state.settings.scanResume;
+            static const char *names[SCAN_RESUME_NUM] = {
+                "Carrier", "Time 5 s", "Stop", "Time 2 s", "Time 10 s",
+                "Time 15 s", "Time 30 s"
+            };
+            uint8_t r = last_state.settings.scanResume & SCAN_RESUME_MASK;
             sniprintf(buf, max_len, "%s",
                       names[(r < SCAN_RESUME_NUM) ? r : 0]);
+            return 0;
+        }
+        case R_SCAN_SPEED: {
+            static const char *names[SCAN_SPEED_NUM] = { "Fast", "Normal",
+                                                         "Slow" };
+            uint8_t sp = (last_state.settings.scanResume & SCAN_SPEED_MASK)
+                       >> SCAN_SPEED_SHIFT;
+            sniprintf(buf, max_len, "%s",
+                      names[(sp < SCAN_SPEED_NUM) ? sp : 0]);
             return 0;
         }
 #endif
@@ -2779,25 +2791,105 @@ static const char *_ui_cheditModeLong(uint8_t mode)
     }
 }
 
+/* The zones: name, then the channels saved, * on the current one */
+static int _ui_cheditZoneEntry(char *buf, uint8_t max_len, uint8_t index)
+{
+    if (index >= MEMCH_ZONES)
+        return -1;
+    char name[MEMCH_NAME_LEN + 1];
+    memch_zoneName(index, name, sizeof(name));
+    sniprintf(buf, max_len, "%u %s", (unsigned)(index + 1), name);
+    return 0;
+}
+
+static int _ui_cheditZoneValue(char *buf, uint8_t max_len, uint8_t index)
+{
+    if (index >= MEMCH_ZONES)
+        return -1;
+    sniprintf(buf, max_len, "%s%u", (index == memch_zone()) ? "* " : "",
+              (unsigned)memch_zoneCount(index));
+    return 0;
+}
+
+void _ui_drawCheditZones(ui_state_t *ui_state)
+{
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, ui_state->chedit_pick ? "Zone" : "Channel edit");
+    _ui_drawMenuListValue(ui_state,
+                          (uint8_t)(ui_state->chedit_slot / MEMCH_ZONE_SLOTS),
+                          _ui_cheditZoneEntry, _ui_cheditZoneValue);
+}
+
+/** A name being typed: the box, and the keys */
+static void _ui_drawNameEntry(const char *name)
+{
+    static const color_t muted = { 150, 150, 150, 255 };
+    uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
+    uint16_t rect_height = (CONFIG_SCREEN_HEIGHT
+                            - (layout.top_h + layout.bottom_h)) / 2;
+    point_t rect_origin = { (CONFIG_SCREEN_WIDTH - rect_width) / 2,
+                            (CONFIG_SCREEN_HEIGHT - rect_height) / 2 };
+    gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
+    gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
+                  layout.horizontal_pad, layout.menu_font,
+                  TEXT_ALIGN_CENTER, color_white, name);
+    point_t hint = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 3) };
+    gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, muted,
+              "1-9 type ^v del OK save");
+}
+
+static int _ui_cheditZoneActEntry(char *buf, uint8_t max_len, uint8_t index)
+{
+    static const char *names[ZONE_ACT_NUM] = { "Channels", "Rename",
+                                               "Use this zone" };
+    if (index >= ZONE_ACT_NUM)
+        return -1;
+    sniprintf(buf, max_len, "%s", names[index]);
+    return 0;
+}
+
+void _ui_drawCheditZoneAct(ui_state_t *ui_state)
+{
+    uint8_t zone = (uint8_t)(ui_state->chedit_slot / MEMCH_ZONE_SLOTS);
+    char name[MEMCH_NAME_LEN + 1];
+    gfx_clearScreen();
+    if (ui_state->chedit_naming) {
+        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                  color_white, "Name zone %u", (unsigned)(zone + 1));
+        _ui_drawNameEntry(ui_state->new_name);
+        return;
+    }
+    memch_zoneName(zone, name, sizeof(name));
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, "%s", name);
+    _ui_drawMenuList(ui_state->chedit_action, _ui_cheditZoneActEntry);
+}
+
+/* The slots of the zone chosen, numbered in it */
 static int _ui_cheditListEntry(char *buf, uint8_t max_len, uint8_t index)
 {
-    if (index >= MEMCH_SLOTS)
+    if (index >= MEMCH_ZONE_SLOTS)
         return -1;
+    uint16_t slot = (uint16_t)(cheditUi->chedit_slot / MEMCH_ZONE_SLOTS
+                               * MEMCH_ZONE_SLOTS + index);
     channel_t ch;
-    if (memch_read(index, &ch))
-        sniprintf(buf, max_len, "M%u %s", (unsigned)(index + 1), ch.name);
+    if (memch_read(slot, &ch))
+        sniprintf(buf, max_len, "%u %s", (unsigned)(index + 1), ch.name);
     else
-        sniprintf(buf, max_len, "M%u <Empty>", (unsigned)(index + 1));
+        sniprintf(buf, max_len, "%u <Empty>", (unsigned)(index + 1));
     return 0;
 }
 
 static int _ui_cheditListValue(char *buf, uint8_t max_len, uint8_t index)
 {
-    if (index >= MEMCH_SLOTS)
+    if (index >= MEMCH_ZONE_SLOTS)
         return -1;
+    uint16_t slot = (uint16_t)(cheditUi->chedit_slot / MEMCH_ZONE_SLOTS
+                               * MEMCH_ZONE_SLOTS + index);
     channel_t ch;
     buf[0] = '\0';
-    if (memch_read(index, &ch)) {
+    if (memch_read(slot, &ch)) {
         uint32_t hz = ch.rx_frequency;
         sniprintf(buf, max_len, "%s %lu.%03lu",
                   _ui_cheditModeShort(ch.mode),
@@ -2813,13 +2905,17 @@ void _ui_drawCheditList(ui_state_t *ui_state)
     gfx_clearScreen();
     if (ui_state->chedit_jump_digits > 0) {
         gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  yellow_fab413, "Go to M%u",
+                  yellow_fab413, "Go to %u",
                   (unsigned)ui_state->chedit_jump);
     } else {
+        char name[MEMCH_NAME_LEN + 1];
+        memch_zoneName((uint8_t)(ui_state->chedit_slot / MEMCH_ZONE_SLOTS),
+                       name, sizeof(name));
         gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "Channel edit");
+                  color_white, "%s", name);
     }
-    _ui_drawMenuListValue(ui_state, ui_state->chedit_slot,
+    _ui_drawMenuListValue(ui_state,
+                          (uint8_t)(ui_state->chedit_slot % MEMCH_ZONE_SLOTS),
                           _ui_cheditListEntry, _ui_cheditListValue);
 }
 
@@ -2832,10 +2928,11 @@ static int _ui_cheditActionEntry(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "Edit fields");
             break;
         case CHEDIT_ACT_SAVE_VFO:
-            if (cheditUi->chedit_overwrite_armed)
-                sniprintf(buf, max_len, "Overwrite M%u? OK",
-                          (unsigned)(cheditUi->chedit_slot + 1));
-            else
+            if (cheditUi->chedit_overwrite_armed) {
+                char label[12];
+                _ui_slotLabel(label, sizeof(label), cheditUi->chedit_slot);
+                sniprintf(buf, max_len, "Overwrite %s? OK", label);
+            } else
                 sniprintf(buf, max_len, "Save VFO here");
             break;
         case CHEDIT_ACT_GOTO:
@@ -2860,14 +2957,14 @@ void _ui_drawCheditAction(ui_state_t *ui_state)
     cheditUi = ui_state;
     gfx_clearScreen();
     channel_t ch;
+    char label[12];
+    _ui_slotLabel(label, sizeof(label), ui_state->chedit_slot);
     if (memch_read(ui_state->chedit_slot, &ch))
         gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "M%u %.10s",
-                  (unsigned)(ui_state->chedit_slot + 1), ch.name);
+                  color_white, "%s %.9s", label, ch.name);
     else
         gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "M%u <Empty>",
-                  (unsigned)(ui_state->chedit_slot + 1));
+                  color_white, "%s <Empty>", label);
     _ui_drawMenuList(ui_state->chedit_action, _ui_cheditActionEntry);
 }
 
@@ -3049,24 +3146,14 @@ static int _ui_cheditFormValue(char *buf, uint8_t max_len, uint8_t index)
 void _ui_drawCheditForm(ui_state_t *ui_state)
 {
     static const color_t muted = { 150, 150, 150, 255 };
+    char label[12];
     cheditUi = ui_state;
+    _ui_slotLabel(label, sizeof(label), ui_state->chedit_slot);
     gfx_clearScreen();
     if (ui_state->chedit_naming) {
         gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "Name M%u",
-                  (unsigned)(ui_state->chedit_slot + 1));
-        uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
-        uint16_t rect_height = (CONFIG_SCREEN_HEIGHT
-                                - (layout.top_h + layout.bottom_h)) / 2;
-        point_t rect_origin = { (CONFIG_SCREEN_WIDTH - rect_width) / 2,
-                                (CONFIG_SCREEN_HEIGHT - rect_height) / 2 };
-        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
-        gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.menu_font,
-                      TEXT_ALIGN_CENTER, color_white, ui_state->new_name);
-        point_t hint = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 3) };
-        gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, muted,
-                  "1-9 type ^v del OK save");
+                  color_white, "Name %s", label);
+        _ui_drawNameEntry(ui_state->new_name);
         return;
     }
     if (ui_state->chedit_hex_edit) {
@@ -3091,8 +3178,7 @@ void _ui_drawCheditForm(ui_state_t *ui_state)
                   color_white, "Edit VFO");
     else
         gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "Edit M%u",
-                  (unsigned)(ui_state->chedit_slot + 1));
+                  color_white, "Edit %s", label);
     _ui_drawMenuListValue(ui_state, ui_state->chedit_row,
                           _ui_cheditFormEntry, _ui_cheditFormValue);
 }
@@ -3131,11 +3217,14 @@ void _ui_drawSettingsRadio(ui_state_t* ui_state)
 {
     gfx_clearScreen();
 
-    // "Radio Settings", or "Repeater", on the top bar
+    // "Radio Settings", "Repeater" or "Scan" on the top bar
     bool repeater = (last_state.ui_screen == SETTINGS_REPEATER);
     if (repeater)
         gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
                   color_white, "Repeater");
+    else if (last_state.ui_screen == SETTINGS_SCAN)
+        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                  color_white, "Scan");
     else
         gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
                   color_white, currentLanguage->radioSettings);

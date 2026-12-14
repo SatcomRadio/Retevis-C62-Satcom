@@ -21,6 +21,9 @@
 #ifdef CONFIG_CHLIST
 #include "core/chlist.h"
 #endif
+#ifdef CONFIG_MEMCH
+#include "core/memch.h"
+#endif
 #ifdef CONFIG_DMR_RX
 #include "protocols/DMR/DmrStatus.h"
 #endif
@@ -2040,6 +2043,26 @@ void _ui_drawMainTop(ui_state_t * ui_state)
         point_t pos = { topFreeLeft, layout.top_pos.y };
         gfx_print(pos, layout.top_font, TEXT_ALIGN_LEFT, dwCol, "%s", dwTag);
         topFreeLeft += gfx_getTextWidth(layout.top_font, dwTag) + 4;
+    }
+#endif
+#if defined(CONFIG_MEMCH) && !defined(CONFIG_RTC)
+    // Memory mode: the current zone in the middle, when the mode has
+    // nothing of its own there (T, NXDN, P25 and YSF do)
+    uint8_t zoneMode = last_state.channel.mode;
+    if ((last_state.ui_screen == MAIN_MEM) && (zoneMode != OPMODE_TETRA)
+        && (zoneMode != OPMODE_NXDN) && (zoneMode != OPMODE_P25)
+        && (zoneMode != OPMODE_YSF)) {
+        static const color_t zoneCol = { 200, 200, 200, 255 };
+        char zone[MEMCH_NAME_LEN + 1];
+        memch_zoneName(memch_zone(), zone, sizeof(zone));
+        uint16_t w = gfx_getTextWidth(FONT_SIZE_6PT, zone);
+        int x = ((int)CONFIG_SCREEN_WIDTH - w) / 2;
+        if (x + w > (int)topFreeRight - 5)
+            x = (int)topFreeRight - 5 - w;
+        if (x < (int)topFreeLeft + 2)
+            x = (int)topFreeLeft + 2;
+        point_t pos = { (uint16_t)x, (uint16_t)(layout.top_pos.y - 2) };
+        gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, zoneCol, "%s", zone);
     }
 #endif
 #if CONFIG_SCREEN_HEIGHT <= 127

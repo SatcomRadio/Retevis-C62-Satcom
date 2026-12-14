@@ -8,6 +8,7 @@
 #define MEMCH_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "core/cps.h"
 
@@ -16,20 +17,35 @@ extern "C" {
 #endif
 
 /*
- * Memory channels saved on the radio (CONFIG_MEMCH), as on the Quansheng
- * UV-K5: numbered slots that the radio fills, renames and clears itself,
- * kept in flash. Memory mode shows them after the channels of the flashed
- * channel list, which stays read only. Supports FM, DMR, M17, TETRA, NXDN,
- * P25, YSF and D-STAR channels.
+ * Memory channels saved on the radio (CONFIG_MEMCH), in 20 named zones of
+ * 100 slots: the radio fills, renames and clears them itself, and the PC
+ * Programmer and the website read and write them too. Memory mode shows
+ * the channels of the flashed channel list, read only, then the used slots
+ * of the current zone. Supports FM, DMR, M17, TETRA, NXDN, P25, YSF and
+ * D-STAR channels.
  *
- * Slots are numbered from 0 here, from 1 (M1) on the screen.
+ * Slots are numbered 0..1999 here (zone * 100 + slot in the zone), zones
+ * 0..19; both from 1 on the screen.
+ *
+ * The store (openrtx/src/core/memch.c) keeps the flash layout of
+ * zones_design.md, in a 192 KiB area the platform reaches through the
+ * memch_flash...() functions below.
  */
 
-/** Saved channel slots */
-#define MEMCH_SLOTS 200
+/** Zones */
+#define MEMCH_ZONES 20
 
-/** Characters of a saved channel's name */
+/** Slots of a zone */
+#define MEMCH_ZONE_SLOTS 100
+
+/** Saved channel slots, all zones */
+#define MEMCH_SLOTS (MEMCH_ZONES * MEMCH_ZONE_SLOTS)
+
+/** Characters of a saved channel's name, and of a zone's */
 #define MEMCH_NAME_LEN 15
+
+/** Read the store from flash: at power on, before anything else here. */
+void memch_init(void);
 
 /** @return true if the store could be read (or started empty). */
 bool memch_ready(void);
@@ -73,14 +89,63 @@ int memch_rename(uint16_t slot, const char *name);
  */
 int memch_delete(uint16_t slot);
 
-/** @return the number of slots in use. */
+/** @return the number of slots in use in the current zone. */
 uint16_t memch_count(void);
 
 /**
- * @param n: 0 for the first used slot, 1 for the next...
- * @return the slot of the n-th channel saved, in slot order, or -1.
+ * @param n: 0 for the first used slot of the current zone, 1 for the next...
+ * @return the slot of the n-th channel saved there, in slot order, or -1.
  */
 int memch_nth(uint16_t n);
+
+/**
+ * @return the position of a slot among the used slots of the current zone
+ * (memch_nth() the other way), or -1 if it is empty or in another zone.
+ */
+int memch_indexOf(uint16_t slot);
+
+/** @return the current zone, 0..19. */
+uint8_t memch_zone(void);
+
+/**
+ * Make a zone the current one, kept in flash.
+ *
+ * @return 0 on success, a negative value if the write failed.
+ */
+int memch_setZone(uint8_t zone);
+
+/** @return the number of slots in use in a zone. */
+uint16_t memch_zoneCount(uint8_t zone);
+
+/**
+ * A zone's name, "Zone N" if it has none.
+ *
+ * @param buf: output, MEMCH_NAME_LEN + 1 bytes are enough.
+ */
+void memch_zoneName(uint8_t zone, char *buf, size_t len);
+
+/**
+ * Rename a zone: printable ASCII, at most MEMCH_NAME_LEN characters; empty
+ * for the default name.
+ *
+ * @return 0 on success, a negative value if the write failed.
+ */
+int memch_renameZone(uint8_t zone, const char *name);
+
+/*
+ * Provided by the platform (nvmem_c62.c, nvmem_linux.c): the 192 KiB zone
+ * area, offsets from its start, erased a 4 KiB sector at a time. Each
+ * returns 0 on success, a negative value on error.
+ */
+int memch_flashRead(uint32_t off, void *buf, size_t len);
+int memch_flashErase(uint32_t off);
+int memch_flashWrite(uint32_t off, const void *buf, size_t len);
+
+/**
+ * The old M1-M200 store, for the migration: its two 8 KiB banks, offsets
+ * from the first. A negative value if there is none.
+ */
+int memch_legacyRead(uint32_t off, void *buf, size_t len);
 
 #ifdef __cplusplus
 }

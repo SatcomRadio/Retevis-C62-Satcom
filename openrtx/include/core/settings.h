@@ -378,8 +378,8 @@ static const settings_t default_settings =
     0,                            // APRS path WIDE1-1
     0,                            // P1 short default (Torch)
     0,                            // P1 long default (Monitor)
-    0,                            // P2 short default (Replay)
-    0,                            // P2 long default (Replay Stop)
+    0,                            // P2 short default (Scan)
+    0,                            // P2 long default (Replay)
     0,                            // Band Scope center (VFO)
     0,                            // Band Scope zoom default
     0,                            // VFO step default (12.5k)

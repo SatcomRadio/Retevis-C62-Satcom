@@ -301,8 +301,9 @@ if(C62_TETRA)
     ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraSpeech.c)
 endif()
 
-# FM channels saved on the radio, after the channel list's (core/memch.h,
-# stored by platform/drivers/NVM/nvmem_c62.c)
+# Channel zones saved on the radio, after the channel list's channels
+# (core/memch.h, flash access in platform/drivers/NVM/nvmem_c62.c)
+target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/memch.c)
 target_compile_definitions(app PRIVATE CONFIG_MEMCH)
 
 # What is changed of a memory channel in the settings kept (core/chedits.h)

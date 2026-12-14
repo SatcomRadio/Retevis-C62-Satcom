@@ -391,7 +391,9 @@ linux_src = ['platform/targets/linux/emulator/emulator.c',
              'platform/targets/linux/platform.c',
              'platform/drivers/tones/toneGenerator_sdl.cpp',
              'platform/drivers/CPS/cps_io_libc.c',
-             'platform/drivers/NVM/posix_file.c']
+             'platform/drivers/NVM/posix_file.c',
+             'openrtx/src/core/memch.c',
+             'openrtx/src/core/chlist.c']
 
 linux_inc = ['platform/targets/linux',
              'platform/targets/linux/emulator',
@@ -1420,8 +1422,16 @@ cps_builtin_image_test = executable('cps_builtin_image_test',
                                                'openrtx/src/core/chlist.c',
                                                'tests/unit/cps_builtin.cpp'],
                                     kwargs  : unit_test_opts + {
-                                        'c_args'   : chlist_c_args,
+                                        'c_args'   : chlist_c_args +
+                                                     ['-UCONFIG_MEMCH'],
                                         'cpp_args' : cps_image_args})
+
+memch_test = executable('memch_test',
+                        sources : ['openrtx/src/core/memch.c',
+                                   'openrtx/src/core/chlist.c',
+                                   'tests/unit/memch.cpp'],
+                        kwargs  : unit_test_opts + {
+                            'c_args' : linux_c_args + ['-DCONFIG_MEMCH']})
 
 tetra_calls_test = executable('tetra_calls_test',
                               sources : ['openrtx/src/protocols/TETRA/TetraCalls.c',
@@ -1556,6 +1566,7 @@ test('TETRA Filter Image Test', tetra_filter_image_test,
      depends : tetra_ids_image)
 test('CPS Builtin Image Test', cps_builtin_image_test,
      depends : cps_builtin_image)
+test('Memory Zones Test',    memch_test)
 test('TETRA Calls Test',     tetra_calls_test)
 test('TETRA Roam Test',      tetra_roam_test)
 test('Startup Sound Test',   startup_sound_test)

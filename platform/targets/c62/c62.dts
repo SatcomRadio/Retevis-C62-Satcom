@@ -288,13 +288,22 @@
 		 * list partition
 		 */
 		/*
-		 * Saved calls: 896 kB. It takes the OEM factory_res1 area after it
-		 * (384 kB, which OpenRTX does not use); the backup made before
-		 * flashing has it, and factory_cal below stays where it is.
+		 * Saved calls: 704 kB. With the zones below it takes the OEM
+		 * factory_res1 area after it (384 kB, which OpenRTX does not
+		 * use); the backup made before flashing has it, and factory_cal
+		 * below stays where it is.
 		 */
 		call_store_partition: partition@2d0000 {
 			label = "call_store";
-			reg = <0x2d0000 0xe0000>;
+			reg = <0x2d0000 0xb0000>;
+		};
+
+		/* Channel zones, 20 x 100 channels (openrtx/include/core/
+		 * memch.h): the PC Programmer and the website write it too
+		 */
+		zone_partition: partition@380000 {
+			label = "zones";
+			reg = <0x380000 0x30000>;
 		};
 
 		/* OEM settings and calibration journal, unique to each radio.

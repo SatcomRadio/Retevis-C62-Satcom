@@ -179,6 +179,8 @@ extern void _ui_drawRangeScanMenu(ui_state_t *ui_state);
 extern void _ui_drawRangeScan(ui_state_t *ui_state);
 #endif
 #ifdef CONFIG_MEMCH
+extern void _ui_drawCheditZones(ui_state_t *ui_state);
+extern void _ui_drawCheditZoneAct(ui_state_t *ui_state);
 extern void _ui_drawCheditList(ui_state_t *ui_state);
 extern void _ui_drawCheditAction(ui_state_t *ui_state);
 extern void _ui_drawCheditForm(ui_state_t *ui_state);
@@ -189,6 +191,9 @@ extern void _ui_reset_menu_anouncement_tracking();
 const char *menu_items[] =
 {
     "Channels",
+#ifdef CONFIG_MEMCH
+    "Zone",
+#endif
 #ifndef CONFIG_CHLIST
     "Banks",
 #endif
@@ -233,6 +238,9 @@ const char *settings_items[] =
 #endif
     "Radio",
     "Repeater",
+#ifdef CONFIG_SCAN
+    "Scan",
+#endif
 #ifdef CONFIG_M17
     "M17",
 #endif
@@ -301,8 +309,9 @@ const char *settings_radio_items[] =
     "VOX delay",
 #endif
 #ifdef CONFIG_SCAN
-    "Scan resume",
-    "Scan",
+    "Resume",
+    "Modes",
+    "Speed",
 #endif
     "Dig RX boost",
     "Dig mic gain",
@@ -598,6 +607,9 @@ static const uint8_t settingsModeOf[] = { OPMODE_FM,
 #endif
                                         };
 static const uint8_t settingsOtherItems[] = { S_RADIO, S_REPEATER,
+#ifdef CONFIG_SCAN
+                                              S_SCAN,
+#endif
                                               S_DISPLAY,
 #ifdef CONFIG_RTC
                                               S_TIMEDATE,
@@ -638,10 +650,25 @@ const uint8_t settings_radio_num = sizeof(settings_radio_items)/sizeof(settings_
 /* Settings > Repeater: the first two items of Settings > Radio's list */
 #define REPEATER_ROWS 2
 
+/* Settings > Scan: the scan's items of Settings > Radio's list */
+#ifdef CONFIG_SCAN
+static const uint8_t scanItems[] = { R_SCAN_RESUME, R_SCAN_SPEED,
+                                     R_SCAN_MODES };
+#define SCAN_ROWS ((uint8_t)sizeof(scanItems))
+#else
+#define SCAN_ROWS 0
+#endif
+
 uint8_t _ui_radioItemAt(uint8_t screen, uint8_t row)
 {
     if(screen == SETTINGS_REPEATER)
         return (row == 0) ? R_OFFSET : R_DIRECTION;
+#ifdef CONFIG_SCAN
+    if(screen == SETTINGS_SCAN)
+        return (row < SCAN_ROWS) ? scanItems[row] : R_SCAN_MODES;
+    if(row + REPEATER_ROWS >= R_SCAN_RESUME)
+        row += SCAN_ROWS;
+#endif
     return (uint8_t)(row + REPEATER_ROWS);
 }
 
@@ -649,7 +676,11 @@ uint8_t _ui_radioRows(uint8_t screen)
 {
     if(screen == SETTINGS_REPEATER)
         return REPEATER_ROWS;
-    return (uint8_t)(settings_radio_num - REPEATER_ROWS);
+#ifdef CONFIG_SCAN
+    if(screen == SETTINGS_SCAN)
+        return SCAN_ROWS;
+#endif
+    return (uint8_t)(settings_radio_num - REPEATER_ROWS - SCAN_ROWS);
 }
 #ifdef CONFIG_M17
 const uint8_t settings_m17_num = sizeof(settings_m17_items)/sizeof(settings_m17_items[0]);
@@ -1172,6 +1203,25 @@ static void _ui_applyChannelFilters(void)
 #endif
 }
 
+#ifdef CONFIG_MEMCH
+/**
+ * @return the memory mode index of the current zone's first channel: after
+ * the channel list's (core/memch.h).
+ */
+static int32_t _ui_zoneBase(void)
+{
+#ifdef CONFIG_CHLIST
+    return (int32_t)chlist_channelCount();
+#else
+    channel_t ch;
+    int32_t n = 0;
+    while((n < 4096) && (cps_readChannel(&ch, (uint16_t)n) != -1))
+        n++;
+    return n - (int32_t)memch_count();
+#endif
+}
+#endif
+
 static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
 {
     channel_t channel;
@@ -1233,7 +1283,7 @@ static void _ui_noteChannelEdit(void)
         if(cps_readChannel(&base, editedIndex) != -1)
         {
             if(!chedits_note((uint16_t)editedIndex, &base, &state.channel))
-                ui_toast("15 edits max - save M-slot", 2500, UI_TOAST_WARN);
+                ui_toast("15 edits max - save to zone", 2500, UI_TOAST_WARN);
         }
     }
 #ifdef CONFIG_MEMCH
@@ -2923,10 +2973,34 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
 #endif
 #ifdef CONFIG_SCAN
         case R_SCAN_RESUME:
+        {
+            /* Shown shortest wait first, Stop last */
+            static const uint8_t order[SCAN_RESUME_NUM] = {
+                SCAN_RESUME_CARRIER, SCAN_RESUME_TIME_2S, SCAN_RESUME_TIME,
+                SCAN_RESUME_TIME_10S, SCAN_RESUME_TIME_15S,
+                SCAN_RESUME_TIME_30S, SCAN_RESUME_STOP
+            };
+            uint8_t r = state.settings.scanResume & SCAN_RESUME_MASK;
+            uint8_t pos = 0;
+            for(uint8_t i = 0; i < SCAN_RESUME_NUM; i++)
+                if(order[i] == r)
+                    pos = i;
+            pos = (uint8_t)((pos + SCAN_RESUME_NUM + step) % SCAN_RESUME_NUM);
             state.settings.scanResume =
-                (uint8_t)((state.settings.scanResume + SCAN_RESUME_NUM + step)
-                          % SCAN_RESUME_NUM);
+                (uint8_t)((state.settings.scanResume & ~SCAN_RESUME_MASK)
+                          | order[pos]);
             break;
+        }
+        case R_SCAN_SPEED:
+        {
+            uint8_t sp = (state.settings.scanResume & SCAN_SPEED_MASK)
+                       >> SCAN_SPEED_SHIFT;
+            sp = (uint8_t)((sp + SCAN_SPEED_NUM + step) % SCAN_SPEED_NUM);
+            state.settings.scanResume =
+                (uint8_t)((state.settings.scanResume & ~SCAN_SPEED_MASK)
+                          | (sp << SCAN_SPEED_SHIFT));
+            break;
+        }
         case R_SCAN_MODES:
             state.settings.scanAllModes = !state.settings.scanAllModes;
             break;
@@ -3143,8 +3217,8 @@ static void _ui_fastCopyApply(bool *sync_rtx)
  */
 
 /* After a hop, before the signal there counts: the rtx thread retunes and
- * the RSSI filter settles */
-#define SCAN_SETTLE_MS 90
+ * the RSSI filter settles (Settings > Scan > Speed: fast, normal, slow) */
+static const uint16_t scanSettleMs[SCAN_SPEED_NUM] = { 90, 250, 500 };
 /* After a hop to another mode: the mode starts (audio, receiver) */
 #define SCAN_SWITCH_SETTLE_MS 300
 /* A carrier on a digital channel: how long to wait for a call there. DMR
@@ -3160,8 +3234,30 @@ static void _ui_fastCopyApply(bool *sync_rtx)
 #define SCAN_OPENS 2
 /* Carrier resume: going on once nothing is heard for this long */
 #define SCAN_CARRIER_MS 2000
-/* Time resume: going on this long after stopping */
-#define SCAN_TIME_MS 5000
+
+/** @return the scan's resume (Settings > Scan > Resume), enum scanResume */
+static uint8_t _ui_scanResume(void)
+{
+    uint8_t r = state.settings.scanResume & SCAN_RESUME_MASK;
+    return (r < SCAN_RESUME_NUM) ? r : SCAN_RESUME_CARRIER;
+}
+
+/** @return how long a time resume waits after stopping, 0 if not one */
+static long long _ui_scanTimeMs(void)
+{
+    static const uint16_t ms[SCAN_RESUME_NUM] = {
+        0, 5000, 0, 2000, 10000, 15000, 30000
+    };
+    return ms[_ui_scanResume()];
+}
+
+/** @return the wait after a hop, before the signal there counts */
+static long long _ui_scanSettleMs(void)
+{
+    uint8_t sp = (state.settings.scanResume & SCAN_SPEED_MASK)
+               >> SCAN_SPEED_SHIFT;
+    return scanSettleMs[(sp < SCAN_SPEED_NUM) ? sp : 0];
+}
 
 /**
  * @return the number of memory channels, in the bank if one is in use.
@@ -3605,18 +3701,29 @@ static bool _ui_scanHeard(void)
     }
 }
 
-/** The next memory channel of the modes scanned */
+/**
+ * The next memory channel of the modes scanned: of the current zone only,
+ * with the zones (core/memch.h)
+ */
 static void _ui_scanHopMemory(bool *sync_rtx)
 {
-    uint16_t count = ui_state.scan_count;
-    int32_t idx = state.channel_index;
+    int32_t count = ui_state.scan_count;
+    int32_t base = 0;
+#ifdef CONFIG_MEMCH
+    if(!state.bank_enabled)
+        base = _ui_zoneBase();
+#endif
+    int32_t idx = state.channel_index - base;
     uint8_t mode = state.channel.mode;
 
-    for(uint16_t tries = 0; tries < count; tries++)
+    // Started on a list channel: from the zone's first, or last
+    if((idx < 0) || (idx >= count))
+        idx = (ui_state.scan_dir > 0) ? -1 : count;
+    for(int32_t tries = 0; tries < count; tries++)
     {
         idx = (idx + ui_state.scan_dir + count) % count;
-        if((_ui_fsm_loadChannel((int16_t)idx, sync_rtx) != -1)
-           && (state.channel_index == idx)
+        if((_ui_fsm_loadChannel((int16_t)(base + idx), sync_rtx) != -1)
+           && (state.channel_index == base + idx)
            && _ui_scanModeOk(state.channel.mode))
             break;
     }
@@ -3678,10 +3785,32 @@ static void _ui_scanStop(void)
 static void _ui_scanStart(bool *sync_rtx)
 {
     ui_state.scan_mode = state.channel.mode;
-    if(!_ui_scanModeOk(state.channel.mode))
+#ifdef CONFIG_MEMCH
+    // The zone scan: its channels' mode, when started on a list channel
+    // (a bank, emulator only, is scanned whole)
+    if((state.ui_screen == MAIN_MEM) && !state.bank_enabled)
+    {
+        ui_state.scan_count = memch_count();
+        if(ui_state.scan_count < 2)
+        {
+            ui_toast("Zone: 2 channels min", 2000, UI_TOAST_INFO);
+            return;
+        }
+        channel_t ch;
+        int slot = memch_nth(0);
+        if((state.channel_index < _ui_zoneBase()) && (slot >= 0)
+           && memch_read((uint16_t)slot, &ch))
+            ui_state.scan_mode = ch.mode;
+    }
+#endif
+    if(!_ui_scanModeOk(ui_state.scan_mode))
         return;
 
+#ifdef CONFIG_MEMCH
+    if((state.ui_screen == MAIN_MEM) && state.bank_enabled)
+#else
     if(state.ui_screen == MAIN_MEM)
+#endif
     {
         ui_state.scan_count = _ui_scanChannelCount();
         if(ui_state.scan_count < 2)
@@ -3779,8 +3908,8 @@ static void _ui_scanTick(long long now, bool *sync_rtx)
             ui_state.scan_heard = now;
 
         bool resume = false;
-        if(state.settings.scanResume == SCAN_RESUME_TIME)
-            resume = (now - ui_state.scan_tick) >= SCAN_TIME_MS;
+        if(_ui_scanTimeMs() > 0)
+            resume = (now - ui_state.scan_tick) >= _ui_scanTimeMs();
         else
             resume = (now - ui_state.scan_heard) >= SCAN_CARRIER_MS;
         if(resume)
@@ -3789,8 +3918,10 @@ static void _ui_scanTick(long long now, bool *sync_rtx)
     }
 
     long long since = now - ui_state.scan_tick;
-    if(since < (ui_state.scan_switched ? SCAN_SWITCH_SETTLE_MS
-                                       : SCAN_SETTLE_MS))
+    long long settle = _ui_scanSettleMs();
+    if(ui_state.scan_switched && (settle < SCAN_SWITCH_SETTLE_MS))
+        settle = SCAN_SWITCH_SETTLE_MS;
+    if(since < settle)
         return;
 
     if(open)
@@ -3798,7 +3929,7 @@ static void _ui_scanTick(long long now, bool *sync_rtx)
         // A digital call is decoded: no need to see it twice
         if(fm && (++ui_state.scan_opens < SCAN_OPENS))
             return;
-        if(state.settings.scanResume == SCAN_RESUME_STOP)
+        if(_ui_scanResume() == SCAN_RESUME_STOP)
         {
             _ui_scanStop();
             return;
@@ -4010,11 +4141,11 @@ static void _ui_rscanTick(long long now, bool *sync_rtx)
             }
 #endif
         }
-        if(state.settings.scanResume == SCAN_RESUME_STOP)
+        if(_ui_scanResume() == SCAN_RESUME_STOP)
             return;
         bool resume = false;
-        if(state.settings.scanResume == SCAN_RESUME_TIME)
-            resume = (now - ui_state.rscan_stop_tick) >= SCAN_TIME_MS;
+        if(_ui_scanTimeMs() > 0)
+            resume = (now - ui_state.rscan_stop_tick) >= _ui_scanTimeMs();
         else
             resume = !open && ((now - ui_state.rscan_tick) >= SCAN_CARRIER_MS);
         if(resume)
@@ -4022,7 +4153,7 @@ static void _ui_rscanTick(long long now, bool *sync_rtx)
         return;
     }
 
-    if((now - ui_state.rscan_tick) < SCAN_SETTLE_MS)
+    if((now - ui_state.rscan_tick) < _ui_scanSettleMs())
         return;
 
     if(open)
@@ -5098,10 +5229,19 @@ static bool _ui_replayKey(kbd_msg_t msg, bool *sync_rtx)
         return msg.keys == 0;
     }
 
+    // Default: short scans the zone (memory mode) or the band (VFO), long
+    // plays the instant replay
+#ifdef CONFIG_SCAN
+    uint8_t sAct = (state.settings.keyP2Short == PKEY_DEFAULT)
+                       ? PKEY_SCAN : state.settings.keyP2Short;
+#else
     uint8_t sAct = (state.settings.keyP2Short == PKEY_DEFAULT)
                        ? PKEY_REPLAY : state.settings.keyP2Short;
+#endif
     uint8_t lAct = (state.settings.keyP2Long == PKEY_DEFAULT)
                        ? PKEY_REPLAY : state.settings.keyP2Long;
+    // Replay set on the long press stops it; the default plays it
+    bool lStop = (state.settings.keyP2Long != PKEY_DEFAULT);
 
     if (ui_state.input_locked) {
         pending = false;
@@ -5123,7 +5263,7 @@ static bool _ui_replayKey(kbd_msg_t msg, bool *sync_rtx)
             state.monitor = true;
             *sync_rtx = true;
         } else {
-            _ui_runProgAction(lAct, true, sync_rtx);
+            _ui_runProgAction(lAct, lStop, sync_rtx);
         }
     } else {
         pending = true;
@@ -6926,14 +7066,176 @@ uint8_t _ui_cheditActionAt(uint8_t row)
     return (row < n) ? actions[row] : CHEDIT_ACT_NUM;
 }
 
+void _ui_slotLabel(char *buf, size_t len, uint16_t slot)
+{
+    snprintf(buf, len, "Z%u-%u", (unsigned)(slot / MEMCH_ZONE_SLOTS + 1),
+             (unsigned)(slot % MEMCH_ZONE_SLOTS + 1));
+}
+
 static void _ui_cheditSetStatus(const char *msg, int slot, uint8_t kind)
 {
-    char buf[32];
+    char buf[32], label[12];
     if(slot >= 0)
-        snprintf(buf, sizeof(buf), "%s M%d", msg, slot + 1);
+    {
+        _ui_slotLabel(label, sizeof(label), (uint16_t)slot);
+        snprintf(buf, sizeof(buf), "%s %s", msg, label);
+    }
     else
         snprintf(buf, sizeof(buf), "%s", msg);
     ui_toast(buf, 2000, kind);
+}
+
+/** Leaving the VFO for memory mode: the VFO kept, as on the main screen */
+static void _ui_cheditKeepVfo(void)
+{
+    if(ui_state.last_main_state != MAIN_VFO)
+        return;
+    state.vfo_channel = state.channel;
+#ifdef UI_MEMORY_BY_MODE
+    if(state.channel.mode < ARRAY_SIZE(vfoOfMode))
+    {
+        vfoOfMode[state.channel.mode] = state.channel;
+        vfoOfModeSet[state.channel.mode] = true;
+    }
+#endif
+}
+
+/**
+ * Make a zone the current one: memory mode on its first channel (the
+ * list's first if it is empty).
+ */
+static void _ui_zoneUse(uint8_t zone, bool *sync_rtx)
+{
+    if(memch_setZone(zone) < 0)
+    {
+        ui_toast("Write failed", 2000, UI_TOAST_ERR);
+        return;
+    }
+    _ui_channelCacheInvalidate();
+#ifdef CONFIG_CHEDITS
+    editedIndex = -1;
+#endif
+    _ui_cheditKeepVfo();
+    int32_t first = (memch_count() > 0) ? _ui_zoneBase() : 0;
+    if(_ui_fsm_loadChannel((int16_t)first, sync_rtx) != -1)
+    {
+        ui_state.last_main_state = MAIN_MEM;
+        state.ui_screen = MAIN_MEM;
+    }
+    else if(ui_state.last_main_state == MAIN_MEM)
+    {
+        // Memory mode is empty now: the VFO, as red does, not a channel
+        // of the zone left
+#ifdef UI_MEMORY_BY_MODE
+        _ui_fsm_vfoOfMode();
+#endif
+        state.channel = state.vfo_channel;
+        state.reverse = false;
+        _ui_applyChannelFilters();
+        *sync_rtx = true;
+        ui_state.last_main_state = MAIN_VFO;
+        state.ui_screen = MAIN_VFO;
+    }
+    else
+    {
+        state.ui_screen = ui_state.last_main_state;
+    }
+
+    char name[MEMCH_NAME_LEN + 1], buf[32];
+    memch_zoneName(zone, name, sizeof(name));
+    snprintf(buf, sizeof(buf), (memch_count() > 0) ? "%s" : "%s: empty",
+             name);
+    ui_toast(buf, 1500, UI_TOAST_INFO);
+}
+
+/* The zones: Menu > Zone picks one, Menu > Channel edit opens one */
+static void _ui_cheditZonesKeys(kbd_msg_t msg, bool *sync_rtx)
+{
+    if(msg.long_press)
+        return;
+    uint8_t zone = (uint8_t)(ui_state.chedit_slot / MEMCH_ZONE_SLOTS);
+    if(msg.keys & (KEY_UP | KNOB_LEFT))
+        zone = (zone == 0) ? (MEMCH_ZONES - 1) : (uint8_t)(zone - 1);
+    else if(msg.keys & (KEY_DOWN | KNOB_RIGHT))
+        zone = (uint8_t)((zone + 1) % MEMCH_ZONES);
+    else if(msg.keys & KEY_ENTER)
+    {
+        if(ui_state.chedit_pick)
+        {
+            _ui_zoneUse(zone, sync_rtx);
+            return;
+        }
+        ui_state.chedit_action = 0;
+        ui_state.chedit_naming = false;
+        state.ui_screen = CHEDIT_ZONE_ACT;
+        return;
+    }
+    else if(msg.keys & KEY_ESC)
+    {
+        _ui_menuBack(MENU_TOP);
+        return;
+    }
+    else
+        return;
+    ui_state.chedit_slot = (uint16_t)(zone * MEMCH_ZONE_SLOTS);
+}
+
+/* Channel edit, on a zone: its slots, its name, or make it current */
+static void _ui_cheditZoneActKeys(kbd_msg_t msg, bool *sync_rtx)
+{
+    uint8_t zone = (uint8_t)(ui_state.chedit_slot / MEMCH_ZONE_SLOTS);
+
+    if(ui_state.chedit_naming)
+    {
+        if(msg.keys & KEY_ENTER)
+        {
+            _ui_textInputConfirm(ui_state.new_name);
+            char *p = ui_state.new_name;
+            if(p[0] == '_')
+                p[0] = '\0';
+            if(memch_renameZone(zone, p) == 0)
+                ui_toast("Zone renamed", 1500, UI_TOAST_OK);
+            else
+                ui_toast("Write failed", 2000, UI_TOAST_ERR);
+            ui_state.chedit_naming = false;
+        }
+        else if(msg.keys & KEY_ESC)
+            ui_state.chedit_naming = false;
+        else if(msg.keys & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT))
+            _ui_textInputDel(ui_state.new_name);
+        else if(input_isCharPressed(msg))
+            _ui_textInputKeypad(ui_state.new_name, MEMCH_NAME_LEN, msg, false);
+        return;
+    }
+
+    if(msg.long_press)
+        return;
+    if(msg.keys & (KEY_UP | KNOB_LEFT))
+        ui_state.chedit_action = (ui_state.chedit_action == 0)
+                               ? (ZONE_ACT_NUM - 1)
+                               : (uint8_t)(ui_state.chedit_action - 1);
+    else if(msg.keys & (KEY_DOWN | KNOB_RIGHT))
+        ui_state.chedit_action =
+            (uint8_t)((ui_state.chedit_action + 1) % ZONE_ACT_NUM);
+    else if(msg.keys & KEY_ESC)
+        state.ui_screen = CHEDIT_ZONES;
+    else if(msg.keys & KEY_ENTER)
+    {
+        switch(ui_state.chedit_action)
+        {
+            case ZONE_ACT_OPEN:
+                state.ui_screen = CHEDIT_LIST;
+                break;
+            case ZONE_ACT_RENAME:
+                _ui_textInputReset(ui_state.new_name,
+                                   sizeof(ui_state.new_name));
+                ui_state.chedit_naming = true;
+                break;
+            case ZONE_ACT_USE:
+                _ui_zoneUse(zone, sync_rtx);
+                break;
+        }
+    }
 }
 
 static void _ui_cheditStepTone(bool tx, int step)
@@ -7106,11 +7408,15 @@ static void _ui_cheditStepField(uint8_t field, int step)
     }
 }
 
+/* The slots of the zone chosen */
 static void _ui_cheditListKeys(kbd_msg_t msg)
 {
     if(msg.long_press)
         return;
     long long now = getTick();
+    uint16_t first = (uint16_t)(ui_state.chedit_slot / MEMCH_ZONE_SLOTS
+                                * MEMCH_ZONE_SLOTS);
+    uint16_t pos = (uint16_t)(ui_state.chedit_slot - first);
     if(input_isNumberPressed(msg))
     {
         uint8_t d = input_getPressedNumber(msg);
@@ -7121,7 +7427,7 @@ static void _ui_cheditListKeys(kbd_msg_t msg)
             ui_state.chedit_jump_digits = 0;
         }
         uint16_t next = (uint16_t)(ui_state.chedit_jump * 10u + d);
-        if(next > MEMCH_SLOTS)
+        if(next > MEMCH_ZONE_SLOTS)
         {
             next = d;
             ui_state.chedit_jump_digits = 0;
@@ -7129,50 +7435,39 @@ static void _ui_cheditListKeys(kbd_msg_t msg)
         ui_state.chedit_jump = next;
         ui_state.chedit_jump_digits++;
         ui_state.chedit_jump_tick = now;
-        if((next >= 1u) && (next <= MEMCH_SLOTS))
-            ui_state.chedit_slot = (uint8_t)(next - 1u);
+        if((next >= 1u) && (next <= MEMCH_ZONE_SLOTS))
+            ui_state.chedit_slot = (uint16_t)(first + next - 1u);
         return;
     }
     ui_state.chedit_jump_digits = 0;
-    if(msg.keys & KEY_HASH)
+    if(msg.keys & (KEY_HASH | KEY_STAR))
     {
-        // Next empty slot
-        for(uint16_t k = 1; k <= MEMCH_SLOTS; k++)
+        // # the next empty slot of the zone, * the next used one
+        bool used = (msg.keys & KEY_STAR) != 0;
+        for(uint16_t k = 1; k <= MEMCH_ZONE_SLOTS; k++)
         {
-            uint8_t s = (uint8_t)((ui_state.chedit_slot + k) % MEMCH_SLOTS);
-            if(!memch_used(s))
+            uint16_t s = (uint16_t)(first + (pos + k) % MEMCH_ZONE_SLOTS);
+            if(memch_used(s) == used)
             {
                 ui_state.chedit_slot = s;
                 return;
             }
         }
-        ui_toast("No empty slot", 1500, UI_TOAST_WARN);
-        return;
-    }
-    if(msg.keys & KEY_STAR)
-    {
-        // Next used slot
-        for(uint16_t k = 1; k <= MEMCH_SLOTS; k++)
-        {
-            uint8_t s = (uint8_t)((ui_state.chedit_slot + k) % MEMCH_SLOTS);
-            if(memch_used(s))
-            {
-                ui_state.chedit_slot = s;
-                return;
-            }
-        }
-        ui_toast("No saved slots", 1500, UI_TOAST_INFO);
+        if(used)
+            ui_toast("No saved slots", 1500, UI_TOAST_INFO);
+        else
+            ui_toast("No empty slot", 1500, UI_TOAST_WARN);
         return;
     }
     if(msg.keys & (KEY_UP | KNOB_LEFT))
     {
-        ui_state.chedit_slot =
-            (ui_state.chedit_slot == 0) ? (uint8_t)(MEMCH_SLOTS - 1)
-                                        : (uint8_t)(ui_state.chedit_slot - 1);
+        pos = (pos == 0) ? (MEMCH_ZONE_SLOTS - 1) : (uint16_t)(pos - 1);
+        ui_state.chedit_slot = (uint16_t)(first + pos);
     }
     else if(msg.keys & (KEY_DOWN | KNOB_RIGHT))
     {
-        ui_state.chedit_slot = (uint8_t)((ui_state.chedit_slot + 1) % MEMCH_SLOTS);
+        pos = (uint16_t)((pos + 1) % MEMCH_ZONE_SLOTS);
+        ui_state.chedit_slot = (uint16_t)(first + pos);
     }
     else if(msg.keys & KEY_ENTER)
     {
@@ -7183,7 +7478,8 @@ static void _ui_cheditListKeys(kbd_msg_t msg)
     }
     else if(msg.keys & KEY_ESC)
     {
-        _ui_menuBack(MENU_TOP);
+        ui_state.chedit_action = ZONE_ACT_OPEN;
+        state.ui_screen = CHEDIT_ZONE_ACT;
     }
 }
 
@@ -7191,7 +7487,7 @@ static void _ui_cheditActionKeys(kbd_msg_t msg, bool *sync_rtx)
 {
     if(msg.long_press)
         return;
-    uint8_t slot = ui_state.chedit_slot;
+    uint16_t slot = ui_state.chedit_slot;
     bool used = memch_used(slot);
     uint8_t count = _ui_cheditActionCount();
 
@@ -7233,8 +7529,8 @@ static void _ui_cheditActionKeys(kbd_msg_t msg, bool *sync_rtx)
                 {
                     ui_chedit_ch = state.channel;
                     if(ui_chedit_ch.name[0] == '\0')
-                        snprintf(ui_chedit_ch.name, sizeof(ui_chedit_ch.name),
-                                 "M%u", (unsigned)(slot + 1));
+                        _ui_slotLabel(ui_chedit_ch.name,
+                                      sizeof(ui_chedit_ch.name), slot);
                 }
                 ui_state.chedit_row = 0;
                 ui_state.edit_mode = false;
@@ -7246,10 +7542,11 @@ static void _ui_cheditActionKeys(kbd_msg_t msg, bool *sync_rtx)
             case CHEDIT_ACT_SAVE_VFO:
                 if(used && !ui_state.chedit_overwrite_armed)
                 {
-                    char msgBuf[28];
+                    char msgBuf[28], label[12];
                     ui_state.chedit_overwrite_armed = true;
-                    snprintf(msgBuf, sizeof(msgBuf), "Overwrite M%u? OK",
-                             (unsigned)(slot + 1));
+                    _ui_slotLabel(label, sizeof(label), slot);
+                    snprintf(msgBuf, sizeof(msgBuf), "Overwrite %s? OK",
+                             label);
                     ui_toast(msgBuf, 2500, UI_TOAST_WARN);
                     break;
                 }
@@ -7271,26 +7568,20 @@ static void _ui_cheditActionKeys(kbd_msg_t msg, bool *sync_rtx)
             case CHEDIT_ACT_GOTO:
                 if(used)
                 {
-                    if(ui_state.last_main_state == MAIN_VFO)
+                    // In its zone, which becomes the current one
+                    uint8_t zone = (uint8_t)(slot / MEMCH_ZONE_SLOTS);
+                    if((zone != memch_zone()) && (memch_setZone(zone) == 0))
                     {
-                        state.vfo_channel = state.channel;
-#ifdef UI_MEMORY_BY_MODE
-                        if(state.channel.mode < ARRAY_SIZE(vfoOfMode))
-                        {
-                            vfoOfMode[state.channel.mode] = state.channel;
-                            vfoOfModeSet[state.channel.mode] = true;
-                        }
+                        _ui_channelCacheInvalidate();
+#ifdef CONFIG_CHEDITS
+                        editedIndex = -1;
 #endif
                     }
-                    uint16_t n = 0;
-                    for(uint8_t s = 0; s < slot; s++)
-                        if(memch_used(s))
-                            n++;
-                    int base = 0;
-#ifdef CONFIG_CHLIST
-                    base = (int)chlist_channelCount();
-#endif
-                    if(_ui_fsm_loadChannel((int16_t)(base + n), sync_rtx) != -1)
+                    _ui_cheditKeepVfo();
+                    int n = memch_indexOf(slot);
+                    if((n >= 0)
+                       && (_ui_fsm_loadChannel((int16_t)(_ui_zoneBase() + n),
+                                               sync_rtx) != -1))
                     {
                         ui_state.last_main_state = MAIN_MEM;
                         state.ui_screen = MAIN_MEM;
@@ -7354,7 +7645,7 @@ static void _ui_cheditActionKeys(kbd_msg_t msg, bool *sync_rtx)
 
 static void _ui_cheditFormKeys(kbd_msg_t msg, bool *sync_rtx)
 {
-    uint8_t slot = ui_state.chedit_slot;
+    uint16_t slot = ui_state.chedit_slot;
 
     if(ui_state.chedit_naming)
     {
@@ -7568,15 +7859,11 @@ static void _ui_cheditFormKeys(kbd_msg_t msg, bool *sync_rtx)
                 _ui_channelCacheInvalidate();
                 _ui_cheditSetStatus("Saved", (int)slot, UI_TOAST_OK);
                 /* The memory channel in use: loaded again, as saved */
-                if(wasUsed && (ui_state.last_main_state == MAIN_MEM))
+                int n = memch_indexOf(slot);
+                if(wasUsed && (ui_state.last_main_state == MAIN_MEM)
+                   && (n >= 0))
                 {
-                    int idx = 0;
-#ifdef CONFIG_CHLIST
-                    idx = (int)chlist_channelCount();
-#endif
-                    for(uint8_t s = 0; s < slot; s++)
-                        if(memch_used(s))
-                            idx++;
+                    int idx = (int)_ui_zoneBase() + n;
                     if(state.channel_index == idx)
                         _ui_fsm_loadChannel((int16_t)idx, sync_rtx);
                 }
@@ -7628,6 +7915,9 @@ static bool _ui_repeatScreen()
         case SETTINGS_GPS:
         case SETTINGS_RADIO:
         case SETTINGS_REPEATER:
+#ifdef CONFIG_SCAN
+        case SETTINGS_SCAN:
+#endif
         case SETTINGS_M17:
         case SETTINGS_FM:
         case SETTINGS_ACCESSIBILITY:
@@ -7667,6 +7957,8 @@ static bool _ui_repeatScreen()
         case RANGE_SCAN_MENU:
 #endif
 #ifdef CONFIG_MEMCH
+        case CHEDIT_ZONES:
+        case CHEDIT_ZONE_ACT:
         case CHEDIT_LIST:
         case CHEDIT_ACTION:
         case CHEDIT_FORM:
@@ -9732,6 +10024,12 @@ void ui_updateFSM(bool *sync_rtx)
                 break;
             #endif
             #ifdef CONFIG_MEMCH
+            case CHEDIT_ZONES:
+                _ui_cheditZonesKeys(msg, sync_rtx);
+                break;
+            case CHEDIT_ZONE_ACT:
+                _ui_cheditZoneActKeys(msg, sync_rtx);
+                break;
             case CHEDIT_LIST:
                 _ui_cheditListKeys(msg);
                 break;
@@ -9743,7 +10041,7 @@ void ui_updateFSM(bool *sync_rtx)
                 break;
             #endif
             #ifdef CONFIG_FAST_COPY
-            // Fast copy: green copies to VFO, # saves to M-slot, red stops
+            // Fast copy: green copies to VFO, # saves to the zone, red stops
             case FAST_COPY:
                 if(msg.long_press)
                     break;
@@ -9764,8 +10062,12 @@ void ui_updateFSM(bool *sync_rtx)
                     fastCopy_get(&r);
                     if(r.state == FAST_COPY_FOUND)
                     {
+                        // The first free slot of the current zone
                         int freeSlot = -1;
-                        for(uint16_t s = 0; s < MEMCH_SLOTS; s++)
+                        uint16_t first = (uint16_t)(memch_zone()
+                                                    * MEMCH_ZONE_SLOTS);
+                        for(uint16_t s = first;
+                            s < first + MEMCH_ZONE_SLOTS; s++)
                         {
                             if(!memch_used(s))
                             {
@@ -9775,7 +10077,7 @@ void ui_updateFSM(bool *sync_rtx)
                         }
                         if(freeSlot < 0)
                         {
-                            ui_toast("Slots full", 2000, UI_TOAST_WARN);
+                            ui_toast("Zone full", 2000, UI_TOAST_WARN);
                         }
                         else
                         {
@@ -9795,11 +10097,9 @@ void ui_updateFSM(bool *sync_rtx)
                                                         r.toneFound ? r.tone : 0);
                             if(memch_save((uint16_t)freeSlot, &ch) == 0)
                             {
-                                char t[24];
                                 _ui_channelCacheInvalidate();
-                                snprintf(t, sizeof(t), "Saved M%u",
-                                         (unsigned)(freeSlot + 1));
-                                ui_toast(t, 2000, UI_TOAST_OK);
+                                _ui_cheditSetStatus("Saved", freeSlot,
+                                                    UI_TOAST_OK);
                             }
                             else
                             {
@@ -9900,8 +10200,15 @@ void ui_updateFSM(bool *sync_rtx)
                             break;
 #endif
 #ifdef CONFIG_MEMCH
+                        case M_ZONE:
+                            ui_state.chedit_pick = true;
+                            ui_state.chedit_slot =
+                                (uint16_t)(memch_zone() * MEMCH_ZONE_SLOTS);
+                            state.ui_screen = CHEDIT_ZONES;
+                            break;
                         case M_CHEDIT:
-                            state.ui_screen = CHEDIT_LIST;
+                            ui_state.chedit_pick = false;
+                            state.ui_screen = CHEDIT_ZONES;
                             break;
 #endif
                         case M_SETTINGS:
@@ -10091,6 +10398,11 @@ void ui_updateFSM(bool *sync_rtx)
                         case S_REPEATER:
                             state.ui_screen = SETTINGS_REPEATER;
                             break;
+#ifdef CONFIG_SCAN
+                        case S_SCAN:
+                            state.ui_screen = SETTINGS_SCAN;
+                            break;
+#endif
 #ifdef CONFIG_M17
                         case S_M17:
                             state.ui_screen = SETTINGS_M17;
@@ -10406,9 +10718,12 @@ void ui_updateFSM(bool *sync_rtx)
                     _ui_menuBack(MENU_SETTINGS);
                 break;
 #endif
-            // Radio and Repeater settings
+            // Radio, Repeater and Scan settings
             case SETTINGS_RADIO:
             case SETTINGS_REPEATER:
+#ifdef CONFIG_SCAN
+            case SETTINGS_SCAN:
+#endif
             {
                 uint8_t item = _ui_radioItemAt(state.ui_screen,
                                                ui_state.menu_selected);
@@ -11603,6 +11918,12 @@ bool ui_updateGUI()
             break;
 #endif
 #ifdef CONFIG_MEMCH
+        case CHEDIT_ZONES:
+            _ui_drawCheditZones(&ui_state);
+            break;
+        case CHEDIT_ZONE_ACT:
+            _ui_drawCheditZoneAct(&ui_state);
+            break;
         case CHEDIT_LIST:
             _ui_drawCheditList(&ui_state);
             break;
@@ -11727,6 +12048,9 @@ bool ui_updateGUI()
         // Screen to set frequency offset and step
         case SETTINGS_RADIO:
         case SETTINGS_REPEATER:
+#ifdef CONFIG_SCAN
+        case SETTINGS_SCAN:
+#endif
             _ui_drawSettingsRadio(&ui_state);
             break;
         // Low battery screen
