@@ -2263,3 +2263,18 @@ summary:focus-visible {
     width: 100%;
   }
 }
+
+/* Zones editor (0x380000) */
+#zn-zone-select,
+#zn-zone-name {
+  width: auto;
+}
+
+#zn-zone-name {
+  max-width: 160px;
+}
+
+#zn-table-body [data-action="to-zone"] {
+  width: 74px;
+  padding: 3px 4px;
+}

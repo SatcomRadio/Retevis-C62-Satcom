@@ -23,6 +23,16 @@ import {
 } from './chlist.js';
 
 import {
+  ZONE_ADDR,
+  ZONE_REGION_SIZE,
+  makeEmptyRegion,
+  makeZoneChannel,
+  zoneLabel,
+  parseZoneRegion,
+  buildZoneRegion,
+} from './zones.js';
+
+import {
   PclinkClient,
   RadioScreenRenderer,
   WebAudioPlayer,
@@ -263,6 +273,26 @@ const els = {
   chBytesText: $('ch-bytes-text'),
   chPctText: $('ch-pct-text'),
   chResult: $('ch-result'),
+
+  // Tab 2: Zones (0x380000)
+  btnZnReadRadio: $('btn-zn-read-radio'),
+  znImportInput: $('zn-import-input'),
+  znZoneSelect: $('zn-zone-select'),
+  znZoneName: $('zn-zone-name'),
+  btnZnClearZone: $('btn-zn-clear-zone'),
+  znBadge: $('zn-badge'),
+  znError: $('zn-error'),
+  znTableBody: $('zn-table-body'),
+  btnZnFlash: $('btn-zn-flash'),
+  btnZnDownloadBin: $('btn-zn-download-bin'),
+  znProgressBox: $('zn-progress-box'),
+  znStatusText: $('zn-status-text'),
+  znEtaText: $('zn-eta-text'),
+  znProgressBarWrap: $('zn-progress-bar-wrap'),
+  znProgressFill: $('zn-progress-fill'),
+  znBytesText: $('zn-bytes-text'),
+  znPctText: $('zn-pct-text'),
+  znResult: $('zn-result'),
 
   // Tab 3: Live Monitor
   btnMonitorConnect: $('btn-monitor-connect'),
@@ -536,6 +566,9 @@ function updateActionButtons() {
   els.btnChAdd.disabled = state.busy;
   if (els.chSortSelect) els.chSortSelect.disabled = state.busy;
   els.btnChClear.disabled = state.busy;
+  els.btnZnReadRadio.disabled = flashBlocked;
+  els.btnZnFlash.disabled = flashBlocked;
+  els.znImportInput.disabled = state.busy;
 
   // Tab 3 controls
   els.btnMonitorConnect.disabled = !state.serialSupported || state.busy;
@@ -3204,6 +3237,362 @@ async function runChannelListFlash() {
 }
 
 // ===========================================================================
+// TAB 2b: ZONES (radio memory channels, 20 x 100 at 0x380000, see zones.js)
+// ===========================================================================
+// ponytail: zones live only in memory (no localStorage); add if lost edits on reload bite.
+const znState = { region: makeEmptyRegion(), zone: 0 };
+
+const ZONE_MODES = [
+  [OPMODE.FM, 'FM'], [OPMODE.DMR, 'DMR'], [OPMODE.M17, 'M17'], [OPMODE.TETRA, 'TETRA'],
+  [OPMODE.NXDN, 'NXDN'], [OPMODE.P25, 'P25'], [OPMODE.YSF, 'YSF'], [OPMODE.DSTAR, 'D-STAR'],
+];
+const ZONE_POWERS = [[10, '1 W'], [25, '2.5 W'], [50, '5 W']];
+
+const zoneUsed = (z) => znState.region.zones[z].slots.filter(Boolean).length;
+
+function zoneOpts(list, selected) {
+  const opts = list.some(([v]) => v === selected) ? list : [...list, [selected, String(selected / 10) + ' W']];
+  return opts.map(([v, l]) => `<option value="${v}"${v === selected ? ' selected' : ''}>${escapeHtml(l)}</option>`).join('');
+}
+
+function zoneNumField(field, label, val, max, cls = 'num-sm', ph = '') {
+  return `<label class="details-field"><span>${label}</span><input type="number" class="ch-input mono ${cls}" data-field="${field}" min="0" max="${max}" value="${val}" placeholder="${ph}"></label>`;
+}
+
+function zonePairStr(set, a, b) {
+  if (!set) return '';
+  return a === b ? String(a) : `${a}/${b}`;
+}
+
+function renderZoneDetails(ch) {
+  const common = `
+    <label class="details-field"><span>BW</span><select class="ch-select" data-field="wide">
+      <option value="0"${ch.wide ? '' : ' selected'}>12.5k</option><option value="1"${ch.wide ? ' selected' : ''}>25k</option></select></label>
+    <label class="details-field"><span>Pwr</span><select class="ch-select" data-field="power">${zoneOpts(ZONE_POWERS, ch.power)}</select></label>
+    <label class="inline-check"><input type="checkbox" data-field="rxOnly"${ch.rxOnly ? ' checked' : ''}><span>RX Only</span></label>`;
+  let mode = '';
+  switch (ch.mode) {
+    case OPMODE.FM:
+      mode = `
+        <label class="details-field"><span>RX</span><select class="ch-select tone-select" data-field="rxTone">${TONE_OPTIONS_HTML}</select></label>
+        <label class="details-field"><span>TX</span><select class="ch-select tone-select" data-field="txTone">${TONE_OPTIONS_HTML}</select></label>`;
+      break;
+    case OPMODE.DMR:
+      mode = `
+        <label class="details-field" title="Color code 0-15, or RX/TX like 1/2 (blank = Settings)"><span>CC</span>
+          <input type="text" class="ch-input mono num-sm" data-field="dmrCc" value="${zonePairStr(ch.dmrCcSet, ch.dmrRxCc, ch.dmrTxCc)}" placeholder="Auto"></label>
+        <label class="details-field"><span>TS</span><select class="ch-select" data-field="dmrTs">
+          <option value="0"${!ch.dmrTs ? ' selected' : ''}>Auto</option><option value="1"${ch.dmrTs === 1 ? ' selected' : ''}>TS1</option><option value="2"${ch.dmrTs === 2 ? ' selected' : ''}>TS2</option></select></label>
+        ${zoneNumField('dmrTg', 'TG', ch.dmrTg || '', 16777215, 'num-md', 'Auto')}
+        <label class="inline-check"><input type="checkbox" data-field="dmrPrivate"${ch.dmrPrivate ? ' checked' : ''}><span>Priv</span></label>`;
+      break;
+    case OPMODE.NXDN:
+      mode = zoneNumField('nxdnRan', 'RAN', ch.nxdnRan ?? '', 63, 'num-sm', 'Any')
+        + zoneNumField('nxdnTg', 'TG', ch.nxdnTg || '', 65535, 'num-md', 'Auto')
+        + zoneNumField('nxdnLcn', 'LCN', ch.nxdnLcn || '', 65535, 'num-sm', '0');
+      break;
+    case OPMODE.P25:
+      mode = `<label class="details-field"><span>NAC 0x</span><input type="text" class="ch-input mono nac-input" data-field="p25Nac" maxlength="3" value="${ch.p25Nac !== null ? ch.p25Nac.toString(16).toUpperCase().padStart(3, '0') : ''}" placeholder="Any"></label>`
+        + zoneNumField('p25TxTg', 'TX TG', ch.p25TxTg || '', 65535, 'num-md', 'Auto');
+      break;
+    case OPMODE.YSF:
+      mode = zoneNumField('ysfRxDg', 'RX DG', ch.ysfRxDg || '', 99, 'num-sm', 'Any') + zoneNumField('ysfTxDg', 'TX DG', ch.ysfTxDg ?? '', 99, 'num-sm', 'Auto');
+      break;
+    case OPMODE.M17:
+      mode = `<label class="details-field" title="Channel access number 0-15, or RX/TX like 0/3"><span>CAN</span>
+        <input type="text" class="ch-input mono num-sm" data-field="m17Can" value="${zonePairStr(true, ch.m17RxCan, ch.m17TxCan)}"></label>`;
+      break;
+    default:
+      break;
+  }
+  return `<div class="details-inline">${common}${mode}</div>`;
+}
+
+function renderZoneEditor() {
+  const { region } = znState;
+  const z = znState.zone;
+  els.znZoneSelect.innerHTML = region.zones.map((_, i) =>
+    `<option value="${i}"${i === z ? ' selected' : ''}>${i + 1}. ${escapeHtml(zoneLabel(region, i))} (${zoneUsed(i)})${i === region.current ? ' *' : ''}</option>`).join('');
+  if (document.activeElement !== els.znZoneName) els.znZoneName.value = region.zones[z].name;
+  els.znZoneName.placeholder = `Zone ${z + 1}`;
+  els.znBadge.textContent = `${zoneUsed(z)} / 100 used · ${region.zones.reduce((n, _, i) => n + zoneUsed(i), 0)} total`;
+
+  const moveOpts = region.zones.map((_, i) => (i === z ? '' : `<option value="${i}">${i + 1}. ${escapeHtml(zoneLabel(region, i))}</option>`)).join('');
+  els.znTableBody.innerHTML = region.zones[z].slots.map((ch, s) => {
+    if (!ch) {
+      return `<tr data-slot="${s}"><td class="col-idx">${s + 1}</td><td colspan="5" class="mono-muted">empty</td>
+        <td class="col-actions"><div class="row-actions"><button type="button" class="btn-row-act" data-action="add" title="Add channel" aria-label="Add channel in slot ${s + 1}">+</button></div></td></tr>`;
+    }
+    return `<tr data-slot="${s}">
+      <td class="col-idx">${s + 1}</td>
+      <td class="col-name"><input type="text" class="ch-input" data-field="name" maxlength="15" value="${escapeHtml(ch.name)}" placeholder="Channel name"></td>
+      <td class="col-mode"><select class="ch-select" data-field="mode">${zoneOpts(ZONE_MODES, ch.mode)}</select></td>
+      <td class="col-freq"><input type="text" class="ch-input mono" data-field="rxHz" value="${escapeHtml(formatFreqMhz(ch.rxHz))}"></td>
+      <td class="col-tx"><input type="text" class="ch-input mono" data-field="txHz" value="${escapeHtml(formatFreqMhz(ch.txHz))}"${ch.rxOnly ? ' disabled' : ''}></td>
+      <td class="col-details">${renderZoneDetails(ch)}</td>
+      <td class="col-actions"><div class="row-actions">
+        <button type="button" class="btn-row-act" data-action="up" title="Move up" aria-label="Move slot ${s + 1} up"${s === 0 ? ' disabled' : ''}>&uarr;</button>
+        <button type="button" class="btn-row-act" data-action="down" title="Move down" aria-label="Move slot ${s + 1} down"${s === 99 ? ' disabled' : ''}>&darr;</button>
+        <select class="ch-select" data-action="to-zone" title="Move to another zone (first free slot)" aria-label="Move slot ${s + 1} to zone"><option value="">&rarr; Zone</option>${moveOpts}</select>
+        <button type="button" class="btn-row-del" data-action="clear" title="Clear slot" aria-label="Clear slot ${s + 1}">&times;</button>
+      </div></td></tr>`;
+  }).join('');
+
+  for (const tr of els.znTableBody.querySelectorAll('tr[data-slot]')) {
+    const ch = region.zones[z].slots[Number(tr.dataset.slot)];
+    if (ch && ch.mode === OPMODE.FM) {
+      tr.querySelector('[data-field="rxTone"]').value = ch.rxTone;
+      tr.querySelector('[data-field="txTone"]').value = ch.txTone;
+    }
+  }
+}
+
+function zoneInt(text, max, label) {
+  const t = String(text).trim();
+  const n = t === '' ? 0 : Number(t);
+  if (!Number.isInteger(n) || n < 0 || n > max) throw new Error(`${label} must be 0-${max}.`);
+  return n;
+}
+
+const zoneOptInt = (text, max, label) => (String(text).trim() === '' ? null : zoneInt(text, max, label));
+
+function zonePair(text, max, label) {
+  const parts = String(text).trim().split('/');
+  const a = zoneInt(parts[0], max, label);
+  return [a, parts.length > 1 ? zoneInt(parts[1], max, label) : a];
+}
+
+function handleZoneTableChange(e) {
+  const tr = e.target.closest('tr[data-slot]');
+  if (!tr) return;
+  const slots = znState.region.zones[znState.zone].slots;
+  const s = Number(tr.dataset.slot);
+  const ch = slots[s];
+  const t = e.target;
+
+  if (t.dataset.action === 'to-zone' && t.value !== '') {
+    const dest = znState.region.zones[Number(t.value)].slots;
+    const free = dest.indexOf(null);
+    if (free < 0) {
+      els.znError.textContent = `Zone ${Number(t.value) + 1} is full.`;
+      els.znError.classList.remove('hidden');
+    } else {
+      dest[free] = ch;
+      slots[s] = null;
+    }
+    renderZoneEditor();
+    return;
+  }
+
+  const f = t.dataset.field;
+  if (!ch || !f) return;
+  const v = t.type === 'checkbox' ? t.checked : t.value;
+  try {
+    switch (f) {
+      case 'name': ch.name = t.value = v.replace(/[^\x20-\x7E]/g, ''); break; // radio font is ASCII
+      case 'mode': ch.mode = Number(v); break;
+      case 'rxHz':
+      case 'txHz': {
+        const hz = parseFreqMhz(v);
+        if (!Number.isFinite(hz)) throw new Error('Enter a frequency in MHz, e.g. 145.1750.');
+        if (f === 'rxHz' && ch.txHz === ch.rxHz) ch.txHz = hz; // simplex follows RX
+        ch[f] = hz;
+        break;
+      }
+      case 'wide': ch.wide = v === '1'; break;
+      case 'power': ch.power = Number(v); break;
+      case 'rxOnly': ch.rxOnly = v; break;
+      case 'rxTone':
+      case 'txTone': ch[f] = v; break;
+      case 'dmrCc':
+        ch.dmrCcSet = String(v).trim() !== '';
+        if (ch.dmrCcSet) [ch.dmrRxCc, ch.dmrTxCc] = zonePair(v, 15, 'CC');
+        break;
+      case 'dmrTs': ch.dmrTs = Number(v); break;
+      case 'dmrTg': ch.dmrTg = zoneInt(v, 16777215, 'TG'); break;
+      case 'dmrPrivate': ch.dmrPrivate = v; break;
+      case 'nxdnRan': ch.nxdnRan = zoneOptInt(v, 63, 'RAN'); break;
+      case 'nxdnTg': ch.nxdnTg = zoneInt(v, 65535, 'TG'); break;
+      case 'nxdnLcn': ch.nxdnLcn = zoneInt(v, 65535, 'LCN'); break;
+      case 'p25Nac': {
+        const h = String(v).trim();
+        const n = h === '' ? null : parseInt(h, 16);
+        if (!/^[0-9a-f]{0,3}$/i.test(h)) throw new Error('NAC must be hex 000-FFF (blank = Any).');
+        ch.p25Nac = n;
+        break;
+      }
+      case 'p25TxTg': ch.p25TxTg = zoneInt(v, 65535, 'TX TG'); break;
+      case 'ysfRxDg': ch.ysfRxDg = zoneInt(v, 99, 'RX DG-ID'); break;
+      case 'ysfTxDg': ch.ysfTxDg = zoneOptInt(v, 99, 'TX DG-ID'); break;
+      case 'm17Can': [ch.m17RxCan, ch.m17TxCan] = zonePair(v, 15, 'CAN'); break;
+      default: return;
+    }
+    els.znError.classList.add('hidden');
+  } catch (err) {
+    els.znError.textContent = `Slot ${s + 1}: ${err.message}`;
+    els.znError.classList.remove('hidden');
+  }
+  // Re-render only when the row layout or another cell changes (keeps Tab focus otherwise)
+  if (['mode', 'rxOnly', 'rxHz'].includes(f) || !els.znError.classList.contains('hidden')) renderZoneEditor();
+}
+
+function handleZoneTableClick(e) {
+  const btn = e.target.closest('button[data-action]');
+  const tr = btn && btn.closest('tr[data-slot]');
+  if (!tr) return;
+  const slots = znState.region.zones[znState.zone].slots;
+  const s = Number(tr.dataset.slot);
+  const a = btn.dataset.action;
+  if (a === 'add') slots[s] = makeZoneChannel({ name: `CH ${s + 1}` });
+  else if (a === 'clear') slots[s] = null;
+  else if (a === 'up' || a === 'down') {
+    const d = a === 'up' ? s - 1 : s + 1;
+    [slots[s], slots[d]] = [slots[d], slots[s]];
+  }
+  renderZoneEditor();
+}
+
+function regionHasChannels() {
+  return znState.region.zones.some((zn, i) => zn.name || zoneUsed(i));
+}
+
+function loadZoneRegion(bytes, source) {
+  znState.region = parseZoneRegion(bytes);
+  znState.zone = znState.region.current;
+  renderZoneEditor();
+  const total = znState.region.zones.reduce((n, _, i) => n + zoneUsed(i), 0);
+  showResult(els.znResult, 'success', `<div class="result-title">Loaded zones from ${escapeHtml(source)}</div><div><strong>${total}</strong> channels in 20 zones.</div>`);
+}
+
+function buildZoneBytesOrShowError() {
+  try {
+    return buildZoneRegion(znState.region);
+  } catch (err) {
+    showResult(els.znResult, 'error', `<div class="result-title">Cannot build zones</div><div>${escapeHtml(err.message)}</div>`);
+    return null;
+  }
+}
+
+async function handleZoneImport(e) {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  hideResult(els.znResult);
+  try {
+    let bytes = new Uint8Array(await file.arrayBuffer());
+    let source = file.name;
+    if (bytes.length === FLASH_LIMITS.FULL_SIZE) {
+      bytes = bytes.subarray(ZONE_ADDR, ZONE_ADDR + ZONE_REGION_SIZE);
+      source += ' (0x380000 slice)';
+    } else if (bytes.length !== ZONE_REGION_SIZE) {
+      throw new Error(`Expected zones.bin (${formatBytes(ZONE_REGION_SIZE)}) or a 4 MB backup, got ${formatBytes(bytes.length)}.`);
+    }
+    if (regionHasChannels() && !window.confirm(`Importing "${file.name}" replaces all zones in the editor. Continue?`)) return;
+    loadZoneRegion(bytes, source);
+  } catch (err) {
+    showResult(els.znResult, 'error', `<div class="result-title">Import Failed</div><div>${escapeHtml(err.message || String(err))}</div>`);
+  }
+}
+
+// Burn-mode session for the zone region (same steps as runChannelListRead/Flash).
+async function runZoneBurn(logTitle, work) {
+  if (!state.serialSupported || state.busy) return;
+  if (monitor.connected) await disconnectMonitor();
+  hideResult(els.znResult);
+  let port;
+  try {
+    port = await requestRadioPort();
+  } catch (err) {
+    if (err && err.name === 'NotFoundError') return;
+    showResult(els.znResult, 'error', `<div class="result-title">Could not select port</div>${escapeHtml(formatSerialError(err))}`);
+    return;
+  }
+
+  setBusy(true);
+  const progress = createProgressController('zn');
+  progress.show('Preparing RAM burner...');
+  appendLog(`--- ${logTitle} ---`);
+  const burner = new CskBurner({ onLog: appendLog });
+  try {
+    const burnerBytes = await fetchFirmwareBinary(state.manifest.burner.file, state.manifest.burner.md5, 'RAM burner');
+    progress.update({ status: 'Connecting to radio in Burn Mode...', current: 0, total: 100, showEta: false });
+    await burner.connect(port);
+    await burner.loadBurner(burnerBytes, {
+      onProgress: (sent, total) => progress.update({ status: 'Loading RAM burner...', current: sent, total, showEta: false }),
+    });
+    progress.startTimer();
+    await work(burner, progress);
+  } catch (err) {
+    const msg = formatSerialError(err);
+    appendLog(`ERROR: ${msg}`);
+    progress.fail(`${logTitle} failed`);
+    showResult(els.znResult, 'error', `<div class="result-title">${escapeHtml(logTitle)} Failed</div><div>${escapeHtml(msg)}</div>`);
+  } finally {
+    await burner.disconnect();
+    setBusy(false);
+  }
+}
+
+function runZoneRead() {
+  if (regionHasChannels() && !window.confirm('Reading from your radio replaces all zones in the editor. Continue?')) return;
+  return runZoneBurn('Read Zones (0x380000, 192 KB)', async (burner, progress) => {
+    const { data, md5 } = await burner.readAndVerify(ZONE_ADDR, ZONE_REGION_SIZE, {
+      onProgress: (read, total) => progress.update({ status: 'Reading Zones (0x380000)...', current: read, total }),
+      onVerifyStart: () => progress.update({ status: 'Verifying MD5...', current: ZONE_REGION_SIZE, total: ZONE_REGION_SIZE, showEta: false }),
+    });
+    loadZoneRegion(data, 'radio');
+    progress.complete('Zones loaded from radio!');
+    appendLog(`Read zones from 0x380000 (MD5: ${md5}).`);
+  });
+}
+
+function runZoneFlash() {
+  const bytes = buildZoneBytesOrShowError();
+  if (!bytes) return;
+  if (!regionHasChannels() && !window.confirm('The editor has no zones. Flashing erases every memory channel and zone name on the radio. Continue?')) return;
+  return runZoneBurn('Flash Zones (0x380000, 192 KB)', async (burner, progress) => {
+    const { md5 } = await burner.writeAndVerify(ZONE_ADDR, bytes, {
+      onProgress: (sent, total) => progress.update({ status: 'Writing Zones (0x380000)...', current: sent, total }),
+      onVerifyStart: () => progress.update({ status: 'Verifying MD5...', current: bytes.length, total: bytes.length, showEta: false }),
+    });
+    progress.complete('Zones flashed & verified!');
+    appendLog(`Zones flash complete (MD5: ${md5}).`);
+    showResult(els.znResult, 'success', `
+      <div class="result-title">Zones Flashed &amp; MD5 Verified!</div>
+      <div>Wrote 20 zones (${formatBytes(bytes.length)}) to <code>0x380000</code>. Turn the radio <strong>OFF</strong>, unplug the cable, and turn it back <strong>ON</strong>.</div>
+      <div class="result-hashes">0x380000  zones.bin (${formatBytes(bytes.length)})  MD5: ${escapeHtml(md5)}</div>`);
+  });
+}
+
+function initZoneEditor() {
+  els.znZoneSelect.addEventListener('change', () => {
+    znState.zone = Number(els.znZoneSelect.value);
+    els.znError.classList.add('hidden');
+    renderZoneEditor();
+  });
+  els.znZoneName.addEventListener('input', () => {
+    znState.region.zones[znState.zone].name = els.znZoneName.value.replace(/[^\x20-\x7E]/g, '');
+    renderZoneEditor();
+  });
+  els.btnZnClearZone.addEventListener('click', () => {
+    if (!zoneUsed(znState.zone) || window.confirm(`Clear all channels in ${zoneLabel(znState.region, znState.zone)}?`)) {
+      znState.region.zones[znState.zone].slots.fill(null);
+      renderZoneEditor();
+    }
+  });
+  els.znTableBody.addEventListener('change', handleZoneTableChange);
+  els.znTableBody.addEventListener('click', handleZoneTableClick);
+  els.znImportInput.addEventListener('change', handleZoneImport);
+  els.btnZnReadRadio.addEventListener('click', runZoneRead);
+  els.btnZnFlash.addEventListener('click', runZoneFlash);
+  els.btnZnDownloadBin.addEventListener('click', () => {
+    const bytes = buildZoneBytesOrShowError();
+    if (bytes) downloadBytes(bytes, `ultra62-zones-${todayDateStamp()}.bin`);
+  });
+  renderZoneEditor();
+}
+
+// ===========================================================================
 // TAB 3: SIMPLE LIVE MONITOR
 // ===========================================================================
 
@@ -3606,7 +3995,8 @@ const SETTINGS_GROUPS = [
       { key: 'rog', label: 'Roger Beep (style)', type: 'number', min: 0, max: 5 },
       { key: 'vox', label: 'VOX Level (0=Off)', type: 'number', min: 0, max: 10 },
       { key: 'voxd', label: 'VOX Delay (index)', type: 'number', min: 0, max: 5 },
-      { key: 'scanr', label: 'Scan Resume', type: 'select', options: [['0', 'Carrier'], ['1', 'Time'], ['2', 'Stop']] },
+      { key: 'scanr', label: 'Scan Resume', type: 'select', options: [['0', 'Carrier'], ['3', 'Time 2 s'], ['1', 'Time 5 s'], ['4', 'Time 10 s'], ['5', 'Time 15 s'], ['6', 'Time 30 s'], ['2', 'Stop']] },
+      { key: 'scansp', label: 'Scan Speed', type: 'select', options: [['0', 'Fast'], ['1', 'Normal'], ['2', 'Slow']] },
       { key: 'scanall', label: 'Scan All Modes', type: 'check' },
       { key: 'hash', label: '# Key in TX', type: 'select', options: [['0', 'DTMF #'], ['1', '1750 Hz Tone']] },
       { key: 'fmsave', label: 'Save FM Calls', type: 'check' },
@@ -4589,6 +4979,7 @@ function init() {
 
   // Initial renders
   renderAllChannelEditor();
+  initZoneEditor();
   updateVariantSelectionUI();
   updateMonitorControlsEnabled();
   updateActionButtons();

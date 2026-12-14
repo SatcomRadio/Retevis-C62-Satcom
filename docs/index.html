@@ -599,6 +599,76 @@
 
         <div id="ch-result" class="result-banner hidden" aria-live="polite"></div>
       </section>
+
+      <!-- Channel Zones: the radio's own memory channels (20 zones x 100) -->
+      <section class="step-card" id="zones-card">
+        <div class="step-header">
+          <span class="step-num step-num-accent" aria-hidden="true">Z</span>
+          <div>
+            <h2>Zones (radio memory, <code>0x380000</code>)</h2>
+            <p class="step-lead">The radio's memory channels: 20 named zones &times; 100 channels. Edited here or on the radio; flashed separately from the channel list above (192 KB at <code>0x380000</code>).</p>
+          </div>
+        </div>
+
+        <div class="editor-toolbar">
+          <div class="editor-toolbar-left">
+            <button type="button" id="btn-zn-read-radio" class="btn btn-secondary btn-sm" data-serial-action title="Read all zones from 0x380000 (Burn Mode required)">Read from Radio</button>
+            <label class="file-picker-btn btn-sm-pad" for="zn-import-input" title="Import zones.bin (192 KB) or a 4 MB backup.bin">Import .bin</label>
+            <input type="file" id="zn-import-input" accept=".bin,application/octet-stream" class="sr-only">
+            <select id="zn-zone-select" class="ch-select" aria-label="Zone"></select>
+            <input type="text" id="zn-zone-name" class="ch-input" maxlength="15" placeholder="Zone name" aria-label="Zone name">
+            <button type="button" id="btn-zn-clear-zone" class="btn btn-danger-outline btn-sm">Clear Zone</button>
+          </div>
+          <div id="zn-badge" class="size-badge" aria-live="polite">0 / 100 used</div>
+        </div>
+
+        <div id="zn-error" class="inline-error hidden" role="alert"></div>
+
+        <div class="table-wrap">
+          <table class="ch-table">
+            <thead>
+              <tr>
+                <th class="col-idx">#</th>
+                <th class="col-name">Name</th>
+                <th class="col-mode">Mode</th>
+                <th class="col-freq">RX Freq (MHz)</th>
+                <th class="col-tx">TX Freq (MHz)</th>
+                <th class="col-details">Details</th>
+                <th class="col-actions" aria-label="Row actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="zn-table-body"></tbody>
+          </table>
+        </div>
+
+        <div class="editor-actions">
+          <button type="button" id="btn-zn-flash" class="btn btn-primary btn-lg" data-serial-action>
+            Flash Zones to Radio (0x380000)
+          </button>
+          <div class="editor-actions-secondary">
+            <button type="button" id="btn-zn-download-bin" class="btn btn-secondary btn-sm">Download zones.bin</button>
+          </div>
+        </div>
+        <p class="helper-text editor-burn-note">
+          Flashing writes all 20 zones and replaces the zones on the radio. Use <strong>Read from Radio</strong> first to keep what you saved on the radio.
+        </p>
+
+        <div id="zn-progress-box" class="progress-box hidden" aria-live="polite">
+          <div class="progress-meta">
+            <span id="zn-status-text" class="status-text">Preparing...</span>
+            <span id="zn-eta-text" class="eta-text"></span>
+          </div>
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="zn-progress-bar-wrap">
+            <div id="zn-progress-fill" class="progress-fill"></div>
+          </div>
+          <div class="progress-foot">
+            <span id="zn-bytes-text" class="mono-muted"></span>
+            <span id="zn-pct-text" class="mono-strong">0%</span>
+          </div>
+        </div>
+
+        <div id="zn-result" class="result-banner hidden" aria-live="polite"></div>
+      </section>
     </section>
 
     <!-- ================================================================== -->
