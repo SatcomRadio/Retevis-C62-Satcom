@@ -154,6 +154,14 @@ static bool vhfLna(uint32_t freq)
 #define C62_M17_RX_REG43 0x7808
 #endif
 
+/*
+ * REG_43 for pager (POCSAG/FLEX) RX: pagers deviate +-4.5 kHz on 25 kHz
+ * channels, wider than any other digital mode here, so the widest setting
+ * above. Calibration point: tune on hardware against a known pager signal
+ * (deviation vs clipping in the Pager screen's AF peak).
+ */
+#define C62_PAGER_RX_REG43 0x7e28
+
 /* Read by the baseband dump: the REG_43 value currently in use for RX */
 extern "C" {
 volatile uint16_t c62_rx_reg43 = C62_M17_RX_REG43;
@@ -217,14 +225,14 @@ static bool flatFieldsApplied;
 
 /**
  * Digital modes receive through the flat, wide M17 audio path: M17,
- * TETRA, DMR, NXDN, P25, YSF and D-STAR.
+ * TETRA, DMR, NXDN, P25, YSF, D-STAR and the pager.
  */
 static bool flatMode(enum opmode mode)
 {
     return (mode == OPMODE_M17) || (mode == OPMODE_TETRA)
         || (mode == OPMODE_DMR) || (mode == OPMODE_NXDN)
         || (mode == OPMODE_P25) || (mode == OPMODE_YSF)
-        || (mode == OPMODE_DSTAR);
+        || (mode == OPMODE_DSTAR) || (mode == OPMODE_PAGER);
 }
 
 /**
@@ -272,7 +280,9 @@ static void applyM17Fields(bool transmit)
     }
 
     if (!transmit)
-        BK4819_writeReg(&c62_bk4819, BK4819_REG_43, c62_rx_reg43);
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_43,
+                        (radioMode == OPMODE_PAGER) ? C62_PAGER_RX_REG43
+                                                    : c62_rx_reg43);
 
 #ifdef C62_TETRA_IF_DC_FILTER
     /*
@@ -483,7 +493,9 @@ static bool radio_txFreqAllowed(freq_t freq)
 
 void radio_enableTx()
 {
-    if (config->txDisable == 1 || radioMode == OPMODE_TETRA)
+    /* The pager mode is receive only */
+    if (config->txDisable == 1 || radioMode == OPMODE_TETRA
+        || radioMode == OPMODE_PAGER)
         return;
 #ifndef CONFIG_P25_TX
     if (radioMode == OPMODE_P25)

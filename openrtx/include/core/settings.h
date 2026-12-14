@@ -169,7 +169,12 @@ typedef struct
              _p25Reserved  : 1;
     /* YSF, in every build; zero means the default */
     uint8_t  ysfDgId;              /* 0 = Any (DG-ID 00), 1..99 = match DG-ID */
-    uint8_t  _ysfReserved;
+    /* Pager receive, in the byte that was reserved (always 0); zero means
+     * the default. The frequency: settings_pagerFreq() */
+    uint8_t  pagerProto     : 1,   /* 0 = FLEX, 1 = POCSAG */
+             pagerPocsagSpd : 2,   /* POCSAG speed: 0 Auto, 1..3 fixed */
+             pagerFlexSpd   : 2,   /* FLEX speed: 0 Auto, 1..3 fixed */
+             pagerFreqHi    : 3;   /* Pager frequency, bits 18..16 */
     /* P25 Phase 1 transmission, in every build; zero means the default */
     uint16_t p25TxNac;             /* TX NAC + 1, 0 for 0x293 */
     uint16_t p25TxTg;              /* TX talkgroup, 0 for 10 (Pi-Star parrot) */
@@ -213,8 +218,31 @@ typedef struct
     uint8_t  dstarRefPrefix;       /* 0 = REF, 1 = XRF, 2 = DCS */
     uint8_t  dstarRefMod;          /* 0 = C, 1 = A, 2 = B, 3 = C, 4 = D */
     char     aprsComment[16];      /* Custom APRS comment (15 chars + NUL) */
+    /* The C62 record is full with this (254 bytes) */
+    uint16_t pagerFreqLo;          /* Pager frequency, bits 15..0 */
 }
 __attribute__((packed)) settings_t;
+
+/*
+ * The pager frequency is kept in 1.25 kHz units (every 5, 6.25 and 12.5 kHz
+ * channel), 19 bits split in pagerFreqHi and pagerFreqLo: 0 is the default.
+ */
+#define SETTINGS_PAGER_FREQ_UNIT 1250U
+
+/** @return the pager frequency of the settings in Hz, 0 for the default. */
+static inline uint32_t settings_pagerFreq(const settings_t *s)
+{
+    return (((uint32_t)s->pagerFreqHi << 16) | s->pagerFreqLo)
+         * SETTINGS_PAGER_FREQ_UNIT;
+}
+
+/** Set the pager frequency of the settings, Hz, to the nearest unit. */
+static inline void settings_setPagerFreq(settings_t *s, uint32_t hz)
+{
+    uint32_t u = (hz + SETTINGS_PAGER_FREQ_UNIT / 2) / SETTINGS_PAGER_FREQ_UNIT;
+    s->pagerFreqHi = (u >> 16) & 0x7;
+    s->pagerFreqLo = (uint16_t)u;
+}
 
 #ifdef __cplusplus
 static_assert(sizeof(settings_t) <= 254,
@@ -324,7 +352,10 @@ static const settings_t default_settings =
     0,                            // P25 follow UU
     0,                            // not used
     0,                            // YSF any DG-ID
-    0,                            // not used
+    0,                            // Pager protocol FLEX
+    0,                            // Pager POCSAG speed Auto
+    0,                            // Pager FLEX speed Auto
+    0,                            // Pager on 148.8125 MHz
     0,                            // P25 TX NAC 0x293
     0,                            // P25 TX talkgroup default
     0,                            // P25 TX radio ID default
@@ -361,6 +392,7 @@ static const settings_t default_settings =
     0,                            // D-STAR prefix REF
     0,                            // D-STAR module C
     "",                           // APRS custom comment
+    0,                            // Pager on 148.8125 MHz
 };
 
 #endif /* SETTINGS_H */

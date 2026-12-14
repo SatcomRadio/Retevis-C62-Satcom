@@ -90,6 +90,8 @@ enum uiScreen
     CHEDIT_ACTION,
     CHEDIT_FORM,
     MODE_PICK,
+    PAGER_MENU,
+    PAGER_LOG,
     UI_SCREEN_COUNT
 };
 
@@ -135,6 +137,9 @@ enum menuItems
 #endif
 #ifdef CONFIG_APRS
     M_APRS,
+#endif
+#ifdef CONFIG_PAGER
+    M_PAGER,
 #endif
     M_SETTINGS,
 #ifdef CONFIG_BCAST_FM
@@ -404,6 +409,17 @@ enum aprsMenuItems
 };
 #endif
 
+#ifdef CONFIG_PAGER
+enum pagerMenuItems
+{
+    PAGER_M_START = 0,
+    PAGER_M_PROTO,
+    PAGER_M_SPEED,
+    PAGER_M_FREQ,
+    PAGER_M_NUM
+};
+#endif
+
 #ifdef CONFIG_MEMCH
 /* On-radio Channel Editor actions (Menu > Channel edit) */
 enum cheditActions
@@ -655,6 +671,10 @@ typedef struct ui_state_t
     // APRS auto-beacon next tick
     long long aprs_bcn_next_tick;
 #endif
+#ifdef CONFIG_PAGER
+    // Pager log: how many text lines it is scrolled down
+    uint16_t pager_scroll;
+#endif
     // Dual-Watch / Priority Channel (Menu > Dual watch)
     bool dw_active;
     bool dw_holding;
@@ -826,6 +846,10 @@ void _ui_drawModePick(ui_state_t *ui_state);
 const char *_ui_progKeyName(uint8_t action);
 #ifdef CONFIG_APRS
 void _ui_drawAprsMsgs(ui_state_t *ui_state);
+#endif
+#ifdef CONFIG_PAGER
+void _ui_drawPagerMenu(ui_state_t *ui_state);
+void _ui_drawPagerLog(ui_state_t *ui_state);
 #endif
 #ifdef CONFIG_DSTAR
 void _ui_drawDstarRefPick(ui_state_t *ui_state);

@@ -27,6 +27,9 @@
 #ifdef CONFIG_APRS
 #include "core/aprs.h"
 #endif
+#ifdef CONFIG_PAGER
+#include "core/pager.h"
+#endif
 
 state_t state;
 pthread_mutex_t state_mutex;
@@ -83,6 +86,10 @@ static void state_sanitiseSettings(void)
 #ifdef CONFIG_APRS
     if (s->aprsFreq != 0 && !aprs_txAllowed(s->aprsFreq))
         s->aprsFreq = 0;
+#endif
+#ifdef CONFIG_PAGER
+    if (settings_pagerFreq(s) != 0 && !pager_freqValid(settings_pagerFreq(s)))
+        settings_setPagerFreq(s, 0);
 #endif
     if (s->scanRangeStep >= n_freq_steps)
         s->scanRangeStep = 4;

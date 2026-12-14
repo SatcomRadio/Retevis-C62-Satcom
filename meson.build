@@ -39,6 +39,10 @@ openrtx_src = ['openrtx/src/core/state.c',
                'openrtx/src/rtx/OpMode_APRS.cpp',
                'openrtx/src/protocols/APRS/Afsk.c',
                'openrtx/src/protocols/APRS/Ax25.c',
+               'openrtx/src/core/pager.c',
+               'openrtx/src/rtx/OpMode_Pager.cpp',
+               'openrtx/src/protocols/PAGER/Pocsag.c',
+               'openrtx/src/protocols/PAGER/Flex.c',
                'openrtx/src/core/threads.c',
                'openrtx/src/core/battery.c',
                'openrtx/src/core/graphics.c',
@@ -1319,6 +1323,24 @@ aprs_test = executable('aprs_test',
                            'c_args'   : linux_c_args + ['-DCONFIG_APRS'],
                            'cpp_args' : linux_cpp_args + ['-DCONFIG_APRS']})
 
+# POCSAG and FLEX pager decoders: built on their own
+pager_test = executable('pager_test',
+                        sources : ['openrtx/src/protocols/PAGER/Pocsag.c',
+                                   'openrtx/src/protocols/PAGER/Flex.c',
+                                   'tests/unit/pager.cpp'],
+                        kwargs  : unit_test_opts)
+
+# Pager decoders on hostile input, under ASan and UBSan
+pager_san = ['-fsanitize=address,undefined', '-fno-sanitize-recover']
+pager_fuzz_test = executable('pager_fuzz_test',
+                             sources : ['openrtx/src/protocols/PAGER/Pocsag.c',
+                                        'openrtx/src/protocols/PAGER/Flex.c',
+                                        'tests/unit/pager_fuzz.cpp'],
+                             kwargs  : unit_test_opts + {
+                                 'c_args'    : linux_c_args + pager_san,
+                                 'cpp_args'  : linux_cpp_args + pager_san,
+                                 'link_args' : linux_l_args + pager_san})
+
 # TETRA call following: hardware and libtetra independent, built on its own
 tetra_follow_test = executable('tetra_follow_test',
                                sources : ['openrtx/src/protocols/TETRA/TetraFollow.c',
@@ -1523,6 +1545,8 @@ test('DSP Oversampling Test', dsp_oversampling_test)
 test('GFX Text Test',        gfx_text_test)
 test('TETRA Follow Test',    tetra_follow_test)
 test('APRS Test',            aprs_test)
+test('Pager Test',           pager_test)
+test('Pager Fuzz Test',      pager_fuzz_test)
 test('CPS Builtin Test',     cps_builtin_test)
 test('TETRA IDs Test',       tetra_ids_test)
 test('TETRA Filter Test',    tetra_filter_test)

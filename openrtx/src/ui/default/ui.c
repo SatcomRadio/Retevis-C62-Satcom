@@ -82,6 +82,9 @@
 #ifdef CONFIG_APRS
 #include "core/aprs.h"
 #endif
+#ifdef CONFIG_PAGER
+#include "core/pager.h"
+#endif
 #ifdef CONFIG_MEMCH
 #include "core/memch.h"
 #endif
@@ -201,6 +204,9 @@ const char *menu_items[] =
 #endif
 #ifdef CONFIG_APRS
     "APRS",
+#endif
+#ifdef CONFIG_PAGER
+    "Pager",
 #endif
     "Settings",
 #ifdef CONFIG_BCAST_FM
@@ -7652,6 +7658,10 @@ static bool _ui_repeatScreen()
         case APRS_DETAIL:
         case APRS_MSGS:
 #endif
+#ifdef CONFIG_PAGER
+        case PAGER_MENU:
+        case PAGER_LOG:
+#endif
         case DW_MENU:
 #ifdef CONFIG_SCAN
         case RANGE_SCAN_MENU:
@@ -8057,6 +8067,13 @@ void ui_updateFSM(bool *sync_rtx)
             *sync_rtx = true;
         }
 #endif
+#ifdef CONFIG_PAGER
+        if(pager_requested())
+        {
+            pager_stop();
+            *sync_rtx = true;
+        }
+#endif
 #ifdef CONFIG_SCAN
         if(rscanActive)
             _ui_rscanLeaveRestore(sync_rtx);
@@ -8100,6 +8117,10 @@ void ui_updateFSM(bool *sync_rtx)
     #ifdef CONFIG_SELFTEST
     onMain = onMain || (state.ui_screen == SELF_TEST);
     #endif
+    #ifdef CONFIG_PAGER
+    // Receive only: PTT does nothing while the pager runs
+    onMain = onMain || (state.ui_screen == PAGER_LOG);
+    #endif
     if(txOngoing && !onMain && (state.ui_screen != LOW_BAT))
     {
         state.ui_screen = (ui_state.last_main_state == MAIN_MEM) ? MAIN_MEM
@@ -8129,6 +8150,14 @@ void ui_updateFSM(bool *sync_rtx)
        && (state.ui_screen != APRS_MSGS))
     {
         aprs_stop();
+        *sync_rtx = true;
+    }
+#endif
+#ifdef CONFIG_PAGER
+    // The pager has the radio only on its log screen, as APRS on its own
+    if(pager_requested() && (state.ui_screen != PAGER_LOG))
+    {
+        pager_stop();
         *sync_rtx = true;
     }
 #endif
@@ -9116,6 +9145,77 @@ void ui_updateFSM(bool *sync_rtx)
                     _ui_menuBack(MENU_TOP);
                 break;
             #endif
+            #ifdef CONFIG_PAGER
+            // Pager menu (enum pagerMenuItems): Start opens the log
+            case PAGER_MENU:
+                if(msg.long_press)
+                    break;
+                if(ui_state.edit_mode
+                   && (ui_state.menu_selected == PAGER_M_FREQ))
+                {
+                    uint32_t hz = settings_pagerFreq(&state.settings);
+                    _ui_freqTypeKey(msg, &hz);
+                    settings_setPagerFreq(&state.settings, hz);
+                }
+                else if(ui_state.edit_mode)
+                {
+                    int d = (msg.keys & (KEY_UP | KEY_RIGHT | KNOB_RIGHT)) ? 1
+                          : (msg.keys & (KEY_DOWN | KEY_LEFT | KNOB_LEFT)) ? -1
+                          : 0;
+                    uint8_t n = PAGER_SPEED_NUM;
+                    if(d == 0)
+                    {
+                        if(msg.keys & (KEY_ENTER | KEY_ESC))
+                            ui_state.edit_mode = false;
+                    }
+                    else if(ui_state.menu_selected == PAGER_M_PROTO)
+                        state.settings.pagerProto ^= 1;
+                    else if(state.settings.pagerProto)
+                        state.settings.pagerPocsagSpd =
+                            (state.settings.pagerPocsagSpd + n + d) % n;
+                    else
+                        state.settings.pagerFlexSpd =
+                            (state.settings.pagerFlexSpd + n + d) % n;
+                }
+                else if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                    _ui_menuUp(PAGER_M_NUM);
+                else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+                    _ui_menuDown(PAGER_M_NUM);
+                else if((msg.keys & KEY_ENTER)
+                        && (ui_state.menu_selected == PAGER_M_START))
+                {
+                    pager_start();
+                    ui_state.pager_scroll = 0;
+                    state.ui_screen = PAGER_LOG;
+                    *sync_rtx = true;
+                }
+                else if(msg.keys & KEY_ENTER)
+                {
+                    ui_state.edit_mode = true;
+                    ui_state.input_position = 0;
+                    ui_state.new_rx_frequency = 0;
+                }
+                else if(msg.keys & KEY_ESC)
+                    _ui_menuBack(MENU_TOP);
+                break;
+            // Messages, newest first: up and down scroll a line, red stops
+            case PAGER_LOG:
+                if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                {
+                    if(ui_state.pager_scroll > 0)
+                        ui_state.pager_scroll--;
+                }
+                else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+                    ui_state.pager_scroll++; // Limited when drawn
+                else if(msg.keys & KEY_ESC)
+                {
+                    pager_stop();
+                    *sync_rtx = true;
+                    ui_state.menu_selected = PAGER_M_START;
+                    state.ui_screen = PAGER_MENU;
+                }
+                break;
+            #endif
             #ifdef CONFIG_APRS
             // APRS menu (enum aprsMenuItems)
             case APRS_MENU:
@@ -9778,6 +9878,11 @@ void ui_updateFSM(bool *sync_rtx)
 #ifdef CONFIG_APRS
                         case M_APRS:
                             state.ui_screen = APRS_MENU;
+                            break;
+#endif
+#ifdef CONFIG_PAGER
+                        case M_PAGER:
+                            state.ui_screen = PAGER_MENU;
                             break;
 #endif
                         case M_DUALWATCH:
@@ -11355,6 +11460,13 @@ void ui_updateFSM(bool *sync_rtx)
         #ifdef CONFIG_SCAN
         watching = watching || (state.ui_screen == RANGE_SCAN);
         #endif
+        #ifdef CONFIG_PAGER
+        // A new page lights the screen, as a call does
+        static uint32_t pagerGen = 0;
+        uint32_t gen = pager_generation();
+        watching = watching || (gen != pagerGen);
+        pagerGen = gen;
+        #endif
 
         // VOX transmits without PTT
         if (rtx_getCurrentStatus().opStatus == TX)
@@ -11526,6 +11638,14 @@ bool ui_updateGUI()
             break;
         case APRS_MSGS:
             _ui_drawAprsMsgs(&ui_state);
+            break;
+#endif
+#ifdef CONFIG_PAGER
+        case PAGER_MENU:
+            _ui_drawPagerMenu(&ui_state);
+            break;
+        case PAGER_LOG:
+            _ui_drawPagerLog(&ui_state);
             break;
 #endif
         // Flash backup and restore screen

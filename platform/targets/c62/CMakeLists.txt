@@ -318,6 +318,12 @@ target_sources(app PRIVATE
   ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_APRS.cpp
   ${OPENRTX_ROOT}/openrtx/src/protocols/APRS/Afsk.c
   ${OPENRTX_ROOT}/openrtx/src/protocols/APRS/Ax25.c)
+# Pager receive, POCSAG and FLEX (CONFIG_PAGER in hwconfig.h)
+target_sources(app PRIVATE
+  ${OPENRTX_ROOT}/openrtx/src/core/pager.c
+  ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_Pager.cpp
+  ${OPENRTX_ROOT}/openrtx/src/protocols/PAGER/Pocsag.c
+  ${OPENRTX_ROOT}/openrtx/src/protocols/PAGER/Flex.c)
 target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/bcast.c)
 target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/replay.c)
 target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/dtmf.c)

@@ -19,6 +19,9 @@
 #ifdef CONFIG_APRS
 #include "rtx/OpMode_APRS.hpp"
 #endif
+#ifdef CONFIG_PAGER
+#include "rtx/OpMode_Pager.hpp"
+#endif
 #ifdef CONFIG_DMR_RX
 #include "rtx/OpMode_DMR.hpp"
 #ifdef CONFIG_NXDN_RX
@@ -63,6 +66,9 @@ static OpMode_NXDN nxdnMode;            // NXDN receive mode handler
 #endif
 #ifdef CONFIG_APRS
 static OpMode_APRS aprsMode;            // APRS mode handler
+#endif
+#ifdef CONFIG_PAGER
+static OpMode_Pager pagerMode;          // Pager receive mode handler
 #endif
 #ifdef CONFIG_P25
 static OpMode_P25 p25Mode;              // P25 receive mode handler
@@ -215,6 +221,9 @@ void rtx_task()
                 #endif
                 #ifdef CONFIG_APRS
                 case OPMODE_APRS:  currMode = &aprsMode;  break;
+                #endif
+                #ifdef CONFIG_PAGER
+                case OPMODE_PAGER: currMode = &pagerMode; break;
                 #endif
                 #ifdef CONFIG_P25
                 case OPMODE_P25:   currMode = &p25Mode;   break;

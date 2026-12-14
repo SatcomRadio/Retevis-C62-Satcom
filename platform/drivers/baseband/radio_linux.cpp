@@ -33,6 +33,7 @@ void radio_setOpmode(const enum opmode mode)
     if(mode == OPMODE_P25)  mStr = "P25";
     if(mode == OPMODE_YSF)  mStr = "YSF";
     if(mode == OPMODE_DSTAR) mStr = "DSTAR";
+    if(mode == OPMODE_PAGER) mStr = "PAGER";
 
     printf("radio_linux: setting opmode to %s\n", mStr.c_str());
 }

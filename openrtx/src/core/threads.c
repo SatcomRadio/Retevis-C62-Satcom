@@ -32,6 +32,9 @@
 #ifdef CONFIG_APRS
 #include "core/aprs.h"
 #endif
+#ifdef CONFIG_PAGER
+#include "core/pager.h"
+#endif
 #ifdef CONFIG_SPECTRUM
 #include "core/spectrum.h"
 #endif
@@ -117,6 +120,17 @@ void *ui_threadFunc(void *arg)
 #endif
 #ifdef CONFIG_APRS
         aprs_setFrequency(state.settings.aprsFreq);
+#endif
+#ifdef CONFIG_PAGER
+        // Saved 0 is FLEX (the default), 1 POCSAG
+        pager_setFrequency(settings_pagerFreq(&state.settings));
+        pager_setProtocol(state.settings.pagerProto ? PAGER_POCSAG
+                                                    : PAGER_FLEX);
+        pager_setSpeed(PAGER_POCSAG,
+                       pager_speedAt(PAGER_POCSAG,
+                                     state.settings.pagerPocsagSpd));
+        pager_setSpeed(PAGER_FLEX,
+                       pager_speedAt(PAGER_FLEX, state.settings.pagerFlexSpd));
 #endif
         ui_saveState();                     // Save local state copy
         bool low_bat_cap = (!state.charging && state.charge <= 10u);
@@ -225,6 +239,21 @@ void *ui_threadFunc(void *arg)
                 // The UI's menu TX lock is for the PTT, which APRS ignores:
                 // it keys up only for the PC link's frames
                 rtx_cfg.txDisable   = 0;
+            }
+#endif
+#ifdef CONFIG_PAGER
+            // Pager has the radio: receive only, on its own frequency,
+            // without tones. 25 kHz: pagers deviate +-4.5 kHz
+            if(pager_requested())
+            {
+                rtx_cfg.opMode      = OPMODE_PAGER;
+                rtx_cfg.bandwidth   = BW_25;
+                rtx_cfg.rxFrequency = pager_frequency();
+                rtx_cfg.txFrequency = rtx_cfg.rxFrequency;
+                rtx_cfg.rxToneEn    = 0;
+                rtx_cfg.txToneEn    = 0;
+                rtx_cfg.toneEn      = false;
+                rtx_cfg.txDisable   = 1;
             }
 #endif
 #ifdef CONFIG_SPECTRUM

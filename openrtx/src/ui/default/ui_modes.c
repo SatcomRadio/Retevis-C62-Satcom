@@ -39,6 +39,9 @@
 #ifdef CONFIG_APRS
 #include "core/aprs.h"
 #endif
+#ifdef CONFIG_PAGER
+#include "core/pager.h"
+#endif
 #ifdef CONFIG_CHLIST
 #include "core/chlist.h"
 #endif
@@ -463,8 +466,8 @@ static void _ui_mdLines(point_t *big, point_t *small)
 #endif
 }
 
-#if defined(CONFIG_DMR_RX) || defined(CONFIG_APRS) \
-    || defined(CONFIG_P25) || defined(CONFIG_YSF) || defined(CONFIG_DSTAR)
+#if defined(CONFIG_DMR_RX) || defined(CONFIG_APRS) || defined(CONFIG_P25) \
+    || defined(CONFIG_YSF) || defined(CONFIG_DSTAR) || defined(CONFIG_PAGER)
 /** How long ago, short: 12s, 4m, 2h */
 static void _ui_mdAge(char *buf, size_t len, long long ms)
 {
@@ -478,7 +481,8 @@ static void _ui_mdAge(char *buf, size_t len, long long ms)
 }
 #endif
 
-#if defined(CONFIG_SPECTRUM) || defined(CONFIG_APRS) || defined(CONFIG_SCAN)
+#if defined(CONFIG_SPECTRUM) || defined(CONFIG_APRS) || defined(CONFIG_SCAN) \
+    || defined(CONFIG_PAGER)
 extern void _ui_drawMenuListValue(
     ui_state_t *ui_state, uint8_t selected,
     int (*getCurrentEntry)(char *buf, uint8_t max_len, uint8_t index),
@@ -4126,3 +4130,145 @@ int _ui_historyCount(uint8_t mode)
     return n;
 }
 #endif /* UI_CALL_HISTORY */
+
+#ifdef CONFIG_PAGER
+/* Menu > Pager (enum pagerMenuItems) */
+static const char *pagerItems[PAGER_M_NUM] = { "Start", "Protocol", "Speed",
+                                               "Freq" };
+static const char *pagerProtos[PAGER_PROTO_NUM] = { "POCSAG", "FLEX" };
+static const ui_state_t *pagerUi; /* Set by _ui_drawPagerMenu() */
+
+static int _ui_pagerItem(char *buf, uint8_t len, uint8_t index)
+{
+    if (index >= PAGER_M_NUM)
+        return -1;
+    snprintf(buf, len, "%s", pagerItems[index]);
+    return 0;
+}
+
+static int _ui_pagerValue(char *buf, uint8_t len, uint8_t index)
+{
+    uint8_t proto = pager_protocol();
+    uint16_t baud = pager_speed(proto);
+
+    switch (index) {
+        case PAGER_M_START:
+            snprintf(buf, len, "RX");
+            return 0;
+        case PAGER_M_PROTO:
+            snprintf(buf, len, "%s", pagerProtos[proto]);
+            return 0;
+        case PAGER_M_SPEED:
+            if (baud == 0)
+                snprintf(buf, len, "Auto");
+            else
+                snprintf(buf, len, "%u", (unsigned)baud);
+            return 0;
+        case PAGER_M_FREQ:
+            if (pagerUi->edit_mode && pagerUi->menu_selected == PAGER_M_FREQ)
+                _ui_freqTyped(buf, pagerUi);
+            else
+                _ui_mdFreq(buf, len, pager_frequency());
+            return 0;
+    }
+    return -1;
+}
+
+void _ui_drawPagerMenu(ui_state_t *ui_state)
+{
+    pagerUi = ui_state;
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+              "Pager");
+    _ui_drawMenuListValue(ui_state, ui_state->menu_selected, _ui_pagerItem,
+                          _ui_pagerValue);
+}
+
+/* Lines a log entry takes: its meta line, then its text wrapped */
+static int16_t _ui_pagerLines(const pager_entry_t *e, uint16_t x,
+                              int16_t lineH)
+{
+    if (e->msg.text[0] == '\0')
+        return 1;
+    return 1 + gfx_measureText(FONT_SIZE_5PT, e->msg.text, x,
+                               CONFIG_SCREEN_WIDTH, SIZE_MAX)
+                   / lineH;
+}
+
+/*
+ * The log in the smallest font: a header line (protocol, speed set,
+ * frequency, messages, AF peak), then newest first each message's meta
+ * line (age, RIC/capcode, type and function, bit rate) and its text,
+ * wrapped. Scrolled by text lines, no further than the last one.
+ */
+void _ui_drawPagerLog(ui_state_t *ui_state)
+{
+    /* By enum pagerType: tone, numeric, alphanumeric, binary */
+    static const char types[] = "TNAB";
+    const fontSize_t font = FONT_SIZE_5PT;
+    const uint16_t x = 1;
+    const int16_t lineH = gfx_measureText(font, "", 0, CONFIG_SCREEN_WIDTH,
+                                          SIZE_MAX);
+    const int16_t fontH = gfx_getFontHeight(font);
+    const int16_t top = lineH + 1; /* Below the header and its rule */
+    const int16_t rows = (CONFIG_SCREEN_HEIGHT - top) / lineH;
+    uint8_t proto = pager_protocol();
+    uint16_t baud = pager_speed(proto);
+    uint8_t n = pager_logCount();
+    uint8_t peak, rms;
+    char freq[16], spd[8], age[8];
+    pager_entry_t e;
+
+    pager_getAfLevel(&peak, &rms);
+    _ui_mdFreq(freq, sizeof(freq), pager_frequency());
+    if (baud == 0)
+        snprintf(spd, sizeof(spd), "A");
+    else
+        snprintf(spd, sizeof(spd), "%u", (unsigned)baud);
+
+    gfx_clearScreen();
+    point_t hdr = { x, (uint16_t)fontH };
+    gfx_print(hdr, font, TEXT_ALIGN_LEFT, color_white, "%s %s %s n%lu pk%u%%",
+              pagerProtos[proto], spd, freq, (unsigned long)pager_rxTotal(),
+              peak);
+    gfx_drawHLine(lineH, 1, mdTrack);
+
+    if (n == 0) {
+        ui_state->pager_scroll = 0;
+        gfx_print(layout.line2_pos, layout.menu_font, TEXT_ALIGN_CENTER,
+                  color_white, "Waiting for pages");
+        gfx_print(layout.line3_pos, layout.menu_font, TEXT_ALIGN_CENTER,
+                  mdMuted, "AF %u%% pk %u%%", rms, peak);
+        return;
+    }
+
+    int16_t total = 0;
+    for (uint8_t i = 0; i < n && pager_logGet(i, &e); i++)
+        total += _ui_pagerLines(&e, x, lineH);
+    int16_t maxScroll = (total > rows) ? total - rows : 0;
+    if (ui_state->pager_scroll > maxScroll)
+        ui_state->pager_scroll = maxScroll;
+
+    int16_t line = -(int16_t)ui_state->pager_scroll;
+    for (uint8_t i = 0; i < n && line < rows && pager_logGet(i, &e); i++) {
+        int16_t lines = _ui_pagerLines(&e, x, lineH);
+        if (line + lines > 0) {
+            point_t pos = { x, (uint16_t)(top + fontH + line * lineH) };
+            _ui_mdAge(age, sizeof(age), (uint32_t)getTick() - e.tick);
+            char meta[40];
+            snprintf(meta, sizeof(meta), "%s %lu %c%u %u", age,
+                     (unsigned long)e.msg.address,
+                     (e.msg.type < 4) ? types[e.msg.type] : '?',
+                     (unsigned)e.msg.func, (unsigned)e.msg.baud);
+            gfx_printBufferClipped(pos, font, TEXT_ALIGN_LEFT, mdGroup, meta,
+                                   CONFIG_SCREEN_WIDTH, top,
+                                   CONFIG_SCREEN_HEIGHT - 1);
+            pos.y += lineH;
+            gfx_printBufferClipped(pos, font, TEXT_ALIGN_LEFT, color_white,
+                                   e.msg.text, CONFIG_SCREEN_WIDTH, top,
+                                   CONFIG_SCREEN_HEIGHT - 1);
+        }
+        line += lines;
+    }
+}
+#endif /* CONFIG_PAGER */

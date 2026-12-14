@@ -16,6 +16,9 @@
 
 #include "emulator.h"
 #include "sdl_engine.h"
+#ifdef CONFIG_PAGER
+#include "core/pager.h"
+#endif
 
 /* Custom SDL Event to request a screenshot */
 extern Uint32 SDL_Screenshot_Event;
@@ -316,6 +319,33 @@ static int shell_nop(void *_self, int _argc, char **_argv)
     return SH_CONTINUE;
 }
 
+#ifdef CONFIG_PAGER
+/* A fake page in the pager log, as the decoder would add it (no RF here) */
+static int shell_pager(void *_self, int _argc, char **_argv)
+{
+    (void)_self;
+    if (_argc < 1 || _argv[0] == NULL) {
+        printf("Usage: pager <ric> [text...]\n");
+        return SH_ERR;
+    }
+
+    pager_msg_t msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.proto = pager_protocol();
+    msg.baud = (msg.proto == PAGER_FLEX) ? 1600 : 1200;
+    msg.func = 3;
+    msg.address = (uint32_t)strtoul(_argv[0], NULL, 10);
+    for (int i = 1; i < _argc && _argv[i] != NULL; i++) {
+        size_t len = strlen(msg.text);
+        snprintf(msg.text + len, sizeof(msg.text) - len, "%s%s",
+                 (i > 1) ? " " : "", _argv[i]);
+    }
+    msg.type = (msg.text[0] != '\0') ? PAGER_ALPHA : PAGER_TONE;
+    pager_logAdd(&msg);
+    return SH_CONTINUE;
+}
+#endif
+
 // Forward declaration needed to include function pointer in the table below
 static int shell_help(void *_self, int _argc, char **_argv);
 
@@ -340,6 +370,10 @@ static _climenu_option _options[] = {
     {"help",    "Print this help",                  NULL,   shell_help },
     {"nop",     "Do nothing (useful for comments)", NULL,   shell_nop},
     {"quit",    "Quit, close the emulator",         NULL,   shell_quit },
+#ifdef CONFIG_PAGER
+    {"pager",   "<ric> [text] Add a fake page to the pager log",
+                                NULL,   shell_pager },
+#endif
     /*{"ready",     */
     /*"Wait until ready. Currently supports keyboard, so will wait until all keyboard events are processed,"*/
     /*"but is already implied by key and keycombo so there's not much direct use for it right now",*/
