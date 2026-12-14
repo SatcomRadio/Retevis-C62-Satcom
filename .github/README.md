@@ -15,478 +15,390 @@
 > **[GitHub Repo](https://github.com/ralfstingervip/Retevis-C62-Ultra62)** ·
 > OpenRTX README: [README.md](../README.md) · Source: [scripts/c62/README.md](../scripts/c62/README.md)
 
-# Ultra 62 v2.4 — Multi-Mode Firmware for the Retevis C62
+# Ultra 62 v2.4 for the Retevis C62
 
-**Ultra 62** turns the affordable Retevis C62 handheld into an 8-mode digital
-and analog transceiver/scanner — forked from
-[Super62](https://github.com/jkzh0u/Super62) and
-[OpenRTX](https://github.com/OpenRTX/OpenRTX), and hardware-verified on the
-Retevis C62.
+Open-source firmware that turns the Retevis C62 into an 8-mode analog and
+digital radio and scanner. Based on [Super62](https://github.com/jkzh0u/Super62)
+and [OpenRTX](https://github.com/OpenRTX/OpenRTX).
 
-> ### ⚡ [Ultra 62 Browser Suite — Flash, Edit Channels & Live Monitor](https://ralfstingervip.github.io/Retevis-C62-Ultra62/)
-> Everything runs right in **Chrome** or **Edge** (no software to install) across **3 simple tabs**:
-> 1. **[Flash Radio](https://ralfstingervip.github.io/Retevis-C62-Ultra62/#flash)** — Burn Mode guide, 4 MB stock & 64 KB settings/calibration backup/restore, and 1-click flash with automatic MD5 skip (`ultra62-full.bin`, `ultra62-novoice.bin`, or custom `.bin`).
-> 2. **[Channel Editor](https://ralfstingervip.github.io/Retevis-C62-Ultra62/#channels)** — Visual table editor for all 8 modes + talkgroup aliases; read from radio (`0x2C0000`), import/export `.h`, `.bin`, CHIRP CSV, or RadioID CSV, and flash in one click.
-> 3. **[Live Monitor](https://ralfstingervip.github.io/Retevis-C62-Ultra62/#monitor)** — Connect in normal power-on mode for live 160×128 screen mirror (+ PNG screenshot), 8 kHz speaker audio (+ WAV recording), live Radio Settings editor, virtual keypad, and call/APRS log.
->
-> **Prefer a desktop app?** **[C62 Programmer](https://github.com/ralfstingervip/Retevis-C62-Programmer)** is a Windows program for Ultra 62: flash & backup, radio settings, APRS (heard frames to aprs.fi, packets sent from the PC) and a live remote view with keypad.
->
-> **[Releases](https://github.com/ralfstingervip/Retevis-C62-Ultra62/releases)** · **[Changelog](../scripts/c62/CHANGELOG.md)** · **[Flashing Guide](../scripts/c62/FLASHING.md)** · **[First-Flash Checklist](../scripts/c62/FIRST_FLASH.md)** · **[TETRA Manual](../scripts/c62/TETRA.md)** · **[Source Repo](https://github.com/ralfstingervip/Retevis-C62-Ultra62)**
+## ⚡ [Open the Web Flasher](https://ralfstingervip.github.io/Retevis-C62-Ultra62/)
+
+Flash, back up, edit channels and watch the radio live, all in Chrome or Edge.
+Nothing to install.
+
+- **Latest release:** [GitHub Releases](https://github.com/ralfstingervip/Retevis-C62-Ultra62/releases)
+- **Desktop app (Windows):** [C62 Programmer](https://github.com/ralfstingervip/Retevis-C62-Programmer)
+- **Docs:** [Flashing guide](../scripts/c62/FLASHING.md) · [First-flash checklist](../scripts/c62/FIRST_FLASH.md) · [Changelog](../scripts/c62/CHANGELOG.md) · [TETRA manual](../scripts/c62/TETRA.md)
 
 ---
 
-## Features at a Glance
+## Features
 
-### Modes Supported (`Side key + 5` or Mode Picker)
+### Radio
 
-- **FM** — Analog RX/TX with CTCSS/DCS tones, repeater shifts, **Monitor** &
-  **Reverse** (check repeater input), 12.5 / 25 kHz bandwidth, **TOT** (60 /
-  120 / 180 s / Off), **BCL** (Off / Carrier / Diff tone), **Fast Copy** (long
-  `*`), band & memory **Scan** (long `0`), **Dual-Watch** priority channel,
-  **Custom Range Scanner** with live CTCSS/DCS readout, VOX, DTMF / 1750 Hz
-  tone burst, Talk Permit & Roger beeps, and a signal meter with squelch marker.
-- **Band Scope** (`Menu > Band scope` or `Side key + 0` from **any mode**) —
-  Auto-switches to FM and restores your previous mode cleanly on exit: 80-bar
-  live spectrum + 16-color waterfall, locked center with movable listen cursor
-  (`Up` / `Down`), zoom (`*` / `#`), `Enter` to tune VFO to the cursor, and
-  squelch-gated cursor audio (`SQ0–6 MUTE`, `SQ7+` live audio).
-- **APRS** (`Menu > APRS`) — Built-in 1200 baud AFSK / AX.25 **RX & TX**
-  (24 kHz software demodulator + flat-path TX): regional frequency presets +
-  custom frequency, on-radio heard list, **standalone on-radio Position & Status
-  beacons** (lat/lon, symbol & path presets, custom comment, auto-beacon timer
-  or `#` immediate beacon), **on-radio Message Inbox & reply**, live AF level
-  meter, plus a PC-link **KISS-over-TCP** bridge (`scripts/c62_kiss.py`, port
-  `8001`).
-- **D-STAR DV** (`S` mode) — 4800 baud GMSK **RX & TX** with AMBE 3600×2400
-  voice (`ultra62-full.bin`), late-entry Data Sync + slow-data header &
-  20-char text recovery, recent calls (`0`), skip (`ESC`), repeater split TX,
-  **Reflector quick-link** (`REF`/`XRF`/`DCS`), and `Settings > D-STAR`
-  (`UR`, `RPT1`, `RPT2`, `Power`).
-- **P25 Phase 1** (`P` mode) — Conventional & **trunked** RX (control-channel
-  auto-follow, multi-CC hunting, CC quality `%`, NAC lock `*`, TG hold `#`,
-  skip `ESC`, recent calls `0`, 16-entry RAM talkgroup lockouts, Monitor-All,
-  encrypted call detection & mute, multi-system `SYS()` TG aliases), IMBE
-  7200×4400 voice decode, and **conventional P25 TX** with repeater split
-  support (`Settings > P25`).
-- **Yaesu System Fusion / YSF** (`Y` mode) — C4FM RX for **DN** (AMBE+2) &
-  **VW** (IMBE) with DG-ID filter/lock (`*`), callsign display, recent calls
-  (`0`), and **YSF DN TX** with repeater split & per-channel TX DG-ID
-  (`Settings > YSF`).
-- **DMR** (`D` mode) — RX & **simplex DMO TX** (Pi-Star / MMDVM simplex
-  hotspot compatible) with AMBE+2 voice, **Talker Alias** decode, timeslot
-  filter (`#`), colour code lock (`*`), per-channel TG/CC/TS & contact flags,
-  on-radio TG lockouts, and `Settings > DMR`.
-- **TETRA** (`T` mode) — TMO downlink & DMO RX with OpenACELP clear speech,
-  multi-carrier call following, automatic cell roaming, flash-saved calls,
-  talkgroup filters/holds/priorities/alarms, on-radio Ignore/Save talkgroups,
-  and last-SDS display. See the complete
-  **[TETRA Mode Manual (TETRA.md)](../scripts/c62/TETRA.md)**.
-- **NXDN48** (`N` mode) — Conventional & NEXEDGE Type-C trunked RX with RAN
-  filter, per-channel RAN/TG/LCN, and talkgroup aliases, plus **NXDN48
-  conventional TX** enabled in `ultra62-full.bin` (`C62_NXDN_TX=ON`).
-- **M17** — Open-source digital voice RX/TX (Codec2 3200).
+- FM receive and transmit, CTCSS / DCS tones, repeater shift, 12.5 / 25 kHz.
+- Monitor (open squelch) and Reverse (listen on the repeater input).
+- Time-out timer (60 / 120 / 180 s), busy channel lockout (carrier or tone).
+- VOX, DTMF and 1750 Hz tone burst.
+- Talk Permit and Roger beeps, signal meter with squelch marker.
+- Fast Copy: copy a nearby radio's frequency and tone (long `*`).
+- 20 zones of 100 channels (2000 in all), named and edited on the radio.
+- A channel list for all 8 modes, made on the PC (separate from the zones).
+- Mode picker and two programmable keys (P1 / P2, short and long).
+- Instant Replay: play back the last 15 s of received audio, in any mode.
+- Call history (`0`) in every mode.
+- Torch (the top LED), even with the screen asleep.
+- Broadcast FM radio, 87.5–108 MHz, with seek and 9 presets.
+- Digital RX boost, mic gain, key beep and startup sound settings.
+- Settings, frequency and mode are saved by themselves after 5 s.
 
-### Everyday Extras
+### Digital modes
 
-- **Quick Mode Picker & Programmable Keys (`P1`/`P2`)** — Jump directly to any
-  mode from the Mode Picker and customize short/long actions on `P1`/`P2`
-  (Torch, Monitor, Reverse, Replay, Band Scope, etc.), plus digital RX boost,
-  TX mic gain, key beep, and startup sound toggle.
+| Mode | Key | Receive | Transmit |
+|---|---|---|---|
+| M17 | `M17` | Yes (Codec2 voice) | Yes |
+| DMR | `D` | Yes | Simplex / hotspot (DMO) |
+| D-STAR DV | `S` | Yes | Yes, incl. repeaters and hotspots |
+| P25 Phase 1 | `P` | Conventional and trunked | Conventional only |
+| Yaesu System Fusion | `Y` | DN and VW | DN |
+| NXDN48 | `N` | Conventional and NEXEDGE trunked | Conventional |
+| TETRA | `T` | TMO and DMO, clear speech | No (receive only) |
 
-- **Channel Zones & On-Radio Channel Editor (`Menu > Channel edit`)** —
-  **20 named zones × 100 multi-mode channels** (2000 in all), created, edited,
-  jumped to or deleted right on the radio keypad across all 8 modes (Name,
-  Mode, RX/TX freq, Bandwidth, Power, RX-Only, CTCSS/DCS tones, DMR CC/Slot,
-  P25 NAC, YSF DG-ID, M17 CAN). Pick the zone in use with **Menu > Zone**;
-  **P2** scans it.
-- **Dual-Watch / Priority Channel (`Menu > Dual watch`)** — Set a priority
-  frequency and toggle On/Off; the radio periodically checks it while idle on
-  FM and holds on activity (`DW` / `DW RX` badge).
-- **Custom Range Scanner (`Menu > Range scan`)** — Scan any frequency span with
-  custom step and live **CTCSS / DCS tone readout** via BK4819 (`Up`/`Down`
-  skip, `Enter` tune VFO).
-- **Pager Receive (`Menu > Pager`)** — Decodes **POCSAG** (512 / 1200 /
-  2400) and **FLEX** (1600 / 3200 / 6400) pages on any receivable frequency,
-  newest first in an on-radio log. Receive only.
-- **Broadcast FM Radio (`Menu > FM radio`)** — 87.5–108 MHz on the built-in
-  BK1080 chip with seek & 9 station presets (mutes automatically when your FM
-  channel receives).
-- **Instant Replay (long `P2`)** — Replays the last **15 s** of received audio in
-  any mode, plus on-radio call history (`0`). Tuned alongside a 64 KB TETRA log
-  ring for generous PSRAM headroom even with all voice & TX modes enabled.
-- **Torch (`P1`)** — Top white LED on/off anytime, even with the screen asleep.
-- **3-Tab Browser Suite** — Flash firmware (`#flash`), edit & flash channel
-  lists visually (`#channels`), or connect in normal mode for live 160×128
-  screen mirror, speaker audio, virtual keypad, and call/APRS log (`#monitor`)
-  at **[ralfstingervip.github.io/Retevis-C62-Ultra62](https://ralfstingervip.github.io/Retevis-C62-Ultra62/)**.
-- **Settings Persistence & Custom Channel Lists** — Settings and active
-  frequency/mode auto-save after 5 s; build channel lists visually in the
-  Browser Channel Editor or with `scripts/chlist.py` (FM, DMR, P25
-  conv/trunked, YSF, D-STAR, TETRA, NXDN, M17).
+- DMR: Talker Alias, timeslot filter, colour code lock, talkgroup lockouts.
+- P25: follows trunked control channels, hunts other control channels, shows
+  encrypted calls and mutes them, talkgroup lockouts.
+- YSF: DG-ID filter and lock, callsigns on screen.
+- D-STAR: late entry, header and 20-character text, reflector quick-link.
+- TETRA: follows calls across carriers, roams between cells, saves calls to
+  flash, talkgroup filters, last SDS on screen.
 
-## Legal & Responsible Use
+### Full or No-Voice
 
-- **Transmitting requires an appropriate licence:** Operating a transmitter on
-  amateur, GMRS, commercial, or public-safety frequencies without the required
-  licence and station authorization is illegal in most jurisdictions. Verify
-  local band plans and emission rules before enabling TX on any channel.
-- **Receive-only modes:** TETRA (`T`) and trunked P25 sites (`P25_SITE`) are
-  strictly receive-only in firmware.
-- **Vocoder patents:** `ultra62-full.bin` includes software AMBE/IMBE vocoders
-  (`mbelib-neo`) for DMR, NXDN, P25, YSF, and D-STAR voice. If you require a
-  patent-free build, flash **`ultra62-novoice.bin`** (which retains FM, APRS,
-  M17 Codec2, TETRA OpenACELP, and digital metadata decode).
-- **Hardware limits:** The Retevis C62 is rated for **137–174 MHz** (VHF) and
-  **400–480 MHz** (UHF). Always keep a valid 50 Ω antenna or dummy load
-  attached before pressing PTT.
+There are two firmware files. They differ only in the voice codecs (vocoders)
+for DMR, NXDN, P25, YSF and D-STAR.
+
+| | `ultra62-full.bin` | `ultra62-novoice.bin` |
+|---|---|---|
+| FM, APRS, Pager, scanning, zones | Yes | Yes |
+| M17 voice (Codec2) | Yes | Yes |
+| TETRA voice (OpenACELP) | Yes | Yes |
+| DMR, NXDN, P25, YSF, D-STAR **voice** | Yes (AMBE / IMBE) | No, data and call info only |
+| DMR, NXDN, P25, YSF, D-STAR **transmit** | Yes | No |
+| Patent-free | No | Yes |
+
+### Scanning
+
+- Band scope: live spectrum and waterfall, from any mode (`Side key + 0`).
+- Range scan: scan any span with your own step, shows the CTCSS / DCS tone.
+- Zone scan: scan the channels of the current zone (`P2`).
+- Band scan in VFO mode (`P2`).
+- Dual watch: check a priority frequency while idle on FM.
+
+### APRS and Pager
+
+- APRS: decode 1200 baud packets, heard list, message inbox.
+- APRS transmit: position and status beacons, message replies, no PC needed.
+- Pager (receive only): POCSAG (512 / 1200 / 2400) and FLEX (1600 / 3200 /
+  6400).
+
+### PC tools
+
+- [Web Flasher](https://ralfstingervip.github.io/Retevis-C62-Ultra62/):
+  flash, back up, Channel Editor, Zones editor, Live Monitor (screen with PNG
+  screenshot, audio with WAV recording, keypad, settings, call and APRS log).
+- [C62 Programmer](https://github.com/ralfstingervip/Retevis-C62-Programmer):
+  Windows app for flashing, backup, settings, APRS to aprs.fi and APRS sent
+  from the PC, and a live remote view.
+- `scripts/c62_kiss.py`: APRS KISS-over-TCP bridge for YAAC, Xastir,
+  APRSIS32 or PinPoint.
+- `scripts/chlist.py`: build a channel list (`channels.bin`) from a text file.
+- `scripts/c62_log.py`: save the radio's live receive log.
+- On the radio, **Menu > Self test** checks the BK4819 and BK1080 chips,
+  PSRAM, DSP, audio, battery and channel list, and shows live RSSI / mic,
+  the keypad and BK4819 registers. It changes nothing.
 
 ---
 
-## Quick Start
+## Getting started
 
-### 1. Browser Suite (Easiest — No Install)
+1. Get a 2-pin Kenwood USB programming cable (the usual Baofeng / Retevis one).
+2. Open the [Web Flasher](https://ralfstingervip.github.io/Retevis-C62-Ultra62/#flash)
+   in Chrome or Edge.
+3. Put the radio in **burn mode**: radio off, cable in, hold the lower side
+   key (below PTT), switch on, wait 1 s, let go. The screen stays dark.
+4. Click **Back Up Radio (4 MB)** and keep the file safe. It holds your
+   radio's own calibration and is the only way back to the stock firmware.
+5. Enter burn mode again, pick **Full** or **No-Voice**, add
+   `dsp_firmware.bin` the first time, and flash. Never press PTT while
+   flashing.
+6. Switch on as normal and open **Menu > Self test**.
+7. Set your callsign and IDs in **Menu > Settings**, then load channels with
+   the [Channel Editor](https://ralfstingervip.github.io/Retevis-C62-Ultra62/#channels).
 
-Open **[ralfstingervip.github.io/Retevis-C62-Ultra62](https://ralfstingervip.github.io/Retevis-C62-Ultra62/)**
-in **Chrome** or **Edge**:
+More detail:
 
-1. Plug a 2-pin Kenwood USB programming cable into your computer.
-2. On the **[Flash Radio](https://ralfstingervip.github.io/Retevis-C62-Ultra62/#flash)** tab,
-   put the C62 into **burn mode**: radio **off**, plug the cable firmly in,
-   **hold the lower side key** (below PTT), turn the radio **on**, hold 1 s,
-   then release. The screen stays **dark**. *(Never press PTT while flashing.)*
-3. Click **Back Up Radio (4 MB)** first and save your 4 MB
-   `c62-backup-YYYY-MM-DD.bin` somewhere safe (it holds per-unit calibration at
-   `0x3B0000` and is the only way back to stock firmware; you can also take a
-   fast 64 KB calibration backup or settings backup).
-4. Re-enter burn mode, select **Ultra 62 Full** (`ultra62-full.bin`),
-   **No-Voice** (`ultra62-novoice.bin`), or a custom `.bin` — plus
-   `dsp_firmware.bin` on your first flash — and click **Connect & Flash Radio**
-   *(identical regions like DSP are automatically skipped via MD5)*.
-5. *(Optional)* Switch to the
-   **[Channel Editor](https://ralfstingervip.github.io/Retevis-C62-Ultra62/#channels)** tab
-   to build a multi-mode channel table (or import `.h` / `.bin` / CHIRP CSV /
-   RadioID CSV) and flash `channels.bin` (`0x2C0000`) in one click.
-6. Reboot normally and check **Menu > Self test** ([FIRST_FLASH.md](../scripts/c62/FIRST_FLASH.md)),
-   or open the **[Live Monitor](https://ralfstingervip.github.io/Retevis-C62-Ultra62/#monitor)**
-   tab to mirror the screen, listen to live audio, edit radio settings, and
-   control the radio!
-
-### 2. Command-Line Alternative (`cskburn`)
-
-Prefer the terminal or flashing a local Docker build? See
-**[FLASHING.md](../scripts/c62/FLASHING.md)** for macOS, Linux, and Windows steps. In brief
-(re-enter burn mode before each command):
-
-```bash
-# 1. Back up your radio's 4 MB flash first (once, per unit)
-cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v --read 0x0:0x400000:backup.bin
-
-# 2. Flash DSP firmware (first time) + Ultra 62 firmware
-cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v --verify-all \
-    0x100000 dsp_firmware.bin \
-    0x000000 ultra62-full.bin
-
-# 3. Optional: flash your custom channel list
-cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v --verify-all 0x2c0000 channels.bin
-```
+- [FLASHING.md](../scripts/c62/FLASHING.md): cables and drivers, `cskburn` on the command
+  line, what an update keeps, going back to stock, troubleshooting.
+- [FIRST_FLASH.md](../scripts/c62/FIRST_FLASH.md): a checklist to test each mode after the
+  first flash.
+- [CHANGELOG.md](../scripts/c62/CHANGELOG.md): what changed in each release.
+- [TETRA.md](../scripts/c62/TETRA.md): the full TETRA manual.
 
 ---
 
-## Button Quick Reference
+## Safe and legal use
+
+- You need a licence to transmit. Check your local band plan first.
+- TETRA and trunked P25 sites are receive only in the firmware.
+- Pager messages can be private by law. Only receive what you may.
+- The C62 is made for 137–174 MHz and 400–480 MHz.
+- Keep an antenna or dummy load on before pressing PTT.
+
+---
+
+## Keys
 
 | On the radio | Name here |
 |---|---|
-| Green key (top left) | **Enter** / **Green** (opens Menu) |
-| Red key (top right) | **ESC** / **Red** (back, cancel, VFO/Memory) |
-| Round rocker between them | **Up** / **Down** |
-| **P1** / **P2** | Torch / Zone scan (hold: Instant Replay) |
-| Side button below PTT | **Side key** (shortcut modifier) |
+| Green key (top left) | **Green** / Enter (opens the menu) |
+| Red key (top right) | **Red** / ESC (back, cancel, VFO / memory) |
+| Round rocker | **Up** / **Down** |
+| P1 / P2 | Torch / Zone scan (long P2: Instant Replay) |
+| Side button below PTT | **Side key** |
 
-### Main Screen (Any Mode)
+### Main screen
 
-| Button | Action |
+| Key | Action |
 |---|---|
-| **Green** (Enter) | Open **Menu** (`Channels`, `Zone`, `Channel edit`, `Dual watch`, `Band scope`, `Range scan`, `APRS`, `Pager`, `Settings`, `FM radio`, `Self test`, `Info`, `About`) |
-| **Red** (ESC) | Switch VFO / Memory mode (FM; long **Red** in T mode) · Skip active call in DMR / P25 / YSF / D-STAR / NXDN |
-| **Up** / **Down** | VFO: step frequency · Memory: previous / next channel in the same mode |
-| **1–9** | VFO: direct frequency entry (7 digits, or **Enter** early) · Memory: type channel number |
-| Long **1–9** | Same as **Side key + number** without holding the side key (long **9** also unlocks keypad) |
-| **0** | Call history / recent calls (`FM`, `M17`, `D`, `N`, `P`, `Y`, `S`) · Calls list (`T`) |
-| Long **0** | Scan, as **P2** · T: best-signal cell search |
-| Long **\*** | FM: **Fast Copy** frequency + CTCSS/DCS from a nearby radio |
-| **P1** | **Torch** LED on / off (any screen, even asleep) |
-| **P2** | Memory: **scan the current zone** · VFO: scan the band · press again to stop |
-| Long **P2** | **Instant Replay** of the last transmission (press again for older; **Red** stops) |
+| **Green** | Open the menu |
+| **Red** | FM: VFO / memory (long **Red** in TETRA). Digital: skip the call |
+| **Up** / **Down** | VFO: step the frequency. Memory: next channel in this mode |
+| **1–9** | VFO: type a frequency (7 digits, or **Green** early). Memory: type a channel number |
+| Long **1–9** | Same as **Side key + number** (long **9** also unlocks the keypad) |
+| **0** | Call history or recent calls (TETRA: calls list) |
+| Long **0** | Scan, as **P2** (TETRA: best-signal cell search) |
+| Long **\*** | FM: Fast Copy |
+| **P1** | Torch on / off |
+| **P2** | Memory: scan the current zone. VFO: scan the band. Again to stop |
+| Long **P2** | Instant Replay (again for older; **Red** stops) |
 
-### Shortcuts (`Side key + number`)
+P1 and P2 (short and long) can be changed in **Menu > Settings > Radio**:
+Torch, Monitor, Replay, Scan, Power, Mode, Scope, Lock, Dual watch or None.
 
-Hold **Side key** and press a number (or long-press **Side key** alone to latch
-shortcut mode; press again to unlatch):
+### Side key shortcuts
+
+Hold **Side key** and press a key. A long press on **Side key** alone latches
+it; press it again to unlatch.
 
 | Side key + | Action |
 |---|---|
-| **5** | Cycle mode: **FM → M17 → T (TETRA) → D (DMR) → N (NXDN) → P (P25) → Y (YSF) → S (D-STAR)** |
-| **1 / 2 / 3** | FM: CTCSS mode / tone down / tone up |
-| **4** | FM: bandwidth 12.5 / 25 kHz |
-| **6** | Transmit power (1 / 2.5 / 5 W) |
-| **7 / 8** | Display brightness down / up |
-| **9** | Lock / unlock keypad |
-| **0** | Open **Band Scope** from **any mode** (auto-restores previous mode on exit) |
+| **5** | Mode picker: FM, M17, T, D, N, P, Y, S (press 1–8, or Up / Down and Green) |
+| **1 / 2 / 3** | FM: tone mode / tone down / tone up |
+| **4** | FM: 12.5 / 25 kHz. DMR: timeslot |
+| **6** | Power (1 / 2.5 / 5 W) |
+| **7 / 8** | Brightness down / up |
+| **9** | Lock / unlock the keypad |
+| **0** | Band scope (from any mode) |
+| **\*** | Monitor (open squelch) on / off |
+| **#** | FM split channel: Reverse on / off |
 
-### Digital Mode Keys
+### Digital mode keys
 
-| Mode | `#` | `*` | `Red` (ESC) | `0` |
+| Mode | `#` | `*` | **Red** | `0` |
 |---|---|---|---|---|
-| **P25 (`P`)** | Hold / release active Talkgroup | Lock / unlock active NAC | Skip current call | Recent calls |
-| **YSF (`Y`)** | — | Lock / unlock active DG-ID | Skip current call | Recent calls |
-| **D-STAR (`S`)** | — | — | Skip current call | Recent calls |
-| **DMR (`D`)** | Timeslot filter (Both / TS1 / TS2) | Lock / unlock Colour Code | Skip current call | Call history |
-| **TETRA (`T`)** | Short: next TG filter · Long: hold TG | Short: prev TG filter · Long: toggle signal figures | Short: skip current call · Long: VFO/Mem | Short: calls list · Long: best-signal cell search |
-| **NXDN (`N`)** | — | — | Skip current call | Call history |
+| P25 (`P`) | Hold / release the talkgroup | Lock / unlock the NAC | Skip call | Recent calls |
+| YSF (`Y`) | — | Lock / unlock the DG-ID | Skip call | Recent calls |
+| D-STAR (`S`) | — | — | Skip call | Recent calls |
+| DMR (`D`) | Timeslot filter (both / TS1 / TS2) | Lock / unlock the colour code | Skip call | Call history |
+| NXDN (`N`) | — | — | Skip call | Call history |
+| TETRA (`T`) | Next TG filter (long: hold TG) | Previous TG filter (long: signal figures) | Skip call (long: VFO / memory) | Calls list (long: cell search) |
 
 ---
 
-## Mode & Feature Guides
+## Menu
 
-### Channel Zones & On-Radio Channel Editor (`Menu > Channel edit`)
+The menu, in order: **Channels, Zone, Channel edit, Dual watch, Band scope,
+Range scan, APRS, Pager, Settings, FM radio, Self test, Info, About**. In the
+menu, a number key jumps to that entry (`Menu`, `2` is Zone).
 
-- **20 zones of 100 channels** (2000 in all), each zone with a name of up to
-  15 characters (`Zone 1` … `Zone 20` until named). Memory mode shows the
-  channel list's channels first, then the used channels of the **current
-  zone**. The top bar shows the zone's name in memory mode (FM, M17, DMR and
-  D-STAR screens).
-- **Menu > Zone** (`Menu`, `2`): the 20 zones with their channel count, `*`
-  on the current one. **Green** makes the zone current and opens memory mode on
-  its first channel.
+### Zone and Channel edit
+
+- 20 zones of 100 channels. A zone name has up to 15 characters (`Zone 1` …
+  `Zone 20` until named).
+- Memory mode shows the channel list first, then the used channels of the
+  current zone. The zone name shows on the top bar (FM, M17, DMR, D-STAR).
+- **Menu > Zone** lists the zones with their channel count (`*` marks the
+  current one). **Green** makes a zone current and opens its first channel.
 - **Menu > Channel edit**: pick a zone, then **Channels** (its 100 slots),
-  **Rename** (keypad text entry, as for channel names) or **Use this zone**.
-  In the slots, `1–100` jumps to a slot, `#` to the next empty one, `*` to
-  the next used one; **Green** on a slot: **Edit fields**, **Save VFO here**,
-  **Go to channel** (makes its zone current), **Delete slot**. Slots show as
-  `Z2-15` (zone 2, slot 15).
-- Supports all **8 modes** (FM, DMR, P25, YSF, D-STAR, TETRA, NXDN, M17) with
-  per-channel settings: **Name**, **Mode**, **RX/TX frequency**, **Bandwidth**,
-  **Power**, **RX-Only**, **CTCSS/DCS tones**, **DMR CC/Slot**, **P25 NAC**,
-  **YSF DG-ID**, and **M17 CAN**.
-- **Fast Copy** `#` saves to the first free slot of the current zone.
-- **Zone scan (`P2`)**: in memory mode, scans the used channels of the
-  current zone (at least 2), of the channel's mode or all modes. Up / Down
-  turn it, **Green** while paused stays there, any other key stops it back on
-  the channel it started from. **Menu > Settings > Scan**: **Resume** (Carrier,
-  Time 2 / 5 / 10 / 15 / 30 s, Stop), **Speed** (Fast, Normal, Slow: how long
-  each channel is listened to) and **Modes**.
-- The zones are kept on the radio at `0x380000` (192 KiB) and read / written
-  by the PC Programmer and the website in burn mode. At the first start, the
-  old memory channels `M1–M100` become **Zone 1** and `M101–M200` **Zone 2**.
+  **Rename** or **Use this zone**. **Edit VFO** edits the VFO's own settings.
+- In the slots: type `1–100` to jump, `#` for the next empty slot, `*` for the
+  next used one. **Green** on a slot: **Edit fields**, **Save VFO here**,
+  **Go to channel**, **Delete slot**. Slots show as `Z2-15` (zone 2, slot 15).
+- Fields: Name, Mode, RX / TX frequency, Bandwidth, Power, RX only, CTCSS /
+  DCS, DMR CC / Slot / TG / Call, P25 NAC / TX TG, YSF DG-ID, NXDN RAN / TG,
+  M17 CAN.
+- Fast Copy `#` saves to the first free slot of the current zone.
+- **Zone scan (P2)** needs at least 2 used channels. Up / Down turn it,
+  **Green** while paused stays there, any other key stops it back where it
+  started. **Menu > Settings > Scan**: **Resume** (Carrier, Time 2 / 5 / 10 /
+  15 / 30 s, Stop), **Speed** (Fast, Normal, Slow) and **Modes** (this mode or
+  all).
+- Zones are stored at `0x380000` (192 KiB). The PC Programmer and the website
+  read and write them in burn mode. On the first start of v2.4, the old
+  `M1–M100` become Zone 1 and `M101–M200` Zone 2.
 
-### Dual-Watch (`Menu > Dual watch`) & Range Scanner (`Menu > Range scan`)
+### Settings or channel?
 
-- **Dual-Watch / Priority Channel:** Set a priority watch frequency and toggle
-  **On/Off** in `Menu > Dual watch`. While idle on FM, the radio periodically
-  checks the priority channel and holds on activity (`DW` / `DW RX` status
-  badge).
-- **Custom Range Scanner:** Set **Lower freq**, **Upper freq**, and **Step**,
-  then pick **Start**. Scans continuously with live **CTCSS / DCS tone
-  readout** via the BK4819; press `Up`/`Down` to skip and **Green** (`Enter`)
-  to tune the VFO to the active signal.
+Your identity (callsign, Radio / Unit ID) and radio-wide behaviour live in
+**Settings**. Routing (talkgroup, colour code, timeslot, RAN, NAC, DG-ID, M17
+CAN) belongs to the channel. In VFO mode the VFO is its own channel: change it
+with the main-screen keys or **Menu > Channel edit > Edit VFO**. An empty
+channel field means the built-in default (TG default; CC, RAN, NAC, DG-ID
+Any), never a value from Settings.
 
-### Band Scope (`Menu > Band scope` or `Side key + 0`)
+### Dual watch
 
-- Works from **any operating mode** — starting it from P25, YSF, D-STAR, DMR,
-  TETRA, NXDN, or M17 automatically switches to FM for the sweep and restores
-  your previous mode cleanly on exit.
-- Set **Center**, **Bandwidth** (`200 kHz` to `20 MHz`), and **Step** (`1` to
-  `100 kHz`), then choose **Start**.
-- **Keys in scope:** `Up` / `Down` move the yellow listen cursor; `*` / `#`
-  zoom in/out; **Green** tunes the VFO to the cursor; **Red** exits.
-- **Cursor audio:** Because the C62 noise floor sits around `-101` to `-104 dBm`,
-  squelch levels `0–6` show `SQx MUTE` (continuous silent sweep), while squelch
-  `7+` (`-97 dBm` and up) unmutes live audio at the cursor with a green `RX`
-  badge.
+Set a priority frequency and switch it on in **Menu > Dual watch**. While idle
+on FM, the radio checks it now and then and stays on it when it is busy
+(`DW` / `DW RX` on screen).
 
-### APRS (`Menu > APRS` & `scripts/c62_kiss.py`)
+### Range scan
 
-- Built-in 1200 baud Bell 202 AFSK / AX.25 modem (**24 kHz** software
-  demodulator + flat-path TX calibrated to `±3.0 kHz` peak deviation).
-- Choose a regional **Preset** (Australia `145.175`, N. America `144.390`,
-  Europe `144.800`, New Zealand `144.575`, China `144.640`, Japan `144.660`,
-  Brazil `145.570`, Argentina `144.930`, Philippines `144.740`, ISS `145.825`,
-  UHF R1 `432.500`) or enter any **Custom** frequency, then select **Start**.
-- **Standalone On-Radio Position & Status Beacons:** Configure **SSID**,
-  **Position** (`Lat`/`Lon`), **Symbol**, **Path** (`WIDE1-1`,
-  `WIDE1-1,WIDE2-1`, `WIDE2-1`, `ARISS`, Direct), **Comment** / **Message**
-  (6 canned messages), and **Auto Bcn** (`Off / 1 / 5 / 10 / 15 min`) in
-  `Menu > APRS` (or live over PC Link in the Browser Live Monitor), or press
-  **`#`** on the APRS monitor screen to transmit a beacon immediately — no PC
-  needed.
-- **On-radio UI & Message Inbox:** Live heard list (callsign, age, packet type)
-  + live AF level (`AF rms% pk peak%`) + **Inbox** for addressed APRS text
-  messages; press **Green** on any station to inspect decoded position, Mic-E,
-  status, or message details *(raw APRS telemetry frames are not decoded on
-  radio)*.
-- **PC KISS-over-TCP Bridge:** Connect YAAC, Xastir, APRSIS32, or PinPoint over
-  the programming cable (`c62_kiss.py` automatically starts APRS mode on the
-  radio via `@A 1`; pass `--no-autostart` to disable):
+Set **Lower freq**, **Upper freq** and **Step**, then **Start**. It shows the
+CTCSS / DCS tone of what it finds. Up / Down skip, **Green** tunes the VFO to
+the signal.
+
+### Band scope
+
+- Works from any mode: it switches to FM for the sweep and goes back to your
+  mode on exit.
+- Set **Center**, **Bandwidth** (200 kHz to 20 MHz) and **Step** (1 to
+  100 kHz), then **Start**.
+- 80-bar spectrum and a 16-colour waterfall. Up / Down move the listen
+  cursor, `*` / `#` zoom, **Green** tunes the VFO to the cursor, **Red** exits.
+- Cursor audio follows squelch. The C62 noise floor is about -101 to
+  -104 dBm, so squelch 0–6 stays silent (`SQx MUTE`) and squelch 7 and up
+  (-97 dBm or more) plays the cursor's audio (green `RX`).
+
+### APRS
+
+- 1200 baud AFSK / AX.25, receive and transmit (TX at ±3.0 kHz deviation).
+- Pick a **Preset** or type a **Custom** frequency, then **Start**. Presets:
+  Australia 145.175, N. America 144.390, Europe 144.800, New Zealand 144.575,
+  China 144.640, Japan 144.660, Brazil 145.570, Argentina 144.930, Philippines
+  144.740, ISS 145.825, UHF R1 432.500.
+- Beacons without a PC: set **SSID**, **Position** (lat / lon), **Symbol**,
+  **Path** (`WIDE1-1`, `WIDE1-1,WIDE2-1`, `WIDE2-1`, `ARISS`, Direct),
+  **Comment**, **Message** (6 canned) and **Auto Bcn** (Off / 1 / 5 / 10 /
+  15 min). Press `#` on the APRS screen to send a beacon now. These can also
+  be set from the Live Monitor.
+- The screen shows the heard list (callsign, age, type), the AF level and an
+  **Inbox** for messages to you. **Green** on a station shows its position,
+  Mic-E, status or message. Telemetry frames are not decoded on the radio.
+- PC bridge for YAAC, Xastir, APRSIS32 or PinPoint. It starts APRS on the
+  radio by itself (`--no-autostart` to stop that):
 
   ```bash
   pip install -r Retevis-C62-Ultra62/scripts/requirements.txt
   python3 Retevis-C62-Ultra62/scripts/c62_kiss.py --port /dev/ttyUSB0            # KISS-TCP on localhost:8001
   python3 Retevis-C62-Ultra62/scripts/c62_kiss.py --port /dev/ttyUSB0 --monitor  # live TNC2 monitor
+  python3 Retevis-C62-Ultra62/scripts/c62_kiss.py --port /dev/ttyUSB0 --send-test N0CALL "C62 test"  # send one test frame
   ```
 
-  TX uses CSMA (squelch-gated, 100 ms slots) and is restricted to amateur VHF/UHF
-  bands (`144–148 MHz` and `420–450 MHz`).
+- TX waits for a clear channel (100 ms slots) and only works on 144–148 MHz
+  and 420–450 MHz.
 
-### Pager (`Menu > Pager`)
+### Pager
 
-- **Receive only** decoder for **POCSAG** (512, 1200, 2400 baud) and **FLEX**
-  (1600, 3200, 6400 bit/s). PTT does nothing while the pager runs.
-- **Protocol** (FLEX / POCSAG), **Speed** (**Auto**, or a fixed rate; kept per
-  protocol) and **Freq** (any receivable frequency, typed like the VFO;
-  default `148.8125 MHz`) are saved with the settings. **Start** opens the log.
-- **Log:** a header (protocol, speed, frequency, message count, AF peak %),
-  then the messages newest first in the small font: age, RIC / capcode, type
-  (`T` tone, `N` numeric, `A` alphanumeric, `B` binary) and bit rate, then the
-  text. **Up** / **Down** scroll, **Red** stops and goes back to the menu.
-  The last **32 messages** stay in RAM until the radio is switched off.
-- **Status:** not yet tested on the radio. The decoders agree with
-  multimon-ng on generated POCSAG (all 3 speeds) and FLEX (1600 / 3200 / 6400)
-  signals; FLEX 1600 also on an off-air recording made with a HackRF.
-- Only receive pages you are allowed to: in many countries the content of
-  pager messages is private by law.
-
-### D-STAR DV (`S` mode)
-
-- **4800 baud GMSK RX:** Decodes D-STAR DV voice (`AMBE 3600×2400` in
-  `ultra62-full.bin`) with **late-entry Data Sync** plus **slow-data header and
-  20-character message recovery** when tuning in mid-transmission.
-- **Keys:** Press **`0`** for recent calls and **Red** (`ESC`) to skip the
-  current call.
-- **D-STAR DV TX & Pi-Star Hotspot Setup** (`ultra62-full.bin` /
-  `-DC62_DSTAR_TX=ON`): Configure **UR**, **RPT1**, **RPT2**, **Reflector
-  quick-link** (`REF`/`XRF`/`DCS` + number + module), and **Power** in
-  **Menu > Settings > D-STAR**, then key PTT on VFO or a `DSTAR_CHANNEL`
-  without `RX_ONLY`.
-  - **Simplex:** leave `RPT1` and `RPT2` empty (direct) and set `UR` to `CQCQCQ`.
-  - **Pi-Star / MMDVM hotspot (70 cm):** set `RPT1` to your hotspot callsign
-    padded to 7 chars + module `B` (e.g. `N0CALL B`), `RPT2` to your hotspot
-    callsign + `G` (e.g. `N0CALL G`), and `UR` to `CQCQCQ` (or `REF001CL` to
-    link / `       U` to unlink).
-  - `RPT1`/`RPT2` are the VFO's routing. A memory channel ignores them and
-    takes `RPT1` from its name (e.g. `DG1 B`), or goes direct.
-
-### P25 Phase 1 (`P` mode)
-
-- **Conventional & Trunked RX:** Full TIA-102.BAAA/BABA/AABB stack with
-  4800 baud C4FM demodulator, BCH/Golay/RS/Viterbi FEC, IMBE 7200×4400 voice
-  decoding (`ultra62-full.bin`), and automatic encryption detection & mute.
-- **Trunked control-channel following:** Tune any P25 Phase 1 control channel
-  (or a `P25_SITE` channel list entry with multiple CCs). Displays WACN / SYS /
-  RFSS / SITE and rolling CC quality `%`, automatically follows clear voice
-  grants to traffic channels, skips encrypted grants without ping-ponging,
-  supports **16-entry RAM talkgroup lockouts**, **Monitor-All**, patch
-  supergroups, and multi-system `P25_TG(..., SYS(sysId))` aliases, and hunts
-  alternate CCs if the primary CC fades.
-- **Conventional P25 TX** (`ultra62-full.bin` / `-DC62_P25_TX=ON`): Set the
-  **NAC** (hex; unset sends `293`) and **TX TG** per channel in the channel
-  editor (`Edit VFO` for the VFO); **Radio ID** in **Menu > Settings > P25**.
-  Repeater splits work via `P25_CHANNEL("Rpt", rx_hz, TX(tx_hz), nac, TG(tg), TX)`.
-  Trunked sites remain RX-only for safety.
-
-### Yaesu System Fusion / YSF (`Y` mode)
-
-- **C4FM RX:** Decodes both **DN** (`DT=2`, AMBE+2) and **VW** (`DT=3`, IMBE
-  7200×4400) frames, displays source/destination callsigns and DG-ID, filters by
-  DG-ID (`*`, or per channel in the channel editor), and logs recent calls
-  (`0`).
-- **YSF DN TX & Pi-Star DGIdGateway** (`ultra62-full.bin` / `-DC62_YSF_TX=ON`):
-  Set **TX DG-ID** (`00–99`) per channel in the channel editor, and
-  **Callsign** and **Radio ID** in **Menu > Settings > YSF**. For **Pi-Star
-  DGIdGateway**, set `TX DG-ID` to the room's configured DG-ID (or `00` for
-  static room) and mark your `YSF_CHANNEL` with `TX` (supporting simplex or
-  repeater splits).
-
-### DMR (`D` mode)
-
-- Receives DMR repeaters and simplex stations with talkgroup/unit aliases
-  (`DMR_ID` with optional `DMR_PRIVATE`, `DMR_BLOCK`, `DMR_PRIO(n)`),
-  **Talker Alias** decode, timeslot filter (`#`), colour code lock (`*`),
-  on-radio TG lockouts, call history (`0`), and AMBE+2 voice
-  (`ultra62-full.bin`).
-- **Simplex DMO TX** (`ultra62-full.bin` / `-DC62_DMR_TX=ON`): Designed for
-  direct simplex QSOs and **simplex DMO hotspots** (Pi-Star / MMDVM simplex
-  boards — full two-slot TDMA repeater timing synchronization is not
-  implemented). Set **TX TG**, **Call** (Group/Private), **CC** and **Slot**
-  per channel in the channel editor (`Edit VFO` for the VFO, or `DMR_CHANNEL`
-  in the channel list); **Radio ID** and **Admit** stay in
-  **Menu > Settings > DMR**.
-
-### TETRA (`T` mode) & NXDN48 (`N` mode)
-
-- **TETRA (`T`):** Receives TMO downlinks and DMO bursts in the **400–480 MHz**
-  C62 UHF range with **OpenACELP** clear speech (patent-free, included in all
-  builds), multi-carrier call following, automatic cell roaming, flash-saved
-  calls (`0`), on-radio Ignore/Save talkgroups, the last SDS on the main
-  screen, and a 64 KB PSRAM receive log.
-  **See [TETRA.md](../scripts/c62/TETRA.md) for the full TETRA manual.**
-- **NXDN48 (`N`):** Receives conventional and NEXEDGE Type-C trunked networks
-  with RAN filtering, per-channel RAN/TG/LCN, and talkgroup aliases
-  (`NXDN_ID`), plus **NXDN48 conventional TX** enabled in `ultra62-full.bin`
-  (`-DC62_NXDN_TX=ON`; RAN and TX TG per channel in the channel editor,
-  Unit ID and Admit in **Settings > NXDN**).
-- **Settings vs channel (all digital modes):** identity (callsign, Radio/Unit
-  ID) and radio-wide behaviour stay in **Settings**; routing (talkgroup, colour
-  code, timeslot, RAN, NAC, DG-ID, M17 CAN) belongs to the channel. In VFO mode
-  the VFO is its own channel: change it with the main-screen keys or
-  **Menu > Channel edit > Edit VFO**. An unset channel field means the built-in default
-  (TG default, CC/RAN/NAC/DG-ID Any), never a value from Settings.
-
-### Host Tools & Live Monitor
-
-| Tool | Purpose | Install / Run |
-|---|---|---|
-| **[Browser Suite](https://ralfstingervip.github.io/Retevis-C62-Ultra62/)** | Flash firmware, edit/read/flash channel lists, live screen/audio/settings monitor | Desktop Chrome or Edge (zero install) |
-| **[C62 Programmer](https://github.com/ralfstingervip/Retevis-C62-Programmer)** | Windows desktop app: flash & backup, radio settings, APRS (aprs.fi gating + TX from the PC), live remote view with keypad | Rust: `cargo run --release` |
-| **`scripts/chlist.py`** | Compile `.h` channel lists into `channels.bin` (`0x2C0000`) or inspect with `--show` | Python 3 stdlib only (no extra packages) |
-| **`scripts/c62_kiss.py`** | APRS KISS-over-TCP bridge (`localhost:8001`) + TNC2 monitor + `--send-test` | `pip install -r scripts/requirements.txt` |
-| **`scripts/c62_log.py`** | Live timestamped serial receive log capture (115200 baud) | `pip install -r scripts/requirements.txt` |
-
-- **Self Test (`Menu > Self test`):** Read-only diagnostics for BK4819 radio
-  chip, BK1080 FM chip, PSRAM, DSP, Audio, Battery, Channel List, Live RSSI /
-  Mic, Keypad matrix, and live BK4819 registers.
+- Receive only. PTT does nothing while the pager runs.
+- **Protocol** (FLEX / POCSAG), **Speed** (Auto or a fixed rate, kept per
+  protocol) and **Freq** (any frequency the radio receives; default
+  148.8125 MHz) are saved. **Start** opens the log.
+- The log shows protocol, speed, frequency, message count and AF peak, then
+  the messages newest first: age, RIC / capcode, type (`T` tone, `N` numeric,
+  `A` alphanumeric, `B` binary), bit rate and text. Up / Down scroll, **Red**
+  stops. The last 32 messages stay until power off.
+- Not yet tested on the radio. The decoders match multimon-ng on generated
+  POCSAG and FLEX signals, and FLEX 1600 on an off-air HackRF recording.
 
 ---
 
-## Prebuilt Firmware
+## Digital mode notes
 
-Ready-to-flash binaries are hosted on the
-**[Browser Suite](https://ralfstingervip.github.io/Retevis-C62-Ultra62/#flash)** and
-**[GitHub Releases](https://github.com/ralfstingervip/Retevis-C62-Ultra62/releases)**:
+### D-STAR (`S`)
 
-| Image | Voice Codecs & Digital TX | Best For |
-|---|---|---|
-| **`ultra62-full.bin`** | **Full Voice + TX:** OpenACELP (TETRA), Codec2 (M17), plus `mbelib-neo` AMBE+2, AMBE 3600×2400 & IMBE RX/TX for **P25, YSF, D-STAR, DMR & NXDN** | Full v2.4 experience: FM, APRS (+ beacons & inbox), Pager RX (POCSAG / FLEX), D-STAR RX/TX, P25 conv/trunked + TX, YSF DN/VW + TX, DMR RX/TX, NXDN RX/TX, TETRA, M17, Band Scope, Dual-Watch, Range Scan, Channel Zones + Zone Scan & Channel Editor |
-| **`ultra62-novoice.bin`** | **Patent-Free / No-Voice:** FM, Band Scope, Dual-Watch, Range Scan, Channel Zones + Zone Scan, Channel Editor, APRS, Pager RX (POCSAG / FLEX), M17, TETRA clear speech (OpenACELP), plus metadata/trunking/header decode for P25, YSF, D-STAR, DMR & NXDN (omits AMBE / IMBE) | Regions or uses requiring patent-free builds without AMBE / IMBE |
-| **`dsp_firmware.bin`** | Required CSK6 DSP image (flash once at `0x100000`) | First-time installation |
+- 4800 baud GMSK. Late entry: header and 20-character text are recovered when
+  you tune in mid-call. AMBE voice in the Full build.
+- Transmit (Full build): set **UR**, **RPT1**, **RPT2**, **Reflector**
+  (`REF` / `XRF` / `DCS` + number + module) and **Power** in
+  **Menu > Settings > D-STAR**, then press PTT on the VFO or a D-STAR channel
+  that is not RX only.
+- Simplex: leave RPT1 and RPT2 empty, UR = `CQCQCQ`.
+- Pi-Star / MMDVM hotspot (70 cm): RPT1 = hotspot callsign padded to 7
+  characters + `B` (e.g. `N0CALL B`), RPT2 = callsign + `G` (`N0CALL G`),
+  UR = `CQCQCQ` (or `REF001CL` to link, `       U` to unlink).
+- RPT1 / RPT2 in Settings apply to the VFO only. A memory channel takes RPT1
+  from its name (e.g. `DG1 B`) or goes direct.
 
-Every push to GitHub also runs the **Build C62** GitHub Actions workflow
-(producing `super62.bin` + `dsp_firmware.bin` with default patent-free CMake
-options).
+### P25 Phase 1 (`P`)
+
+- 4800 baud C4FM, IMBE voice in the Full build. Encrypted calls are detected
+  and muted.
+- Trunked: tune a control channel, or a `P25_SITE` entry with several. Shows
+  WACN / SYS / RFSS / SITE and control-channel quality, follows clear voice
+  grants, skips encrypted ones, hunts other control channels if the main one
+  fades. 16 talkgroup lockouts in RAM, Monitor-All, patch supergroups, and
+  talkgroup names per system (`SYS(sysId)`).
+- Transmit, conventional only (Full build): set **NAC** (hex; empty sends
+  `293`) and **TX TG** per channel; **Radio ID** in **Menu > Settings > P25**.
+  Repeater split: `P25_CHANNEL("Rpt", rx_hz, TX(tx_hz), nac, TG(tg), TX)`.
+  Trunked sites stay receive only.
+
+### Yaesu System Fusion (`Y`)
+
+- Decodes DN (AMBE+2) and VW (IMBE) frames. Shows callsigns and DG-ID. Filter
+  by DG-ID with `*` or per channel.
+- Transmit DN (Full build): **TX DG-ID** (00–99) per channel, **Callsign** and
+  **Radio ID** in **Menu > Settings > YSF**. For Pi-Star DGIdGateway, set TX
+  DG-ID to the room's DG-ID (or `00` for a static room) and mark the channel
+  `TX`. Simplex and repeater splits both work.
+
+### DMR (`D`)
+
+- Repeaters and simplex, AMBE+2 voice in the Full build. Contact names with
+  `DMR_ID` (optional `DMR_PRIVATE`, `DMR_BLOCK`, `DMR_PRIO(n)`).
+- Transmit is simplex DMO only (Full build): direct QSOs and simplex hotspots
+  (Pi-Star / MMDVM). Repeater (two-slot TDMA) timing is not done. Set **TX
+  TG**, **Call** (group / private), **CC** and **Slot** per channel; **Radio
+  ID** and **Admit** in **Menu > Settings > DMR**.
+
+### NXDN48 (`N`)
+
+- Conventional and NEXEDGE Type-C trunked, RAN filter, talkgroup names
+  (`NXDN_ID`).
+- Transmit, conventional (Full build): RAN and TX TG per channel, Unit ID and
+  Admit in **Settings > NXDN**.
+
+### TETRA (`T`)
+
+- TMO downlink and DMO on 400–480 MHz, OpenACELP clear speech in every build.
+- Saved calls (`0`), Ignore / Save talkgroups on the radio, last SDS on the
+  main screen, 64 KB receive log.
+- See [TETRA.md](../scripts/c62/TETRA.md) for everything else.
 
 ---
 
-## Custom Channel Lists
+## Custom channel lists
 
-Channel lists live in their own flash partition (`0x2C0000`, up to 64 KB) so
-you can update channels and talkgroup aliases without reflashing the firmware.
+The channel list has its own flash area (`0x2C0000`, up to 64 KB), so you can
+change channels and talkgroup names without reflashing the firmware.
 
-- **Easiest way:** Use the visual
-  **[Browser Channel Editor](https://ralfstingervip.github.io/Retevis-C62-Ultra62/#channels)**
-  to edit FM, DMR, P25 (Conv & Trunked Sites), YSF, D-STAR, TETRA, NXDN, and
-  M17 channels + talkgroup aliases, import/export `.h` or `.bin`, and flash
-  `channels.bin` (`0x2C0000`) in one click.
-- **Text / CLI way:** Start from [`channels/example.h`](../scripts/c62/channels/example.h) (or
-  [`channels/ttc_tetra.h`](../scripts/c62/channels/ttc_tetra.h) for a full TETRA example):
+- **Easiest:** the [Channel Editor](https://ralfstingervip.github.io/Retevis-C62-Ultra62/#channels)
+  edits all 8 modes and talkgroup names, imports `.h`, `.bin`, CHIRP CSV or
+  RadioID CSV, and flashes `channels.bin` in one click.
+- **Text file:** start from [`channels/example.h`](../scripts/c62/channels/example.h),
+  [`channels/gmrs_example.h`](../scripts/c62/channels/gmrs_example.h) or
+  [`channels/ttc_tetra.h`](../scripts/c62/channels/ttc_tetra.h) (a full TETRA example):
 
 ```c
 // FM (name, rx_hz, tx_hz [0 = RX only], bw_hz [12500/25000], rx_tone, tx_tone)
@@ -523,24 +435,22 @@ NXDN_CHANNEL("NXDN TX",  433500000, 1, 100, TX)
 NXDN_ID(100, "Dispatch")
 ```
 
-Compile and inspect with Python 3 (no extra packages needed):
+Build and check it with Python 3 (no extra packages):
 
 ```bash
 python3 Retevis-C62-Ultra62/scripts/chlist.py my_channels.h -o channels.bin
 python3 Retevis-C62-Ultra62/scripts/chlist.py --show channels.bin
 ```
 
-Then flash `channels.bin` at `0x2C0000` via the
-**[Channel Editor](https://ralfstingervip.github.io/Retevis-C62-Ultra62/#channels)**,
-**[Flash Radio](https://ralfstingervip.github.io/Retevis-C62-Ultra62/#flash)** tab, or
-`cskburn`.
+Then flash `channels.bin` at `0x2C0000` with the Web Flasher or `cskburn`
+([FLASHING.md](../scripts/c62/FLASHING.md)).
 
 ---
 
 ## Build with Docker
 
-You only need Docker and git (on Windows, run inside WSL2). The container
-bundles Zephyr SDK 0.16.8, `west`, CMake, Ninja, and Meson.
+You need Docker and git (on Windows, inside WSL2). The image holds Zephyr SDK
+0.16.8, `west`, CMake, Ninja and Meson.
 
 ```bash
 mkdir c62-ws && cd c62-ws
@@ -563,17 +473,20 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
     -DC62_DSTAR_VOICE=ON -DC62_DSTAR_TX=ON
 ```
 
-Outputs are written to `Retevis-C62-Ultra62/build_c62/zephyr/`:
+The files land in `Retevis-C62-Ultra62/build_c62/zephyr/`:
 
 | File | Flash at |
 |---|---|
-| `Retevis-C62-Ultra62/build_c62/zephyr/zephyr.bin` | `0x000000` |
-| `Retevis-C62-Ultra62/build_c62/zephyr/dsp_firmware.bin` | `0x100000` |
-| `Retevis-C62-Ultra62/build_c62/zephyr/channels.bin` *(when `-DC62_CHANNELS=` is set)* | `0x2c0000` |
+| `zephyr.bin` | `0x000000` |
+| `dsp_firmware.bin` | `0x100000` |
+| `channels.bin` (when `-DC62_CHANNELS=` is set) | `0x2c0000` |
 
-### CMake Build Options
+Every push to GitHub also runs the **Build C62** workflow, which makes
+`super62.bin` and `dsp_firmware.bin` with the default (patent-free) options.
 
-CMake caches options in `build_c62`. Pass an option again to change it, or
+### CMake options
+
+CMake keeps options in `build_c62`. Pass an option again to change it, or
 delete `Retevis-C62-Ultra62/build_c62` for a clean build.
 
 | Option | Default | Effect |
@@ -614,23 +527,22 @@ delete `Retevis-C62-Ultra62/build_c62` for a clean build.
 
 ---
 
-## Credits & License
+## Credits and licence
 
-Ultra 62 is licensed under **GPL-3.0-or-later** and stands on the shoulders of
-an incredible open-source radio community:
+Ultra 62 is licensed under **GPL-3.0-or-later**.
 
-- **RSV ([ralfstingervip](https://github.com/ralfstingervip/Retevis-C62-Ultra62))** — Ultra
-  62 firmware, D-STAR DV RX/TX, P25 Phase 1 conventional/trunked RX & TX, YSF
-  DN/VW RX & DN TX, APRS AFSK/AX.25 + standalone beacons & KISS-TCP bridge,
-  Band Scope upgrades, Dual-Watch, Custom Range Scanner, On-Radio Channel
-  Editor, and the 3-tab Browser Suite (Flasher, Channel Editor, Live Monitor).
-- **Jackson Zhou ([jkzh0u / Super62](https://github.com/jkzh0u/Super62))** —
-  Super62 C62 firmware, TETRA receiver/following/roaming, DMR/NXDN stack, FM
-  UX, instant replay, channel lists, and browser console.
-- **Wojciech Kaczmarski ([SP5WWP](https://github.com/sp5wwp))** — Retevis C62
-  port, M17, **[libtetra](https://github.com/sp5wwp/libtetra)**, and
-  **[OpenACELP](https://github.com/sp5wwp/OpenACELP)**.
-- **[OpenRTX Contributors](https://github.com/OpenRTX/OpenRTX)** — The
-  open-source multi-radio firmware foundation.
-- **[mbelib-neo](https://github.com/arancormonk/mbelib-neo)** — AMBE+2 and IMBE
-  vocoder implementations used in full-voice builds.
+- **RSV ([ralfstingervip](https://github.com/ralfstingervip/Retevis-C62-Ultra62))**:
+  Ultra 62, D-STAR RX / TX, P25 conventional and trunked RX and TX, YSF RX and
+  DN TX, APRS with beacons and the KISS bridge, Band scope upgrades, Dual
+  watch, Range scan, zones and the on-radio channel editor, Pager, and the
+  browser suite.
+- **Jackson Zhou ([jkzh0u / Super62](https://github.com/jkzh0u/Super62))**:
+  Super62 firmware, TETRA receive / following / roaming, DMR and NXDN, FM
+  features, Instant Replay, channel lists and the browser console.
+- **Wojciech Kaczmarski ([SP5WWP](https://github.com/sp5wwp))**: the Retevis
+  C62 port, M17, [libtetra](https://github.com/sp5wwp/libtetra) and
+  [OpenACELP](https://github.com/sp5wwp/OpenACELP).
+- **[OpenRTX contributors](https://github.com/OpenRTX/OpenRTX)**: the
+  open-source radio firmware this is built on.
+- **[mbelib-neo](https://github.com/arancormonk/mbelib-neo)**: the AMBE+2 and
+  IMBE vocoders in the Full build.
