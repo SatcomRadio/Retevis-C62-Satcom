@@ -10,6 +10,16 @@ All notable releases of **Ultra 62** firmware and Web Tools for the Retevis C62.
 
 ---
 
+## v2.3.1 (2026-12-14)
+
+- **DSP changed?** No (`dsp_firmware.bin` unchanged).
+- **Channel-list format changed?** No.
+
+### Fixes
+- **Band scope Center:** Enter on **Center** opens frequency entry again. Before, it switched **Dual watch** on or off instead, so the Center could not be changed. If Dual watch got switched on this way, turn it off in **Menu > Dual watch**.
+
+---
+
 ## v2.3.0 (2026-12-14)
 
 - **DSP changed?** No (`dsp_firmware.bin` unchanged).
