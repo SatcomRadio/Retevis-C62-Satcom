@@ -9106,14 +9106,6 @@ void ui_updateFSM(bool *sync_rtx)
                     ui_state.spec_from_menu = true;
                     _ui_spectrumStart(sync_rtx);
                 }
-                else if((msg.keys & KEY_ENTER) && (ui_state.menu_selected == 0))
-                {
-                    state.settings.dwEnabled = state.settings.dwEnabled ? 0 : 1;
-                    if(state.settings.dwEnabled && (state.settings.dwFreq == 0))
-                        state.settings.dwFreq = 146520000U;
-                    if(!state.settings.dwEnabled)
-                        _ui_dwRestore(sync_rtx);
-                }
                 else if(msg.keys & KEY_ENTER)
                 {
                     ui_state.edit_mode = true;
