@@ -571,6 +571,23 @@ static void coreTests()
     CHECK(aprs_effectiveSsid(9) == 9U);
     CHECK(aprs_effectiveSsid(16) == 0U);
 
+    /* aprs_setMyCall(call, 16) sets SSID=None and bumps generation; -0 stripped in aprs_sendMessage */
+    {
+        aprs_start();
+        aprs_setFrequency(145175000U);
+        uint32_t gBefore = aprs_generation();
+        aprs_setMyCall("VK5URD", 16);
+        CHECK(aprs_generation() == gBefore + 1U);
+        CHECK(aprs_sendMessage("VK5AAA-0", "hi") == APRS_TX_OK);
+        uint8_t mbuf[AX25_MAX_FRAME];
+        size_t mn = aprs_txNext(mbuf, sizeof(mbuf));
+        ax25_frame_t mfr;
+        CHECK(mn > 0U && ax25_decode(mbuf, mn, &mfr));
+        CHECK(strcmp(mfr.src, "VK5URD") == 0);
+        CHECK(mfr.infoLen >= 11 && memcmp(mfr.info, ":VK5AAA   :", 11) == 0);
+        aprs_stop();
+    }
+
     /* Stopped -> APRS_TX_OFF */
     CHECK(aprs_sendBeacon("VK5URD", 7, 0, 0, 0) == APRS_TX_OFF);
 

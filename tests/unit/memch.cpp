@@ -260,7 +260,7 @@ TEST_CASE("M1-M200 move to zones 1 and 2, once", "[memch]")
     REQUIRE(!memch_used(0));
     REQUIRE(rxOf(150) == 145000150);
 
-    /* Cut after zone 1 was written: run again, M101-M200 not lost */
+    /* Cut after zone 1 was written: run again, M101-M200 not lost and zone 0 not rewritten */
     memset(zones, 0xFF, sizeof(zones));
     memch_init();
     memset(zones + 0x2000, 0xFF, 0x2000);
@@ -268,6 +268,7 @@ TEST_CASE("M1-M200 move to zones 1 and 2, once", "[memch]")
     memch_init();
     REQUIRE(rxOf(0) == 145000000);
     REQUIRE(rxOf(150) == 145000150);
+    REQUIRE(rd32(zones + 0x1000) == 0xFFFFFFFFu); /* zone 0 bank 1 stayed erased */
     REQUIRE(rd32(zones + 0x28000) == 0x4d4e5a4fu);
 
     /* No old store: a zone saved on the radio is not cleared */
@@ -293,4 +294,19 @@ TEST_CASE("A 16-character name from the PC is not read past", "[memch]")
     channel_t ch;
     REQUIRE(memch_read(0, &ch));
     REQUIRE(std::string(ch.name) == "ABCDEFGHIJKLMNOP");
+}
+
+TEST_CASE("Out-of-range power and digital fields are clamped on read", "[memch]")
+{
+    blank();
+    channel_t a = fm(439125000, "HI");
+    memch_init();
+    REQUIRE(memch_save(0, &a) == 0);
+    /* Corrupt power byte to 255 (25.5 W > 5.0 W limit) and recompute CRC */
+    zones[16 + 27] = 255;
+    wr32(zones + 12, chlist_crc32(zones + 16, 3200));
+    memch_init();
+    channel_t ch;
+    REQUIRE(memch_read(0, &ch));
+    REQUIRE(ch.power == 5000);
 }

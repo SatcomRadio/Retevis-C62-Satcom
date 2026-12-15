@@ -207,6 +207,9 @@ TEST_CASE("TETRA user talkgroup Ignore and Save overrides", "[tetra][ids]")
     REQUIRE(tetraIds_isSaved(100010));
     REQUIRE(tetraIds_inFilter(100010, 0));
 
+    // Out-of-range filter index must safely return false
+    REQUIRE_FALSE(tetraIds_inFilter(100010, 99));
+
     // Clean up Save flag
     REQUIRE_FALSE(tetraIds_toggleSave(100010));
     REQUIRE_FALSE(tetraIds_isSaved(100010));

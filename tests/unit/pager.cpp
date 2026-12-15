@@ -732,6 +732,14 @@ static void flexTests()
         same(decode(a, PAGER_FLEX, br), w, name);
     }
 
+    /* 1-word long-address numeric page (start == 0 in vector word) & flex_t alignment */
+    static_assert(alignof(flex_t) >= 8, "flex_t must be 8-byte aligned");
+    {
+        std::vector<Page> p = { { 123456789u, PAGER_NUMERIC, 3, "123", 0 } };
+        same(decode(flexAudio(p, 0, Opts(), 0), PAGER_FLEX),
+             wants(p, 1600, 1), "FLEX 1-word long-address numeric");
+    }
+
     /* Fixed speed takes a frame whose mode word is damaged, auto not */
     {
         std::vector<Page> p = { { 31337, PAGER_ALPHA, 5, "damaged A", 0 } };
