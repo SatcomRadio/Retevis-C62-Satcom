@@ -101,11 +101,9 @@ struct tetraDemodParams tetraDemodParams = {
 
 static float wrapf(float phi)
 {
-    while (phi >= PI_F)
-        phi -= 2 * PI_F;
-    while (phi < -PI_F)
-        phi += 2 * PI_F;
-    return phi;
+    if (!isfinite(phi))
+        return 0.0f;
+    return remainderf(phi, 2.0f * PI_F);
 }
 
 /**
@@ -324,7 +322,19 @@ static size_t symbol(struct tetraDemod *dm, float d, int8_t *soft)
         if (dm->symbols == WARMUP_SYMBOLS) {
             float v = dm->sxx;
             dm->offset = dm->sx;
-            dm->gain = (PI_F / 2) / dm->st;
+            if (dm->st <= 1e-3f) {
+                /* Flat / muted audio during warmup: restart warmup cleanly */
+                dm->symbols = 0;
+                dm->sx = dm->sxx = dm->st = dm->sxt = 0;
+                dm->gain = 1.0f;
+                return 0;
+            }
+            float g = (PI_F / 2) / dm->st;
+            if (g < 1e-7f)
+                g = 1e-7f;
+            else if (g > 1.0f)
+                g = 1.0f;
+            dm->gain = g;
             /* Seed the least-squares moments: t = gain * (d - offset) */
             dm->sxx = dm->sx * dm->sx + v;
             dm->st = 0;
@@ -352,9 +362,9 @@ static size_t symbol(struct tetraDemod *dm, float d, int8_t *soft)
         dm->sxt += P.fitAlpha * (d * t - dm->sxt);
     }
     float var = dm->sxx - dm->sx * dm->sx;
-    if (adaptFit && var > 0) {
+    if (adaptFit && var > 1e-3f) {
         float g = (dm->sxt - dm->sx * dm->st) / var;
-        if (g > 0) {
+        if (isfinite(g) && g >= 1e-7f && g <= 1.0f) {
             dm->gain = g;
             dm->offset = dm->sx - dm->st / g;
         }

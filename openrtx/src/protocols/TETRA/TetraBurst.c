@@ -73,11 +73,9 @@ static int8_t cosTable[256];
 
 static float wrapf(float phi)
 {
-    while (phi >= PI_F)
-        phi -= 2 * PI_F;
-    while (phi < -PI_F)
-        phi += 2 * PI_F;
-    return phi;
+    if (!isfinite(phi))
+        return 0.0f;
+    return remainderf(phi, 2.0f * PI_F);
 }
 
 /**
@@ -354,7 +352,9 @@ static size_t detect(struct tetraBurst *b, int8_t *soft)
         z += b->eq[i] * b->hist[(now + (i - EQ_HALF) * SPS) & HIST_MASK];
     uint8_t a = (uint8_t)(int32_t)lrintf(z * ANGLE_SCALE);
     uint8_t old = b->angle[b->anglePos];
-    bool full = b->written > (LEN + EQ_TAPS) * SPS;
+    if (!b->full && b->written > (LEN + EQ_TAPS) * SPS)
+        b->full = true;
+    bool full = b->full;
     b->angle[b->anglePos] = a;
     if (++b->anglePos == LEN * SPS)
         b->anglePos = 0;
@@ -433,7 +433,9 @@ size_t tetraBurst_process(struct tetraBurst *b, const int16_t *in, size_t n,
 
     /* Nothing more can start before this: put out the silence */
     const uint32_t delay = (EQ_HALF + LEN + MARGIN) * SPS + HOLD + 4 * SPS;
-    if (b->written > delay)
+    if (!b->primed && b->written > delay)
+        b->primed = true;
+    if (b->primed)
         out += idle(b, b->written - delay, soft + out);
     return out;
 }

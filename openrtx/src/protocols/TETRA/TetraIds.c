@@ -411,7 +411,7 @@ bool tetraIds_nameOf(uint32_t ssi, char *buf, size_t len)
         return true;
     }
 
-    if (findRange(ssi, &r)) {
+    if (findRange(ssi, &r) && r.format != NULL) {
         snprintf(buf, len, r.format, (unsigned)(ssi - r.base));
         return true;
     }
@@ -451,7 +451,7 @@ bool tetraIds_inFilter(uint32_t ssi, size_t filter)
         return false;
     if (filter == 0)
         return true;
-    if (filter > numFilters())
+    if (filter >= numFilters() || filter > TETRA_IDS_MAX_FILTERS)
         return false;
 
     return (filtersOf(ssi) & (1ul << filter)) != 0;

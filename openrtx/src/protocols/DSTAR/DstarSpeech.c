@@ -89,6 +89,7 @@ static volatile bool stopRequest;
 static struct k_mutex fifoMutex;
 static unsigned fifoHead;
 static unsigned fifoTail;
+static volatile uint32_t dropGen;
 static volatile bool dropRequest;
 
 static volatile pathId writerPath;
@@ -168,7 +169,9 @@ static void toPcm(struct gainState *g, float *a, stream_sample_t *out)
 
 static void resetVocoder(void)
 {
+    mbe_openrtxLock();
     mbe_initMbeParms(&mbeDtcmCur, &mbeDtcmPrev, &mbeDtcmEnh);
+    mbe_openrtxUnlock();
 }
 
 static void decodeFrame(const uint8_t bytes9[DSTAR_DV_VOICE_BYTES],
@@ -188,23 +191,23 @@ static void decodeFrame(const uint8_t bytes9[DSTAR_DV_VOICE_BYTES],
         errs = mbe_processAmbe3600x2400Framef(
             mbeDtcmAout, &res, (const char (*)[24])ambeFr, ambeD,
             &mbeDtcmCur, &mbeDtcmPrev, &mbeDtcmEnh);
+        if (errs < 0 || ((res.flags & MBE_PROCESS_FLAG_TONE)
+                         && res.total_errors >= 2)) {
+            memset(out, 0, FRAME_SAMPLES * sizeof(*out));
+        } else {
+            toPcm(&live, mbeDtcmAout, out);
+        }
         mbe_openrtxUnlock();
+    } else {
+        memset(out, 0, FRAME_SAMPLES * sizeof(*out));
     }
 
     uint32_t us = k_cyc_to_us_floor32(k_cycle_get_32() - start);
     if (us > statDecodeUs)
         statDecodeUs = us;
 
-    if (errs < 0) {
-        memset(mbeDtcmAout, 0, sizeof(mbeDtcmAout));
-    } else {
-        if (errs > 0)
-            statErrors += (uint32_t)errs;
-        if ((res.flags & MBE_PROCESS_FLAG_TONE) && res.total_errors >= 2)
-            memset(mbeDtcmAout, 0, sizeof(mbeDtcmAout));
-    }
-
-    toPcm(&live, mbeDtcmAout, out);
+    if (errs > 0)
+        statErrors += (uint32_t)errs;
 }
 
 static unsigned fifoCount(void)
@@ -219,6 +222,7 @@ static void resetFifo(void)
 {
     k_mutex_lock(&fifoMutex, K_FOREVER);
     fifoTail = fifoHead;
+    dropGen++;
     k_mutex_unlock(&fifoMutex);
 }
 
@@ -227,22 +231,27 @@ static bool decodeOne(void)
     k_mutex_lock(&fifoMutex, K_FOREVER);
     unsigned count = fifoHead - fifoTail;
     unsigned slot  = fifoHead % PCM_FIFO;
+    uint32_t gen   = dropGen;
     k_mutex_unlock(&fifoMutex);
 
     uint8_t bytes9[DSTAR_DV_VOICE_BYTES];
     if (count >= PCM_FIFO || !popFrame(bytes9))
         return false;
 
-    stream_sample_t *out = &mbeOpenrtxPcmFifo[slot * FRAME_SAMPLES];
-    decodeFrame(bytes9, out);
-    if (dropRequest)
-        return false;
-#ifdef CONFIG_REPLAY
-    replay_record(OPMODE_DSTAR, out, FRAME_SAMPLES);
-#endif
+    stream_sample_t tmp[FRAME_SAMPLES];
+    decodeFrame(bytes9, tmp);
+
     k_mutex_lock(&fifoMutex, K_FOREVER);
+    if (dropRequest || gen != dropGen) {
+        k_mutex_unlock(&fifoMutex);
+        return false;
+    }
+    memcpy(&mbeOpenrtxPcmFifo[slot * FRAME_SAMPLES], tmp, sizeof(tmp));
     fifoHead++;
     k_mutex_unlock(&fifoMutex);
+#ifdef CONFIG_REPLAY
+    replay_record(OPMODE_DSTAR, tmp, FRAME_SAMPLES);
+#endif
     return true;
 }
 

@@ -58,7 +58,7 @@ typedef struct {
 } pocsag_t;
 
 typedef struct {
-    uint32_t priv[400];
+    uint64_t priv[200];
 } flex_t;
 
 /** Reset the POCSAG decoder. */

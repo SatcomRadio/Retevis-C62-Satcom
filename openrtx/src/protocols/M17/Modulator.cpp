@@ -19,6 +19,8 @@ using namespace M17;
 
 
 Modulator::Modulator()
+    : idleBuffer(nullptr), outStream(-1), outPath(-1), txRunning(false),
+      invPhase(false)
 {
 
 }
@@ -46,17 +48,23 @@ void Modulator::init()
 void Modulator::terminate()
 {
     // Terminate an ongoing stream, if present
-    if(txRunning)
+    if(txRunning && outStream >= 0)
     {
         audioStream_terminate(outStream);
         txRunning = false;
     }
+    outStream = -1;
 
-    // Always ensure that outgoing audio path is closed
-    audioPath_release(outPath);
+    // Only release if we actually hold an outgoing audio path
+    if(outPath >= 0)
+    {
+        audioPath_release(outPath);
+        outPath = -1;
+    }
 
     // Deallocate memory.
     baseband_buffer.reset();
+    idleBuffer = nullptr;
 }
 
 bool Modulator::start()
@@ -74,9 +82,21 @@ bool Modulator::start()
                                   STREAM_OUTPUT | BUF_CIRC_DOUBLE);
 
     if(outStream < 0)
+    {
+        audioPath_release(outPath);
+        outPath = -1;
         return false;
+    }
 
     idleBuffer = outputStream_getIdleBuffer(outStream);
+    if(idleBuffer == nullptr)
+    {
+        audioStream_terminate(outStream);
+        audioPath_release(outPath);
+        outStream = -1;
+        outPath = -1;
+        return false;
+    }
     #endif
 
     txRunning = true;
@@ -121,10 +141,16 @@ void Modulator::stop()
     if(txRunning == false)
         return;
 
-    audioStream_stop(outStream);
+    if(outStream >= 0)
+        audioStream_stop(outStream);
+    outStream  = -1;
     txRunning  = false;
     idleBuffer = baseband_buffer.get();
-    audioPath_release(outPath);
+    if(outPath >= 0)
+    {
+        audioPath_release(outPath);
+        outPath = -1;
+    }
 
     #if defined(PLATFORM_MD3x0) || defined(PLATFORM_MDUV3x0)
     pwmComp.reset();
@@ -139,6 +165,9 @@ void Modulator::invertPhase(const bool status)
 
 void Modulator::symbolsToBaseband()
 {
+    if(idleBuffer == nullptr)
+        return;
+
     memset(idleBuffer, 0x00, FRAME_SAMPLES * sizeof(stream_sample_t));
 
     for(size_t i = 0; i < symbols.size(); i++)

@@ -67,6 +67,8 @@ struct tetraBurst {
     float sum[TETRA_BURST_SPS];
     int16_t hist[TETRA_BURST_HIST];
     uint32_t written;
+    bool full;
+    bool primed;
     /* Detector: 4th power phasors over the last burst length */
     uint8_t angle[TETRA_BURST_SYMBOLS * TETRA_BURST_SPS];
     unsigned anglePos;

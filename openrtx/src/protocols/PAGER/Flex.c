@@ -72,6 +72,7 @@ struct flex {
 };
 
 _Static_assert(sizeof(struct flex) <= sizeof(flex_t), "flex_t too small");
+_Static_assert(_Alignof(struct flex) <= _Alignof(flex_t), "flex_t misaligned");
 
 /* ---- Frame contents ---- */
 
@@ -216,31 +217,49 @@ static void page(const uint32_t *d, int j, bool lng, uint32_t cap,
 
         case 3: /* Standard numeric */
         case 4: /* Special format numeric */
-        case 7: /* Numbered numeric */
+        case 7: /* Numbered numeric */ {
             len &= 7;
-            if (!span(d, start, len + 1 - nw))
+            int extra = len + 1 - nw;
+            if (extra < 0)
                 return;
-            memcpy(&buf[nw], &d[start], (size_t)(len + 1 - nw) * 4);
+            if (extra > 0) {
+                if (!span(d, start, extra))
+                    return;
+                memcpy(&buf[nw], &d[start], (size_t)extra * 4);
+            }
             numeric(&m, buf, len + 1, (m.func == 7) ? 10 : 2);
             break;
+        }
 
-        case 5: /* Alphanumeric: header word, then 3 characters a word */
-            if ((len < 1) || !span(d, start, len - nw))
+        case 5: /* Alphanumeric: header word, then 3 characters a word */ {
+            int extra = len - nw;
+            if ((len < 1) || (extra < 0))
                 return;
-            memcpy(&buf[nw], &d[start], (size_t)(len - nw) * 4);
+            if (extra > 0) {
+                if (!span(d, start, extra))
+                    return;
+                memcpy(&buf[nw], &d[start], (size_t)extra * 4);
+            }
             alpha(&m, buf[0], &buf[1], len - 1);
             break;
+        }
 
         case 1: /* Short instruction: the vector itself */
             hexDump(&m, &v, 1);
             break;
 
-        default: /* Secure, binary */
-            if (!span(d, start, len - nw))
+        default: /* Secure, binary */ {
+            int extra = len - nw;
+            if (extra < 0)
                 return;
-            memcpy(&buf[nw], &d[start], (size_t)(len - nw) * 4);
+            if (extra > 0) {
+                if (!span(d, start, extra))
+                    return;
+                memcpy(&buf[nw], &d[start], (size_t)extra * 4);
+            }
             hexDump(&m, buf, len);
             break;
+        }
     }
 
     if (cb != NULL)

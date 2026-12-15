@@ -467,7 +467,8 @@ static void *writeCalls(void *arg)
 
     for (;;) {
         pthread_mutex_lock(&mutex);
-        if (recording && getTick() - lastFrame > CALLREC_END_MS)
+        uint32_t endMs = (recMode == OPMODE_FM) ? FM_END_MS : CALLREC_END_MS;
+        if (recording && getTick() - lastFrame > endMs)
             finish();
         bool work = pending;
         struct callStoreInfo saving = pendingInfo;

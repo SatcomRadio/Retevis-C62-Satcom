@@ -332,6 +332,7 @@ static void encodeRaw(bool quiet)
 #ifdef __ZEPHYR__
     uint32_t start = k_cycle_get_32();
 #endif
+    mbe_openrtxLock();
 #ifdef CONFIG_P25_TX_VOICE
     if (codecMode == CODEC_IMBE4400)
         rc = mbe_encodeImbe4400Parms(imbeEncoder, in, f, &curMp, &prevMp);
@@ -343,6 +344,7 @@ static void encodeRaw(bool quiet)
     else
 #endif
         rc = mbe_encodeAmbe2450Parms(encoder, in, f, &curMp, &prevMp);
+    mbe_openrtxUnlock();
     if (rc < 0)
         return;
     mbe_moveMbeParms(&curMp, &prevMp);

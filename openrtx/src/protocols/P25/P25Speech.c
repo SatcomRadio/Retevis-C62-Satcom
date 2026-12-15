@@ -94,10 +94,11 @@ static pthread_attr_t attr;
 static volatile bool running;
 static volatile bool stopRequest;
 
+static K_MUTEX_DEFINE(fifoMutex);
 static volatile unsigned fifoHead;
 static volatile unsigned fifoTail;
+static volatile uint32_t dropGen;
 static volatile bool dropRequest;
-static volatile bool dropFifo;
 
 static volatile pathId writerPath;
 static volatile bool writerStop;
@@ -199,14 +200,13 @@ static void decodeFrame(const struct p25SpeechFrame *fr, stream_sample_t *out)
     int errs = mbe_processImbe7200x4400SoftFramef(
         mbeDtcmAout, &result, soft, imbeD, &mbeDtcmCur, &mbeDtcmPrev,
         &mbeDtcmEnh);
+    toPcm(&live, mbeDtcmAout, out);
     mbe_openrtxUnlock();
     uint32_t us = k_cyc_to_us_floor32(k_cycle_get_32() - start);
     if (us > statDecodeUs)
         statDecodeUs = us;
     if (errs > 0)
         statErrors += (uint32_t)errs;
-
-    toPcm(&live, mbeDtcmAout, out);
 }
 
 static int32_t alertSine(uint32_t phase)
@@ -238,25 +238,46 @@ static bool mixAlert(stream_sample_t *out)
 
 static unsigned fifoCount(void)
 {
-    return fifoHead - fifoTail;
+    k_mutex_lock(&fifoMutex, K_FOREVER);
+    unsigned n = fifoHead - fifoTail;
+    k_mutex_unlock(&fifoMutex);
+    return n;
+}
+
+static void resetFifo(void)
+{
+    k_mutex_lock(&fifoMutex, K_FOREVER);
+    fifoTail = fifoHead;
+    dropGen++;
+    k_mutex_unlock(&fifoMutex);
 }
 
 static bool decodeOne(void)
 {
+    k_mutex_lock(&fifoMutex, K_FOREVER);
+    unsigned count = fifoHead - fifoTail;
+    unsigned slot = fifoHead % PCM_FIFO;
+    uint32_t gen = dropGen;
+    k_mutex_unlock(&fifoMutex);
+
     struct p25SpeechFrame fr;
-    if (fifoCount() >= PCM_FIFO || !popFrame(&fr))
+    if (count >= PCM_FIFO || !popFrame(&fr))
         return false;
 
-    stream_sample_t *out =
-        &mbeOpenrtxPcmFifo[(fifoHead % PCM_FIFO) * FRAME_SAMPLES];
-    decodeFrame(&fr, out);
-    if (dropRequest)
+    stream_sample_t tmp[FRAME_SAMPLES];
+    decodeFrame(&fr, tmp);
+
+    k_mutex_lock(&fifoMutex, K_FOREVER);
+    if (dropRequest || gen != dropGen) {
+        k_mutex_unlock(&fifoMutex);
         return false;
-#ifdef CONFIG_REPLAY
-    replay_record(OPMODE_P25, out, FRAME_SAMPLES);
-#endif
-    __asm__ volatile("" ::: "memory");
+    }
+    memcpy(&mbeOpenrtxPcmFifo[slot * FRAME_SAMPLES], tmp, sizeof(tmp));
     fifoHead++;
+    k_mutex_unlock(&fifoMutex);
+#ifdef CONFIG_REPLAY
+    replay_record(OPMODE_P25, tmp, FRAME_SAMPLES);
+#endif
     return true;
 }
 
@@ -273,18 +294,16 @@ static void writeSpeaker(void)
         stream_sample_t *out = outputStream_getIdleBuffer(stream);
         if (out == NULL)
             break;
-        if (dropFifo) {
-            fifoTail = fifoHead;
-            dropFifo = false;
-        }
-        if (fifoCount() > 0u) {
+        k_mutex_lock(&fifoMutex, K_FOREVER);
+        if (fifoHead != fifoTail) {
             memcpy(out,
                    &mbeOpenrtxPcmFifo[(fifoTail % PCM_FIFO) * FRAME_SAMPLES],
                    FRAME_SAMPLES * sizeof(*out));
-            __asm__ volatile("" ::: "memory");
             fifoTail++;
+            k_mutex_unlock(&fifoMutex);
             statPlayed++;
         } else {
+            k_mutex_unlock(&fifoMutex);
             memset(out, 0, FRAME_SAMPLES * sizeof(*out));
         }
         mixAlert(out);
@@ -327,13 +346,17 @@ static void playBurst(void)
         return;
     }
 
+    mbe_openrtxLock();
     mbe_initMbeParms(&mbeDtcmCur, &mbeDtcmPrev, &mbeDtcmEnh);
+    mbe_openrtxUnlock();
     memset(&live, 0, sizeof(live));
     live.gain = GAIN_START;
+    k_mutex_lock(&fifoMutex, K_FOREVER);
     fifoHead = 0u;
     fifoTail = 0u;
+    dropGen++;
+    k_mutex_unlock(&fifoMutex);
     dropRequest = false;
-    dropFifo = false;
 
     for (unsigned i = 0u; i < PCM_PREFILL; i++)
         decodeOne();
@@ -350,8 +373,10 @@ static void playBurst(void)
         if (dropRequest) {
             dropRequest = false;
             flushQueue();
-            dropFifo = true;
+            resetFifo();
+            mbe_openrtxLock();
             mbe_initMbeParms(&mbeDtcmCur, &mbeDtcmPrev, &mbeDtcmEnh);
+            mbe_openrtxUnlock();
             memset(&live, 0, sizeof(live));
             live.gain = GAIN_START;
         }
@@ -450,7 +475,7 @@ void p25Speech_drop(void)
     if (!running)
         return;
     flushQueue();
-    dropFifo = true;
+    resetFifo();
     dropRequest = true;
 }
 
