@@ -153,7 +153,7 @@ int codec_popFrame(uint8_t *frame, const bool blocking)
         }
         while ((numElements == 0) && running) {
             int wret = pthread_cond_timedwait(&wakeup_cond, &data_mutex, &ts);
-            if (wret == ETIMEDOUT)
+            if (wret != 0)
                 break;
         }
     }
@@ -195,15 +195,40 @@ int codec_pushFrame(const uint8_t *frame, const bool blocking)
     if ((numElements >= BUF_SIZE) && (blocking == false))
         return -EAGAIN;
 
-    // Blocking call: wait until there is some free space
+    // Blocking call: wait until there is some free space (bounded on non-Miosix)
     pthread_mutex_lock(&data_mutex);
+#ifndef _MIOSIX
+    if ((numElements >= BUF_SIZE) && running) {
+        struct timespec ts;
+#ifdef __ZEPHYR__
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+#else
+        clock_gettime(CLOCK_REALTIME, &ts);
+#endif
+        ts.tv_nsec += 200000000L; /* 200 ms */
+        if (ts.tv_nsec >= 1000000000L) {
+            ts.tv_sec += 1;
+            ts.tv_nsec -= 1000000000L;
+        }
+        while ((numElements >= BUF_SIZE) && running) {
+            int wret = pthread_cond_timedwait(&wakeup_cond, &data_mutex, &ts);
+            if (wret != 0)
+                break;
+        }
+    }
+#else
     while ((numElements >= BUF_SIZE) && running) {
         pthread_cond_wait(&wakeup_cond, &data_mutex);
     }
+#endif
 
     if (running == false) {
         pthread_mutex_unlock(&data_mutex);
         return -EPERM;
+    }
+    if (numElements >= BUF_SIZE) {
+        pthread_mutex_unlock(&data_mutex);
+        return -ETIMEDOUT;
     }
 
     // There is free space, push data into the queue

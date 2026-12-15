@@ -371,10 +371,14 @@ void vp_terminate()
     if (voicePromptActive)
         vp_flush();
 
-    codec_terminate();
+    if (vpDataLoaded)
+        codec_terminate();
 
 #ifdef VP_USE_FILESYSTEM
-    fclose(vpFile);
+    if (vpFile != NULL) {
+        fclose(vpFile);
+        vpFile = NULL;
+    }
 #endif
 }
 
@@ -526,7 +530,8 @@ void vp_play()
 void vp_tick()
 {
     if (platform_getPttStatus()
-        && (voicePromptActive || (currentBeepDuration > 0))) {
+        && (voicePromptActive || (currentBeepDuration > 0) || (vpStartTime > 0))) {
+        vpStartTime = 0;
         vp_stop();
         return;
     }
@@ -588,8 +593,13 @@ void vp_tick()
             fetchCodec2Data(c2Frame, vpCurrentSequence.c2DataStart
                                          + vpCurrentSequence.c2DataIndex);
 
-            // Do not push codec2 data if audio path is closed or suspended
-            if (audioPath_getStatus(vpAudioPath) != PATH_OPEN)
+            // Stop prompt cleanly if audio path is closed; pause if suspended
+            uint8_t pstat = audioPath_getStatus(vpAudioPath);
+            if (pstat == PATH_CLOSED) {
+                vp_stop();
+                return;
+            }
+            if (pstat != PATH_OPEN)
                 return;
 
             int pushRet = codec_pushFrame(c2Frame, false);
@@ -664,21 +674,30 @@ void vp_beepSeries(const uint16_t *beepSeries)
     if (state.settings.vpLevel < vpBeep)
         return;
 
-    if (currentBeepDuration != 0)
+    if (currentBeepDuration != 0 || beepSeries == NULL)
+        return;
+
+    /* Copy {freq, duration} pairs up to the {0, 0} terminator without
+     * over-reading short caller arrays such as BOOT_MELODY. */
+    size_t i = 0;
+    while (i < BEEP_SEQ_BUF_SIZE - 1) {
+        uint16_t freq = beepSeries[i * 2];
+        uint16_t dur = beepSeries[i * 2 + 1];
+        beepSeriesBuffer[i].freq = freq;
+        beepSeriesBuffer[i].duration = dur;
+        if (freq == 0 && dur == 0)
+            break;
+        i++;
+    }
+    beepSeriesBuffer[i].freq = 0;
+    beepSeriesBuffer[i].duration = 0;
+
+    if (beepSeriesBuffer[0].duration == 0)
         return;
 
 #ifndef TARGET_C62
     enableSpkOutput();
 #endif
-
-    if (beepSeries == NULL)
-        return;
-
-    memcpy(beepSeriesBuffer, beepSeries,
-           BEEP_SEQ_BUF_SIZE * sizeof(beepData_t));
-    // Always ensure that the array is terminated!
-    beepSeriesBuffer[BEEP_SEQ_BUF_SIZE - 1].freq = 0;
-    beepSeriesBuffer[BEEP_SEQ_BUF_SIZE - 1].duration = 0;
 
     currentBeepDuration = beepSeriesBuffer[0].duration;
     beepSeriesIndex = 0;

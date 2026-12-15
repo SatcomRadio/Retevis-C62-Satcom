@@ -188,24 +188,14 @@ bool chedits_note(uint16_t index, const channel_t *base, const channel_t *ch)
 void chedits_noteSaved(uint16_t slot, const channel_t *ch)
 {
 #ifdef CONFIG_MEMCH
-    bool flushOld = false;
-    uint16_t oldSlot = 0;
-    channel_t oldCh;
-
     pthread_mutex_lock(&mutex);
-    if (savedPending && savedSlot != slot) {
-        flushOld = true;
-        oldSlot = savedSlot;
-        oldCh = savedChannel;
-    }
+    if (savedPending && savedSlot != slot && memch_used(savedSlot))
+        (void)memch_save(savedSlot, &savedChannel);
     savedPending = true;
     savedSlot = slot;
     savedChannel = *ch;
     savedAt = getTick();
     pthread_mutex_unlock(&mutex);
-
-    if (flushOld)
-        memch_save(oldSlot, &oldCh);
 #else
     (void)slot;
     (void)ch;
@@ -265,7 +255,7 @@ void chedits_task(void)
     pthread_mutex_lock(&mutex);
     if (savedPending && ((getTick() - savedAt) >= SAVE_DELAY_MS)) {
         savedPending = false;
-        if (memch_save(savedSlot, &savedChannel) < 0) {
+        if (memch_used(savedSlot) && memch_save(savedSlot, &savedChannel) < 0) {
             savedPending = true;
             savedAt = getTick() + SAVE_RETRY_MS - SAVE_DELAY_MS;
         }

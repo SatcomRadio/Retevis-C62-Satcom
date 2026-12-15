@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include <pthread.h>
+#include <string.h>
 #include "core/audio_stream.h"
 #include <errno.h>
 
@@ -18,6 +20,7 @@ struct streamState
 };
 
 static struct streamState streams[MAX_NUM_STREAMS] = {0};
+static pthread_mutex_t streamsMutex = PTHREAD_MUTEX_INITIALIZER;
 
 
 /**
@@ -103,7 +106,8 @@ streamId audioStream_start(const pathId path, stream_sample_t * const buf,
     if((dev == NULL) || (dev->driver == NULL))
         return -ENODEV;
 
-    // Search for an empty audio stream slot
+    // Search for an empty audio stream slot under lock
+    pthread_mutex_lock(&streamsMutex);
     streamId id = -1;
     for(size_t i = 0; i < MAX_NUM_STREAMS; i++)
     {
@@ -124,9 +128,13 @@ streamId audioStream_start(const pathId path, stream_sample_t * const buf,
 
     // No stream slots available
     if(id < 0)
+    {
+        pthread_mutex_unlock(&streamsMutex);
         return -EBUSY;
+    }
 
     // Setup new stream and start it
+    memset(&streams[id].ctx, 0, sizeof(streams[id].ctx));
     streams[id].path           = path;
     streams[id].dev            = dev;
     streams[id].ctx.buffer     = buf;
@@ -139,9 +147,13 @@ streamId audioStream_start(const pathId path, stream_sample_t * const buf,
     {
         int ret = startStream(id);
         if(ret < 0)
+        {
+            pthread_mutex_unlock(&streamsMutex);
             return ret;
+        }
     }
 
+    pthread_mutex_unlock(&streamsMutex);
     return id;
 }
 
@@ -150,12 +162,22 @@ void audioStream_stop(const streamId id)
     if((id < 0) || (id >= MAX_NUM_STREAMS))
         return;
 
+    pthread_mutex_lock(&streamsMutex);
     if(streams[id].path == 0)
+    {
+        pthread_mutex_unlock(&streamsMutex);
         return;
+    }
+    const struct audioDevice *dev = streams[id].dev;
+    struct streamCtx *ctx = &(streams[id].ctx);
+    pthread_mutex_unlock(&streamsMutex);
 
-    streams[id].dev->driver->stop(&(streams[id].ctx));
-    streams[id].dev->driver->sync(&(streams[id].ctx), false);
+    dev->driver->stop(ctx);
+    dev->driver->sync(ctx, false);
+
+    pthread_mutex_lock(&streamsMutex);
     streams[id].path = 0;
+    pthread_mutex_unlock(&streamsMutex);
 }
 
 void audioStream_terminate(const streamId id)
@@ -163,21 +185,27 @@ void audioStream_terminate(const streamId id)
     if((id < 0) || (id >= MAX_NUM_STREAMS))
         return;
 
+    pthread_mutex_lock(&streamsMutex);
     if(streams[id].path == 0)
+    {
+        pthread_mutex_unlock(&streamsMutex);
         return;
+    }
 
     streams[id].dev->driver->terminate(&(streams[id].ctx));
     streams[id].path = 0;
+    pthread_mutex_unlock(&streamsMutex);
 }
 
 dataBlock_t inputStream_getData(streamId id)
 {
-    const struct audioDevice *dev = streams[id].dev;
     dataBlock_t block = {NULL, 0};
     int ret;
 
     if(validateStream(id) == false)
         return block;
+
+    const struct audioDevice *dev = streams[id].dev;
 
     if(streams[id].ctx.bufMode == BUF_LINEAR)
     {

@@ -240,6 +240,8 @@ static inline uint32_t settings_pagerFreq(const settings_t *s)
 static inline void settings_setPagerFreq(settings_t *s, uint32_t hz)
 {
     uint32_t u = (hz + SETTINGS_PAGER_FREQ_UNIT / 2) / SETTINGS_PAGER_FREQ_UNIT;
+    if (u > 0x7FFFFu)
+        u = 0x7FFFFu;
     s->pagerFreqHi = (u >> 16) & 0x7;
     s->pagerFreqLo = (uint16_t)u;
 }

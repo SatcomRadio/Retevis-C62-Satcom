@@ -233,6 +233,7 @@ void aprs_setMyCall(const char *call, uint8_t ssid)
         myBaseCall[0] = '\0';
         myEffSsid = 0u;
     }
+    generation++;
     pthread_mutex_unlock(&mutex);
 }
 
@@ -240,6 +241,7 @@ void aprs_setPath(uint8_t pathIdx)
 {
     pthread_mutex_lock(&mutex);
     myPathIdx = (pathIdx < APRS_PATH_COUNT) ? pathIdx : 0u;
+    generation++;
     pthread_mutex_unlock(&mutex);
 }
 
@@ -975,6 +977,8 @@ enum aprsTxResult aprs_sendMessage(const char *to, const char *text)
     if (toLen == 0u)
         return APRS_TX_BAD;
     toUp[toLen] = '\0';
+    if (toLen > 2u && toUp[toLen - 2u] == '-' && toUp[toLen - 1u] == '0')
+        toUp[toLen - 2u] = '\0';
 
     /* Sanitise message text (1..67 chars; APRS forbids '{', '|', '~') */
     char clean[68];
@@ -1100,6 +1104,8 @@ size_t aprs_txNext(uint8_t *buf, size_t bufSize)
                 else
                     r->nextRetryMs = nowMs + APRS_MSG_RETRY_MS;
                 break;
+            } else if (!aprs_txAllowed(aprs_frequency())) {
+                r->active = false;
             }
         }
     }

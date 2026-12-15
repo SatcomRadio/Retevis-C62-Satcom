@@ -297,11 +297,13 @@ int chlist_open(const void *image, size_t maxSize)
     strOffset = strAt;
     img = p;
 
-    uint32_t extAt = (size + 3u) & ~3u;
+    size_t extAt = ((size_t)size + 3u) & ~(size_t)3u;
     if (extAt < maxSize) {
         uint32_t dmrSize = openDmr(p + extAt, maxSize - extAt);
-        if (dmrSize > 0)
-            extAt += (dmrSize + 3u) & ~3u;
+        if (dmrSize > 0) {
+            size_t step = ((size_t)dmrSize + 3u) & ~(size_t)3u;
+            extAt = (step <= maxSize - extAt) ? (extAt + step) : maxSize;
+        }
     }
     if (extAt < maxSize)
         openP25(p + extAt, maxSize - extAt);

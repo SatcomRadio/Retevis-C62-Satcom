@@ -45,8 +45,10 @@ void chan_send(chan_t *c, void *data)
     }
 
     // wait until data is consumed
-    pthread_cond_wait(&c->c_reader, &c->m_meta);
-    c->writer = false;
+    while (!c->closed && c->writer)
+    {
+        pthread_cond_wait(&c->c_reader, &c->m_meta);
+    }
 
     pthread_mutex_unlock(&c->m_meta);
     pthread_mutex_unlock(&c->m_write);
@@ -77,6 +79,7 @@ void chan_recv(chan_t *c, void **data)
     {
         *data = c->data;
     }
+    c->writer = false;
 
     // notify the waiting writer that the reader consumed the data
     pthread_cond_signal(&c->c_reader);

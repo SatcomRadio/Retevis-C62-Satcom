@@ -236,6 +236,7 @@ void *ui_threadFunc(void *arg)
                 rtx_cfg.rxToneEn    = 0;
                 rtx_cfg.txToneEn    = 0;
                 rtx_cfg.toneEn      = false;
+                rtx_cfg.monitor     = 0;
                 // The UI's menu TX lock is for the PTT, which APRS ignores:
                 // it keys up only for the PC link's frames
                 rtx_cfg.txDisable   = 0;
@@ -253,6 +254,7 @@ void *ui_threadFunc(void *arg)
                 rtx_cfg.rxToneEn    = 0;
                 rtx_cfg.txToneEn    = 0;
                 rtx_cfg.toneEn      = false;
+                rtx_cfg.monitor     = 0;
                 rtx_cfg.txDisable   = 1;
             }
 #endif
@@ -265,6 +267,7 @@ void *ui_threadFunc(void *arg)
                 rtx_cfg.rxToneEn  = 0;
                 rtx_cfg.txToneEn  = 0;
                 rtx_cfg.toneEn    = false;
+                rtx_cfg.monitor   = 0;
                 rtx_cfg.txDisable = 1;
             }
 #endif

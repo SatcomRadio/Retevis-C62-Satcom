@@ -255,6 +255,8 @@ static void migrate(void)
     for (uint8_t z = 0; z < OLD_ZONES; z++) {
         if (best < 0 || zoneCountLocked(z) == 0)
             loadZone(z); /* Nothing to move: the zone as in flash */
+        else if (zoneSeq[z] == 1)
+            continue;    /* Already written on an interrupted first pass */
         else if (storeZone(z) < 0)
             return;      /* Again at the next power on */
     }
@@ -346,7 +348,8 @@ bool memch_read(uint16_t slot, channel_t *ch)
     ch->rx_only = (r->reserved[0] & MEMCH_M_RX_ONLY) ? 1 : 0;
     ch->rx_frequency = r->rx;
     ch->tx_frequency = r->tx;
-    ch->power = (uint32_t)r->power * 100;
+    uint8_t pwr = (r->power > 50u) ? 50u : r->power;
+    ch->power = (uint32_t)pwr * 100u;
 
     switch (mode) {
         case OPMODE_FM:
@@ -362,7 +365,7 @@ bool memch_read(uint16_t slot, channel_t *ch)
         case OPMODE_DMR:
             ch->dmr.rxColorCode = r->reserved[1] & 0x0f;
             ch->dmr.txColorCode = (r->reserved[1] >> 4) & 0x0f;
-            ch->dmr.dmr_timeslot = r->reserved[2];
+            ch->dmr.dmr_timeslot = (r->reserved[2] <= 2u) ? r->reserved[2] : 0u;
             ch->dmr.txTg = (uint32_t)r->rxTone | ((uint32_t)r->txTone << 8)
                          | ((uint32_t)r->reserved[3] << 16);
             if (r->flags & MEMCH_F_RX_TONE)
@@ -371,11 +374,11 @@ bool memch_read(uint16_t slot, channel_t *ch)
                 ch->dmr.txFlags |= DMR_CH_PRIVATE;
             if (r->flags & MEMCH_F_RX_DCS)
                 ch->dmr.txFlags |= DMR_CH_TS_SET;
-            if (ch->dmr.txFlags == 0u && r->reserved[2] != 0u)
+            if (ch->dmr.txFlags == 0u && ch->dmr.dmr_timeslot != 0u)
                 ch->dmr.txFlags = DMR_CH_CC_SET | DMR_CH_TS_SET;
             break;
         case OPMODE_NXDN:
-            ch->nxdn.ran = r->reserved[1];
+            ch->nxdn.ran = (r->reserved[1] <= 64u) ? r->reserved[1] : 0u;
             ch->nxdn.txTg = (uint16_t)r->reserved[2]
                           | ((uint16_t)r->reserved[3] << 8);
             ch->nxdn.lcn = (uint16_t)r->rxTone | ((uint16_t)r->txTone << 8);
@@ -384,16 +387,18 @@ bool memch_read(uint16_t slot, channel_t *ch)
             ch->m17.rxCan = r->reserved[1] & 0x0f;
             ch->m17.txCan = (r->reserved[1] >> 4) & 0x0f;
             break;
-        case OPMODE_P25:
-            ch->p25.rxNac = (uint16_t)r->reserved[1]
-                          | ((uint16_t)r->reserved[2] << 8);
+        case OPMODE_P25: {
+            uint16_t nac = (uint16_t)r->reserved[1]
+                         | ((uint16_t)r->reserved[2] << 8);
+            ch->p25.rxNac = (nac <= 4096u) ? nac : 0u;
             ch->p25.flags = r->reserved[3];
             ch->p25.siteIdx = 0xFF;
             ch->p25.txTg = (uint16_t)r->rxTone | ((uint16_t)r->txTone << 8);
             break;
+        }
         case OPMODE_YSF:
-            ch->ysf.rxDgId = r->reserved[1];
-            ch->ysf.txDgId = r->reserved[2];
+            ch->ysf.rxDgId = (r->reserved[1] <= 99u) ? r->reserved[1] : 0u;
+            ch->ysf.txDgId = (r->reserved[2] <= 100u) ? r->reserved[2] : 0u;
             break;
         default:
             break;

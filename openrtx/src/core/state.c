@@ -61,7 +61,7 @@ static void state_sanitiseSettings(void)
         s->display_timer = TIMER_30S;
     if (s->dimTimer > TIMER_1H)
         s->dimTimer = TIMER_OFF;
-    if (s->dimLevel > DIM_LEVEL_MAX)
+    if (s->dimLevel > DIM_LEVEL_MAX || (s->dimLevel > 0 && s->dimLevel < DIM_LEVEL_MIN))
         s->dimLevel = 0;
     if (s->batteryStyle > BATTERY_PERCENT_IN_ICON)
         s->batteryStyle = BATTERY_ICON_PERCENT;
@@ -117,6 +117,37 @@ static void state_sanitiseSettings(void)
         s->dstarRefPrefix = 0;
     if (s->dstarRefMod > 4)
         s->dstarRefMod = 0;
+#ifdef CONFIG_SCAN
+    {
+        uint8_t sr = s->scanResume & 0x0Fu;
+        uint8_t sp = (s->scanResume >> 4) & 0x03u;
+        if (sr > 6u)
+            sr = 0u;
+        if (sp > 2u)
+            sp = 0u;
+        s->scanResume = (uint8_t)(sr | (sp << 4));
+    }
+#endif
+    if (s->fmBcl > 2)
+        s->fmBcl = 0;
+#ifdef CONFIG_DMR_RX
+    if (s->dmrAdmit > 2)
+        s->dmrAdmit = 0;
+    if (s->dmrSlotFilter > 2)
+        s->dmrSlotFilter = 0;
+#endif
+    if (s->nxdnAdmit > 2)
+        s->nxdnAdmit = 0;
+    if (s->digRxBoost > 2)
+        s->digRxBoost = 0;
+    if (s->digMicGain > 3)
+        s->digMicGain = 0;
+    if (s->dwEnabled > 1)
+        s->dwEnabled = 0;
+    if (s->scanRangeLo >= s->scanRangeHi) {
+        s->scanRangeLo = 0;
+        s->scanRangeHi = 0;
+    }
 
     s->callsign[sizeof(s->callsign) - 1] = '\0';
     s->m17_dest[sizeof(s->m17_dest) - 1] = '\0';
@@ -147,6 +178,7 @@ void state_init()
     if (nvm_readVfoChannelData(&state.channel) < 0) {
         state.channel = cps_getDefaultChannel();
     }
+    state.channel.name[sizeof(state.channel.name) - 1] = '\0';
 
     /*
      * The VFO is stored from the current channel, maybe a receive-only one
