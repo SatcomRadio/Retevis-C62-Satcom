@@ -1,6 +1,6 @@
 {
-  "version": "Ultra 62 v2.4.0",
-  "updated": "2026-12-15",
+  "version": "Ultra 62 v2.5.0",
+  "updated": "2026-12-16",
   "notes": "https://github.com/ralfstingervip/Retevis-C62-Ultra62/blob/main/scripts/c62/CHANGELOG.md",
   "burner": {
     "file": "burner_venus.bin",
@@ -18,23 +18,23 @@
       "id": "full",
       "name": "Ultra 62 Full",
       "badge": "Recommended",
-      "tagline": "All Modes + Digital Voice + TX (v2.4.0)",
-      "description": "FM (TOT/BCL/Monitor/Reverse), Channel Zones (20 x 100) + Zone Scan, Pager RX (POCSAG/FLEX), Band Scope, APRS Position Beacons & Message Inbox, D-STAR RX/TX + Reflector Quick-Link, P25 Phase 1 + Multi-System Trunking/Lockouts + Voice/TX, YSF DN/VW + TX DG-ID/Splits, DMR Voice/TX + Talker Alias/TG Filter, NXDN48 Voice/TX, TETRA + Ignore/Save, M17, Dual-Watch, Range Scan, Programmable P1/P2 Keys, and On-Radio Channel Editor with Edit VFO (VFO = channel routing).",
+      "tagline": "All Modes + Digital Voice + TX + Updated Dark UI (v2.5.0)",
+      "description": "Updated dark UI & splash screen across all screens, FM (TOT/BCL/Monitor/Reverse), Channel Zones (20 x 100) + Zone Scan, Pager RX (POCSAG/FLEX), Band Scope, APRS Position Beacons & Message Inbox, D-STAR RX/TX + Reflector Quick-Link, P25 Phase 1 + Multi-System Trunking/Lockouts + Voice/TX, YSF DN/VW + TX DG-ID/Splits, DMR Voice/TX + Talker Alias/TG Filter, NXDN48 Voice/TX, TETRA + Ignore/Save, M17, Dual-Watch, Range Scan, Programmable P1/P2 Keys, and On-Radio Channel Editor with Edit VFO (VFO = channel routing).",
       "file": "ultra62-full.bin",
       "address": 0,
-      "size": 883080,
-      "md5": "91626a0d6215a430dfeca1d16476777f"
+      "size": 890672,
+      "md5": "a49f45e9f577d2e24184ac501977a464"
     },
     {
       "id": "novoice",
       "name": "Ultra 62 No-Voice",
       "badge": "Patent-Free",
-      "tagline": "All Modes without AMBE/IMBE Vocoders (v2.4.0)",
-      "description": "FM (TOT/BCL/Monitor/Reverse), Channel Zones (20 x 100) + Zone Scan, Pager RX (POCSAG/FLEX), Band Scope, APRS Position Beacons & Message Inbox, M17, TETRA + Ignore/Save, Dual-Watch, Range Scan, Programmable P1/P2 Keys, On-Radio Channel Editor with Edit VFO, plus D-STAR, P25 Phase 1 (Multi-System Trunking/Lockouts), YSF, DMR (Talker Alias/TG Filter), and NXDN metadata without vocoder audio.",
+      "tagline": "All Modes without AMBE/IMBE Vocoders + Updated Dark UI (v2.5.0)",
+      "description": "Updated dark UI & splash screen across all screens, FM (TOT/BCL/Monitor/Reverse), Channel Zones (20 x 100) + Zone Scan, Pager RX (POCSAG/FLEX), Band Scope, APRS Position Beacons & Message Inbox, M17, TETRA + Ignore/Save, Dual-Watch, Range Scan, Programmable P1/P2 Keys, On-Radio Channel Editor with Edit VFO, plus D-STAR, P25 Phase 1 (Multi-System Trunking/Lockouts), YSF, DMR (Talker Alias/TG Filter), and NXDN metadata without vocoder audio.",
       "file": "ultra62-novoice.bin",
       "address": 0,
-      "size": 627216,
-      "md5": "4dc9cdd00f6a4cdadc19dd90dd8f475e"
+      "size": 636628,
+      "md5": "c08463c89dd6e1ebd01fd8478bfaaf64"
     }
   ]
 }
