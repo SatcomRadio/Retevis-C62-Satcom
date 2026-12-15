@@ -66,7 +66,9 @@ void pclink_txKey(bool on)
 {
     int64_t now = k_uptime_get();
     if (on && !keyed) {
-        ringTail = ringHead; /* Nothing left over from before */
+        if (!feeding)
+            __atomic_store_n(&ringTail, __atomic_load_n(&ringHead, __ATOMIC_ACQUIRE),
+                             __ATOMIC_RELEASE);
         readPrimed = false;
         keyStart = now;
         lastAudio = now;
@@ -83,10 +85,11 @@ void pclink_txAudio(const int16_t *samples, size_t n)
         return;
     lastAudio = k_uptime_get();
     audioCame = true;
-    uint32_t head = ringHead;
-    for (size_t i = 0; i < n && head - ringTail < TX_RING; i++)
+    uint32_t head = __atomic_load_n(&ringHead, __ATOMIC_RELAXED);
+    uint32_t tail = __atomic_load_n(&ringTail, __ATOMIC_ACQUIRE);
+    for (size_t i = 0; i < n && head - tail < TX_RING; i++)
         ring[head++ % TX_RING] = samples[i];
-    ringHead = head;
+    __atomic_store_n(&ringHead, head, __ATOMIC_RELEASE);
 }
 
 bool pclink_remotePtt(void)
@@ -100,8 +103,9 @@ bool pclink_remotePtt(void)
         return false;
     }
     /* The modes that send the computer's speech; the others would send the
-     * radio's own microphone */
-    uint8_t mode = state.channel.mode;
+     * radio's own microphone (use active rtx.opMode so APRS/Pager overrides
+     * are not bypassed). */
+    uint8_t mode = rtx_getCurrentStatus().opMode;
 #if defined(CONFIG_DMR_TX) && defined(CONFIG_DMR_VOICE)                        \
     && defined(CONFIG_DMR_TX_VOICE)
     if (mode == OPMODE_DMR)
@@ -173,8 +177,10 @@ void remoteAudio_read(int16_t *samples, size_t n)
         readPrimed = true;
 
     size_t got = 0;
-    while (got < n && ringHead != ringTail)
-        samples[got++] = ring[ringTail++ % TX_RING];
+    uint32_t tail = __atomic_load_n(&ringTail, __ATOMIC_RELAXED);
+    while (got < n && __atomic_load_n(&ringHead, __ATOMIC_ACQUIRE) != tail)
+        samples[got++] = ring[tail++ % TX_RING];
+    __atomic_store_n(&ringTail, tail, __ATOMIC_RELEASE);
     /* Ran dry: silence, and the prefill again before the next */
     if (got < n)
         readPrimed = false;
@@ -204,14 +210,17 @@ static void feed(void)
         stream_sample_t *out = outputStream_getIdleBuffer(stream);
         if (out == NULL)
             break;
+        uint32_t tail = __atomic_load_n(&ringTail, __ATOMIC_RELAXED);
+        uint32_t head = __atomic_load_n(&ringHead, __ATOMIC_ACQUIRE);
         for (size_t i = 0; i < TX_HALF; i++) {
-            uint32_t avail = ringHead - ringTail;
+            uint32_t avail = head - tail;
             if (!primed && avail >= TX_PREFILL)
                 primed = true;
             if (primed && avail == 0)
                 primed = false; /* Ran dry: wait for the prefill again */
-            out[i] = primed ? ring[ringTail++ % TX_RING] : 0;
+            out[i] = primed ? ring[tail++ % TX_RING] : 0;
         }
+        __atomic_store_n(&ringTail, tail, __ATOMIC_RELEASE);
         if (!outputStream_sync(stream, true))
             break;
     }

@@ -155,9 +155,11 @@ int cps_readChannel(channel_t *channel, uint16_t pos)
         channel->nxdn.txTg = (uint16_t)c.txTone | ((uint16_t)c.toneFlags << 8);
         channel->nxdn.lcn = (uint16_t)c.reserved | ((uint16_t)c.extra << 8);
     } else if (c.mode == OPMODE_P25) {
-        channel->p25.rxNac = (uint16_t)c.rxTone | ((uint16_t)c.txTone << 8);
+        uint16_t nac = (uint16_t)c.rxTone | ((uint16_t)c.txTone << 8);
+        channel->p25.rxNac = (nac <= 4096u) ? nac : 0u;
         channel->p25.flags = c.toneFlags & (uint8_t)~CHLIST_P25_CH_TXTG;
-        channel->p25.siteIdx = c.reserved;
+        channel->p25.siteIdx =
+            (c.toneFlags & CHLIST_P25_CH_SITE) ? c.reserved : 0xFFu;
         if ((c.toneFlags & CHLIST_P25_CH_TXTG) != 0u) {
             channel->p25.txTg = (uint16_t)c.reserved
                               | ((uint16_t)c.extra << 8);

@@ -251,9 +251,18 @@ static void printKnobs(void)
 {
     char text[CTRL_TEXT_MAX];
     int n = snprintf(text, sizeof(text), "sk");
-    for (size_t i = 0; i < ARRAY_SIZE(knobs); i++)
-        n += snprintf(text + n, sizeof(text) - n, " %s=%ld", knobs[i].name,
-                      (long)*knobs[i].value);
+    if (n < 0)
+        return;
+    for (size_t i = 0; i < ARRAY_SIZE(knobs) && (size_t)n < sizeof(text) - 1;
+         i++) {
+        int w = snprintf(text + n, sizeof(text) - (size_t)n, " %s=%ld",
+                         knobs[i].name, (long)*knobs[i].value);
+        if (w < 0 || (size_t)w >= sizeof(text) - (size_t)n) {
+            n = (int)(sizeof(text) - 1);
+            break;
+        }
+        n += w;
+    }
     baseband_dump_send_text(text, n);
 }
 
@@ -276,8 +285,18 @@ static void spectrumDump(void)
     for (unsigned part = 0; part < SPECTRUM_BINS / 20; part++) {
         char text[CTRL_TEXT_MAX];
         int n = snprintf(text, sizeof(text), "sp%u", part);
-        for (unsigned i = part * 20; i < (part + 1) * 20; i++)
-            n += snprintf(text + n, sizeof(text) - n, " %d", sw.rssi[i]);
+        if (n < 0)
+            continue;
+        for (unsigned i = part * 20;
+             i < (part + 1) * 20 && (size_t)n < sizeof(text) - 1; i++) {
+            int w = snprintf(text + n, sizeof(text) - (size_t)n, " %d",
+                             sw.rssi[i]);
+            if (w < 0 || (size_t)w >= sizeof(text) - (size_t)n) {
+                n = (int)(sizeof(text) - 1);
+                break;
+            }
+            n += w;
+        }
         baseband_dump_send_text(text, n);
     }
 }

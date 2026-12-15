@@ -32,8 +32,8 @@
 #endif
 
 #ifndef BBDUMP_RING_SIZE
-#if C62_BASEBAND_DUMP_BURST
-#define BBDUMP_RING_SIZE (1024 * 1024) /* PSRAM; a power of two */
+#if C62_BASEBAND_DUMP_BURST && !defined(C62_REMOTE)
+#define BBDUMP_RING_SIZE (512 * 1024) /* PSRAM; fits within 1792 KiB PSRAMAP */
 #else
 #define BBDUMP_RING_SIZE (256 * 1024) /* Streaming / remote; power of two */
 #endif

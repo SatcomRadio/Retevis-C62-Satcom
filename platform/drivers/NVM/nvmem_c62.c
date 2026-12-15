@@ -111,6 +111,8 @@ BUILD_ASSERT(C62_EEEP_SIZE + MEMCH_OLD_SIZE
 
 /* Never past the zones: factory_cal follows them */
 #define ZONE_SIZE FIXED_PARTITION_SIZE(zone_partition)
+BUILD_ASSERT(ZONE_BASE + ZONE_SIZE <= 0x3B0000,
+             "zone partition overlaps factory_cal");
 
 int memch_flashRead(uint32_t off, void *buf, size_t len)
 {
@@ -135,7 +137,7 @@ int memch_flashWrite(uint32_t off, const void *buf, size_t len)
 
 int memch_legacyRead(uint32_t off, void *buf, size_t len)
 {
-    if (off + len > MEMCH_OLD_SIZE)
+    if (off > MEMCH_OLD_SIZE || len > MEMCH_OLD_SIZE - off)
         return -1;
     return nvm_devRead(&eflash, MEMCH_OLD_BASE + off, buf, len) < 0 ? -1 : 0;
 }
@@ -230,6 +232,8 @@ static bool readHeader(uint8_t sector, struct callHeader *h)
     return h->magic == CALL_MAGIC
         && h->crc == chlist_crc32(&h->info, sizeof(h->info))
         && h->info.frames > 0
+        && h->info.frames <= callStore_maxFrames()
+        && sectorsOf(h->info.frames) > 0
         && sector + sectorsOf(h->info.frames) <= CALL_SECTORS;
 }
 
@@ -295,7 +299,7 @@ int callStore_read(uint32_t seq, uint32_t first, uint8_t *buf, uint32_t count)
         if (readHeader(calls[i].sector, &h)) {
             if (first >= h.info.frames)
                 count = 0;
-            else if (first + count > h.info.frames)
+            else if (count > h.info.frames - first)
                 count = h.info.frames - first;
             uint32_t addr = sectorAddr(calls[i].sector) + CALL_HDR
                           + first * CALLSTORE_FRAME_BYTES;

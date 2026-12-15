@@ -482,13 +482,22 @@ static void set(settings_t *s, const struct item *it, int32_t v)
 size_t pclink_settingsText(char *buf, size_t cap)
 {
     settings_t s;
+    bool m17Mem = false;
+    uint8_t m17Can = 0;
     pthread_mutex_lock(&state_mutex);
     s = state.settings;
+#ifdef CONFIG_M17
+    if (state.channel.mode == OPMODE_M17) {
+        m17Mem = true;
+        m17Can = state.channel.m17.rxCan;
+    }
+#endif
     pthread_mutex_unlock(&state_mutex);
 
     size_t n = 0;
     for (size_t i = 0; i < ITEMS && n < cap; i++) {
-        int32_t val = get(&s, &items[i]);
+        int32_t val = (m17Mem && !strcmp(items[i].key, "can")) ? (int32_t)m17Can
+                                                               : get(&s, &items[i]);
         int w;
         if (items[i].kind == SIGNED) {
             w = snprintf(buf + n, cap - n, "%s%s=%ld", n ? "\t" : "",
@@ -545,7 +554,19 @@ bool pclink_settingsSet(const char *key, const char *value)
                           state.settings.M17_meta_text;
         memset(to, 0, max + 1);
         memcpy(to, value, strlen(value));
+#ifdef CONFIG_APRS
+        char aprsCall[CALLSIGN_MAX + 1];
+        uint8_t aprsSsid = state.settings.aprsSsid;
+        if (call) {
+            memcpy(aprsCall, state.settings.callsign, CALLSIGN_MAX);
+            aprsCall[CALLSIGN_MAX] = '\0';
+        }
+#endif
         pthread_mutex_unlock(&state_mutex);
+#ifdef CONFIG_APRS
+        if (call)
+            aprs_setMyCall(aprsCall, aprsSsid);
+#endif
         ui_settingsChanged();
         return true;
     }
@@ -603,7 +624,24 @@ bool pclink_settingsSet(const char *key, const char *value)
         }
         pthread_mutex_lock(&state_mutex);
         set(&state.settings, &items[i], val);
+#ifdef CONFIG_APRS
+        bool updCall = !strcmp(key, "assid");
+        bool updPath = !strcmp(key, "apath");
+        char aprsCall[CALLSIGN_MAX + 1];
+        uint8_t aprsSsid = state.settings.aprsSsid;
+        uint8_t aprsPath = state.settings.aprsPath;
+        if (updCall) {
+            memcpy(aprsCall, state.settings.callsign, CALLSIGN_MAX);
+            aprsCall[CALLSIGN_MAX] = '\0';
+        }
+#endif
         pthread_mutex_unlock(&state_mutex);
+#ifdef CONFIG_APRS
+        if (updCall)
+            aprs_setMyCall(aprsCall, aprsSsid);
+        if (updPath)
+            aprs_setPath(aprsPath);
+#endif
         ui_settingsChanged();
         return true;
     }

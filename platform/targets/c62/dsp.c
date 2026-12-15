@@ -103,10 +103,10 @@ int lsf_dsp_init(void)
     /* Configure share memory bank 4 to be accessed by AHB-S */
     IP_SYSCTRL->REG_AP_CTRL1.bit.AP_RAM_SEL = (1 << AP_SYS_RAM_BANK_IDX);
 
-    /* Zero memory bank 4 */
+    /* Zero memory bank 4 and flush to SRAM before DSP starts */
     memset((void *)AP_SYS_RAM_BANK_ADDR, 0x00, AP_SYS_RAM_BANK_SIZE);
-    dcache_invalidate_range(AP_SYS_RAM_BANK_ADDR,
-                            AP_SYS_RAM_BANK_ADDR + AP_SYS_RAM_BANK_SIZE);
+    dcache_flush_range(AP_SYS_RAM_BANK_ADDR,
+                       AP_SYS_RAM_BANK_ADDR + AP_SYS_RAM_BANK_SIZE);
 
 #if defined(CONFIG_LSF_DSP_LOAD_ON_BOOT)
     LOG_DBG("Auto load DSP firmware from %s (offset: 0x%08x, size: %u)",

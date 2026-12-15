@@ -50,6 +50,31 @@ extern void kbd_c62_remotePress(uint32_t keys, uint32_t ms);
 /* A short press, and one past the long-press time (700 ms, input.h) */
 #define KEY_SHORT_MS 150
 #define KEY_LONG_MS 900
+#define KEY_GAP_MS 60
+#define KEY_QUEUE_LEN 16
+
+static struct {
+    uint32_t keys;
+    uint16_t holdMs;
+} keyQueue[KEY_QUEUE_LEN];
+static uint8_t keyQHead;
+static uint8_t keyQTail;
+static int64_t keyNextAt;
+
+static void keyQueuePump(void)
+{
+    if (keyQTail == keyQHead)
+        return;
+    int64_t now = k_uptime_get();
+    if (now < keyNextAt)
+        return;
+    uint8_t idx = keyQTail % KEY_QUEUE_LEN;
+    uint32_t keys = keyQueue[idx].keys;
+    uint16_t hold = keyQueue[idx].holdMs;
+    keyQTail++;
+    kbd_c62_remotePress(keys, hold);
+    keyNextAt = now + hold + KEY_GAP_MS;
+}
 
 static const struct {
     const char *name;
@@ -82,7 +107,13 @@ static bool pressKeys(char *spec, bool longPress)
     }
     if (keys == 0)
         return false;
-    kbd_c62_remotePress(keys, longPress ? KEY_LONG_MS : KEY_SHORT_MS);
+    if ((uint8_t)(keyQHead - keyQTail) >= KEY_QUEUE_LEN)
+        return false;
+    uint8_t idx = keyQHead % KEY_QUEUE_LEN;
+    keyQueue[idx].keys = keys;
+    keyQueue[idx].holdMs = longPress ? KEY_LONG_MS : KEY_SHORT_MS;
+    keyQHead++;
+    keyQueuePump();
     return true;
 }
 
@@ -547,6 +578,7 @@ static void execute(char *cmd)
 
 void pclink_cmdPoll(void)
 {
+    keyQueuePump();
     if (__atomic_exchange_n(&rxOverflow, false, __ATOMIC_ACQ_REL)) {
         uint32_t head = __atomic_load_n(&rxHead, __ATOMIC_ACQUIRE);
         __atomic_store_n(&rxTail, head, __ATOMIC_RELEASE);

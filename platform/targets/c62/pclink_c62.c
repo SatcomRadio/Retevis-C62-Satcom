@@ -87,6 +87,9 @@
 #ifdef CONFIG_APRS
 #include "core/aprs.h"
 #endif
+#ifdef CONFIG_PAGER
+#include "core/pager.h"
+#endif
 #include "hwconfig.h"
 
 /* The tone as the menus and the FM screen name it (ui_menu.c) */
@@ -109,7 +112,7 @@ static const uint8_t magic[4] = { 0xDA, 0xA5, 0xBE, 0xC3 };
 #define RESTART_MS 200
 
 #define STATUS_MAX 640
-#define INFO_MAX 900
+#define INFO_MAX 1280
 #define INFO_PERIOD_MS 1000
 #define PACKET_MAX (HEADER_SIZE + INFO_MAX + 2)
 /* The settings' text (pclink_settings_c62.c), looked at this often */
@@ -317,20 +320,24 @@ static void field(const char *key, const char *fmt, ...)
 {
     if (statusLen + 2 >= statusCap)
         return;
+    size_t savedLen = statusLen;
     int n = snprintf(statusText + statusLen, statusCap - statusLen,
                      "%s%s=", statusLen ? "\t" : "", key);
-    if (n < 0 || statusLen + (size_t)n >= statusCap)
+    if (n < 0 || statusLen + (size_t)n >= statusCap) {
+        statusText[savedLen] = '\0';
         return;
+    }
     statusLen += (size_t)n;
     va_list ap;
     va_start(ap, fmt);
     n = vsnprintf(statusText + statusLen, statusCap - statusLen, fmt, ap);
     va_end(ap);
-    if (n < 0)
+    if (n < 0 || statusLen + (size_t)n >= statusCap) {
+        statusLen = savedLen;
+        statusText[savedLen] = '\0';
         return;
+    }
     size_t end = statusLen + (size_t)n;
-    if (end >= statusCap)
-        end = statusCap - 1;
     /* Names: no tabs or control characters in a value */
     for (size_t i = statusLen; i < end; i++)
         if ((unsigned char)statusText[i] < 0x20
@@ -442,8 +449,8 @@ static void infoPacket(long long now)
     }
 #ifdef C62_PCLINK_CMD
     {
-        static const char letters[] = "?FDMTN PYS";
-        uint8_t modes[10];
+        static const char letters[] = "?FDMTN PYSG";
+        uint8_t modes[11];
         char ctl[sizeof(modes) + 1];
         uint8_t n = ui_modesBuiltIn(modes, sizeof(modes));
         for (uint8_t i = 0; i < n; i++)
@@ -477,7 +484,33 @@ static void infoPacket(long long now)
         field("txa", "%s", txa);
     }
 #endif
-    switch (state.channel.mode) {
+    /* Emit compact APRS & Pager fields BEFORE variable-length mode lists so
+     * a full TETRA cell can never truncate ax / axn / aprs / pager. */
+    bool modeOverridden = false;
+#ifdef CONFIG_APRS
+    if (aprs_requested())
+        modeOverridden = true;
+    field("aprs", "%d", aprs_requested() ? 1 : 0);
+    field("af", "%lu", (unsigned long)aprs_frequency());
+    field("arx", "%lu", (unsigned long)aprs_rxTotal());
+    field("atx", "%lu", (unsigned long)aprs_txTotal());
+#ifdef C62_PCLINK_CMD
+    {
+        uint32_t lines;
+        const char *result = pclink_aprsTxResult(&lines);
+        field("ax", "%s", result);
+        field("axn", "%lu", (unsigned long)lines);
+    }
+#endif
+#endif
+#ifdef CONFIG_PAGER
+    if (pager_requested())
+        modeOverridden = true;
+    field("pager", "%d", pager_requested() ? 1 : 0);
+    field("pf", "%lu", (unsigned long)pager_frequency());
+    field("prx", "%lu", (unsigned long)pager_rxTotal());
+#endif
+    if (!modeOverridden) switch (state.channel.mode) {
 #ifdef CONFIG_TETRA
         case OPMODE_TETRA: {
             char cell[CPS_STR_SIZE + 1];
@@ -635,21 +668,6 @@ static void infoPacket(long long now)
         default:
             break;
     }
-#ifdef CONFIG_APRS
-    /* Last: a full T mode info drops these, not the cell */
-    field("aprs", "%d", aprs_requested() ? 1 : 0);
-    field("af", "%lu", (unsigned long)aprs_frequency());
-    field("arx", "%lu", (unsigned long)aprs_rxTotal());
-    field("atx", "%lu", (unsigned long)aprs_txTotal());
-#ifdef C62_PCLINK_CMD
-    {
-        uint32_t lines;
-        const char *result = pclink_aprsTxResult(&lines);
-        field("ax", "%s", result);
-        field("axn", "%lu", (unsigned long)lines);
-    }
-#endif
-#endif
     lastInfo = now;
     frame(PCLINK_INFO, statusLen);
 }
@@ -668,13 +686,29 @@ static bool statusPacket(long long now)
 
     uint8_t mode = state.channel.mode;
     rtxStatus_t rtx = rtx_getCurrentStatus();
-    static const char modes[] = "?FDMTN PYS";
+    static const char modes[] = "?FDMTN PYSG";
     char nameBuf[CPS_STR_SIZE + 1];
     memcpy(nameBuf, state.channel.name, CPS_STR_SIZE);
     nameBuf[CPS_STR_SIZE] = '\0';
 
     uint32_t freq = state.channel.rx_frequency;
     bool memory = true;
+#ifdef CONFIG_APRS
+    if (aprs_requested()) {
+        mode = OPMODE_APRS;
+        freq = aprs_frequency();
+        memory = false;
+        nameBuf[0] = '\0';
+    }
+#endif
+#ifdef CONFIG_PAGER
+    if (pager_requested()) {
+        mode = OPMODE_PAGER;
+        freq = pager_frequency();
+        memory = false;
+        nameBuf[0] = '\0';
+    }
+#endif
 #ifdef CONFIG_TETRA
     if (mode == OPMODE_TETRA) {
         tetra_getStatus(&tetra);

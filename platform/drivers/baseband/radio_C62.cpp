@@ -129,7 +129,7 @@ static volatile int32_t rxOffset;
  */
 static bool vhfLna(uint32_t freq)
 {
-    return freq < 174000000;
+    return freq <= 174000000u;
 }
 
 /*
@@ -557,7 +557,7 @@ void radio_enableTx()
     BK4819_writeReg(&c62_bk4819, BK4819_REG_70, 0);
     unmuteAfTx();
 
-    if (config->txFrequency < 174000000) {
+    if (vhfLna(config->txFrequency)) {
         gpioDev_set(&c62_bk4819_gpio, GPIO_VHF_TX_PA);
     } else {
         gpioDev_set(&c62_bk4819_gpio, GPIO_UHF_TX_PA);
@@ -569,8 +569,9 @@ void radio_enableTx()
     // Need table for this instead of quadratic mapping,
     // and also consider frequency dependence of PA efficiency
     // and battery voltage, but for now just use a crude quadratic mapping
+    uint64_t p = std::min(config->txPower, 5000U);
     uint8_t power_percent =
-        std::min(config->txPower * config->txPower * 100 / (5000 * 5000), 100U);
+        static_cast<uint8_t>(std::min(p * p * 100ULL / (5000ULL * 5000ULL), 100ULL));
     if (power_percent > 60)
         power_percent = 60; // limit to 60% duty cycle for safety
     set_tx_power(power_percent);
@@ -681,7 +682,12 @@ rssi_t radio_getRssi()
         }
     }
 #endif
-    return bk4819_get_rssi(&c62_bk4819);
+    uint16_t raw = BK4819_readReg(&c62_bk4819, BK4819_REG_67) & 0x1ff;
+    static rssi_t lastRssi = -160;
+    if (raw == 0x1ff)
+        return lastRssi;
+    lastRssi = static_cast<rssi_t>(static_cast<int>(raw) / 2 - 160);
+    return lastRssi;
 }
 
 #ifdef CONFIG_FAST_COPY
