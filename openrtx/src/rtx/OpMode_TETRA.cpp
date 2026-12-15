@@ -1146,10 +1146,16 @@ void OpMode_TETRA::disable()
 
 void OpMode_TETRA::startSampling()
 {
+    if (basebandId >= 0 || basebandPath >= 0)
+        stopSampling();
     basebandPath = audioPath_request(SOURCE_RTX, SINK_MCU, PRIO_RX);
+    if (basebandPath < 0)
+        return;
     basebandId = audioStream_start(basebandPath, baseband, 2 * HALF_SAMPLES,
                                    TETRA_DEMOD_IN_RATE,
                                    STREAM_INPUT | BUF_CIRC_DOUBLE);
+    if (basebandId < 0)
+        stopSampling();
 }
 
 void OpMode_TETRA::stopSampling()
@@ -1249,7 +1255,14 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
         reset();
     }
 
-    if (audioPath_getStatus(basebandPath) != PATH_OPEN) {
+    uint8_t pstat = (basebandPath >= 0) ? audioPath_getStatus(basebandPath)
+                                        : PATH_CLOSED;
+    if (pstat == PATH_SUSPENDED) {
+        sleepFor(0, 10);
+        return;
+    }
+    if (pstat == PATH_CLOSED || basebandId < 0) {
+        startSampling();
         sleepFor(0, 10);
         return;
     }
@@ -1264,8 +1277,13 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
         if (dataErrors++ == 0) {
             resync(true);
             resetDmo();
-        } else
+        } else {
+            if (dataErrors >= 3) {
+                startSampling();
+                dataErrors = 0;
+            }
             sleepFor(0, 10);
+        }
         return;
     }
     dataErrors = 0;

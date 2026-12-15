@@ -185,8 +185,6 @@ void OpMode_APRS::endTx(bool done)
 
 void OpMode_APRS::update(rtxStatus_t *const status, const bool newCfg)
 {
-    (void)newCfg;
-
     /* Detect aprs_stop() or a Stop+Start within one rtx loop so a stale
      * CSMA-pending or in-flight TX frame can never go out on the new session */
     uint32_t curSession = 0;
@@ -202,10 +200,14 @@ void OpMode_APRS::update(rtxStatus_t *const status, const bool newCfg)
         sleepFor(0, 5);
         return;
     }
-    if (curSession != session) {
+    if (curSession != session || newCfg) {
         session = curSession;
-        txPending = false;
+        if (txPending) {
+            txPending = false;
+            aprs_txDrop();
+        }
         if (txStream >= 0) {
+            aprs_txDrop();
             endTx(false);
             status->opStatus = OFF;
         }
@@ -216,19 +218,27 @@ void OpMode_APRS::update(rtxStatus_t *const status, const bool newCfg)
     /* Transmitting: one half buffer per call, so that a new configuration
      * (aprs_stop() among them) is seen between them */
     if (txStream >= 0) {
-        stream_sample_t *out = outputStream_getIdleBuffer(txStream);
-        size_t n = (out != NULL) ? afsk_modRead(&mod, out, HALF_SAMPLES) : 0;
-        bool late = (getTick() - txStart) > TX_MAX_MS;
-        if (n > 0 && !late) {
-            memset(out + n, 0, (HALF_SAMPLES - n) * sizeof(*out));
-            if (outputStream_sync(txStream, true))
-                return;
-        }
-        bool done = (out != NULL && n == 0 && !late);
-        if (!done)
+        bool abort = (status->txDisable != 0)
+                  || !aprs_txAllowed(status->txFrequency);
+        if (abort) {
             aprs_txDrop();
-        endTx(done);
-        status->opStatus = OFF; /* Back to RX below */
+            endTx(false);
+            status->opStatus = OFF;
+        } else {
+            stream_sample_t *out = outputStream_getIdleBuffer(txStream);
+            size_t n = (out != NULL) ? afsk_modRead(&mod, out, HALF_SAMPLES) : 0;
+            bool late = (getTick() - txStart) > TX_MAX_MS;
+            if (n > 0 && !late) {
+                memset(out + n, 0, (HALF_SAMPLES - n) * sizeof(*out));
+                if (outputStream_sync(txStream, true))
+                    return;
+            }
+            bool done = (out != NULL && n == 0 && !late);
+            if (!done)
+                aprs_txDrop();
+            endTx(done);
+            status->opStatus = OFF; /* Back to RX below */
+        }
     }
 
     /* A frame to send: refused at once if transmitting is not allowed */
@@ -263,7 +273,7 @@ void OpMode_APRS::update(rtxStatus_t *const status, const bool newCfg)
         if (getTick() - queuedAt > CSMA_GIVEUP_MS) {
             txPending = false;
             aprs_txDrop();
-        } else if (clear && ((rand() >> 8) & 0xFF) <= CSMA_PERSIST) {
+        } else if (clear && (rand() & 0xFF) <= CSMA_PERSIST) {
             txPending = false;
             if (startTx(status))
                 return;

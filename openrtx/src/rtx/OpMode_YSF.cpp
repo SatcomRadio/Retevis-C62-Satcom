@@ -319,8 +319,13 @@ static bool txWanted(const rtxStatus_t *rtx)
     bool keyed = txKeyed(rtx);
     if (!keyed)
         txFailed = false;
-    if (!keyed || txFailed || rtx->txDisable)
+    if (!keyed || txFailed)
         return false;
+    if (rtx->txDisable) {
+        txFailed = true;
+        rtx_setTxRefuse(TX_REFUSE_RX_ONLY);
+        return false;
+    }
     if (!callsign_isSet(state.settings.callsign)) {
         txFailed = true;
         rtx_setTxRefuse(TX_REFUSE_NO_CALL);
@@ -616,12 +621,11 @@ void OpMode_YSF::pollControls(long long now)
     ysfLink_setDgIdFilter(&receiver.link, f.dgIdFilter);
 
     if (ysf_takeSkip()) {
-        callMuted = true;
+        if (ysf_statusActive())
+            callMuted = true;
         ysfSpeech_drop();
-        if (ysf_statusActive()) {
-            ysf_statusCallEnd(now, true);
-            (void)ysf_takeSkip();
-        }
+        ysf_statusCallEnd(now, true);
+        (void)ysf_takeSkip();
     }
 }
 

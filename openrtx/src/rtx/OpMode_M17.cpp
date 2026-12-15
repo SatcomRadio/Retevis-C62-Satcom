@@ -215,16 +215,16 @@ void OpMode_M17::offState(rtxStatus_t *const status)
     audioPath_release(txAudioPath);
     txAudioPath = -1;
 
-    if(startRx)
-    {
-        status->opStatus = RX;
-        return;
-    }
-
     if(txAllowed(status))
     {
         startTx = true;
         status->opStatus = TX;
+        return;
+    }
+
+    if(startRx)
+    {
+        status->opStatus = RX;
         return;
     }
 
@@ -406,6 +406,7 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
     {
         demodulator.stopBasebandSampling();
         locked = false;
+        startRx = true;
         status->opStatus = OFF;
     }
 
@@ -450,10 +451,13 @@ void OpMode_M17::txState(rtxStatus_t *const status)
         if(!dst.isEmpty())
             lsf.setDestination(dst);
 
-        streamType_t type;
+        streamType_t type = {};
         type.fields.dataMode = DATAMODE_STREAM;     // Stream
         type.fields.dataType = DATATYPE_VOICE;      // Voice data
-        type.fields.CAN      = status->can;             // Channel access number
+        type.fields.CAN      = status->can;         // Channel access number
+        type.fields.encType  = ENCRYPTION_NONE;
+        if(strlen(state.settings.M17_meta_text) > 0)
+            type.fields.encSubType = META_TEXT;
 
         lsf.setType(type);
 
@@ -488,7 +492,18 @@ void OpMode_M17::txState(rtxStatus_t *const status)
         radio_enableTx();
 
         modulator.invertPhase(invertTxPhase);
-        modulator.start();
+        if(!modulator.start())
+        {
+            radio_disableRtx();
+            codec_stop(txAudioPath);
+            audioPath_release(txAudioPath);
+            txAudioPath = -1;
+            txFailed = true;
+            rtx_setTxRefuse(TX_REFUSE_CODEC);
+            startRx = true;
+            status->opStatus = OFF;
+            return;
+        }
         modulator.sendPreamble();
         modulator.sendFrame(m17Frame);
     }

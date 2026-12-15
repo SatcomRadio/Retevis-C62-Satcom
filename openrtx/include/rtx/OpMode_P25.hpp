@@ -45,7 +45,7 @@ private:
     void applyTrunkRetune(uint32_t hz, bool toVc, bool toCc,
                           const char *reason, long long now);
     bool pollControls(long long now);
-    void startSampling();
+    bool startSampling();
     void stopSampling();
 
     bool startRx;

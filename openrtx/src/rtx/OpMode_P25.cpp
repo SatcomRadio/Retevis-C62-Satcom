@@ -952,6 +952,7 @@ void OpMode_P25::enable()
 #ifdef CONFIG_P25_TX
     startTx = false;
     txActive = false;
+    txFailed = false;
 #endif
     p25Speech_start();
 
@@ -971,6 +972,7 @@ void OpMode_P25::disable()
     startRx = false;
 #ifdef CONFIG_P25_TX
     startTx = false;
+    txFailed = false;
     if (txActive) {
         txEnd();
         platform_ledOff(RED);
@@ -993,12 +995,21 @@ void OpMode_P25::disable()
     p25Status_reset(0u);
 }
 
-void OpMode_P25::startSampling()
+bool OpMode_P25::startSampling()
 {
+    if (basebandId >= 0 || basebandPath >= 0)
+        stopSampling();
     basebandPath = audioPath_request(SOURCE_RTX, SINK_MCU, PRIO_RX);
+    if (basebandPath < 0)
+        return false;
     basebandId = audioStream_start(basebandPath, baseband, 2 * HALF_SAMPLES,
                                    P25_DEMOD_IN_RATE,
                                    STREAM_INPUT | BUF_CIRC_DOUBLE);
+    if (basebandId < 0) {
+        stopSampling();
+        return false;
+    }
+    return true;
 }
 
 void OpMode_P25::stopSampling()
@@ -1201,7 +1212,10 @@ void OpMode_P25::update(rtxStatus_t *const rtx, const bool newCfg)
     }
 
     if (startRx) {
-        startSampling();
+        if (!startSampling()) {
+            sleepFor(0, 10);
+            return;
+        }
         radio_enableRx();
         startRx = false;
     }

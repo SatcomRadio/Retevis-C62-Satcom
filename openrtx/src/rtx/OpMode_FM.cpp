@@ -131,8 +131,11 @@ static bool voxUpdate(const rtxStatus_t *status, bool sqlOpen)
     }
     if(!on)
     {
+        if(voxKeyed && (status->txDisable != 0))
+            voxWaitQuiet = true;
+        else if(level == 0)
+            voxWaitQuiet = false;
         voxKeyed = false;
-        voxWaitQuiet = false;
         return false;
     }
 
@@ -196,6 +199,20 @@ void OpMode_FM::disable()
     #if defined(CONFIG_FAST_COPY) || defined(CONFIG_SPECTRUM)
     borrowed = false;
     #endif
+    #ifdef CONFIG_REMOTE_AUDIO
+    if(remoteTx)
+    {
+        remoteAudio_stopTx();
+        remoteTx = false;
+    }
+    #endif
+    #ifdef CONFIG_DTMF
+    if(dtmfSending)
+    {
+        radio_setTxDtmf(0, 0);
+        dtmfSending = 0;
+    }
+    #endif
     radio_disableRtx();
     rfSqlOpen      = false;
     sqlOpen        = false;
@@ -208,6 +225,7 @@ void OpMode_FM::disable()
         audio_setMicMonitor(false);
     voxMonitoring = false;
     voxKeyed = false;
+    voxWaitQuiet = false;
     #endif
 }
 
@@ -526,6 +544,9 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
 
     if(keyed && !txRefused && (status->opStatus != TX) && (status->txDisable == 0))
     {
+        #ifdef CONFIG_REPLAY
+        audio_setRxRecord(false);
+        #endif
         audioPath_release(rxAudioPath);
         audioOpen = false;
         afOn = false;
@@ -541,6 +562,14 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         if(ptt)
             playTalkPermit(state.settings.talkPermit);
         #endif
+
+        // Re-check PTT after blocking talk-permit tone
+        if(ptt && !platform_getPttStatus())
+        {
+            enterRx = true;
+            prevKeyed = false;
+            return;
+        }
 
         #ifdef CONFIG_REMOTE_AUDIO
         // A computer's PTT: its microphone, not the radio's

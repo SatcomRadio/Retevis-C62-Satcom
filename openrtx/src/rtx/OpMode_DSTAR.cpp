@@ -364,8 +364,13 @@ static bool txWanted(const rtxStatus_t *rtx)
     bool keyed = txKeyed(rtx);
     if (!keyed)
         txFailed = false;
-    if (!keyed || txFailed || rtx->txDisable)
+    if (!keyed || txFailed)
         return false;
+    if (rtx->txDisable) {
+        txFailed = true;
+        rtx_setTxRefuse(TX_REFUSE_RX_ONLY);
+        return false;
+    }
     if (!callsign_isSet(state.settings.callsign)) {
         txFailed = true;
         rtx_setTxRefuse(TX_REFUSE_NO_CALL);
@@ -441,7 +446,7 @@ static bool txBegin(const rtxStatus_t *rtx)
     const bool vfo = ui_vfoMode();
     dstarTx_resolveRpt(vfo ? state.settings.dstarTxRpt1 : "",
                        vfo ? state.settings.dstarTxRpt2 : "",
-                       state.channel.name, txCall.rpt1, txCall.rpt2);
+                       vfo ? "" : state.channel.name, txCall.rpt1, txCall.rpt2);
 
     /* JARL D-STAR §4.2.2.1: Flag 1 bit 6 (0x40) = Repeater Communication */
     bool isRpt = dstarTx_isRpt(txCall.rpt1);
@@ -734,12 +739,11 @@ void OpMode_DSTAR::stopSampling()
 void OpMode_DSTAR::pollControls(long long now)
 {
     if (dstarStatus_takeSkip()) {
-        callMuted = true;
+        if (dstarStatus_active())
+            callMuted = true;
         dstarSpeech_drop();
-        if (dstarStatus_active()) {
-            dstarStatus_callEnd(now, true);
-            (void)dstarStatus_takeSkip();
-        }
+        dstarStatus_callEnd(now, true);
+        (void)dstarStatus_takeSkip();
     }
 }
 

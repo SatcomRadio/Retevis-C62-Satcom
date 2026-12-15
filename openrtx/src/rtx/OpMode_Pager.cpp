@@ -26,7 +26,7 @@
  * only one OpMode runs at a time. */
 #ifdef CONFIG_PAGER_SECTION
 #define PAGER_BSS_ATTR \
-    __attribute__((section(CONFIG_PAGER_SECTION), aligned(4)))
+    __attribute__((section(CONFIG_PAGER_SECTION), aligned(8)))
 #else
 #define PAGER_BSS_ATTR
 #endif
@@ -117,8 +117,6 @@ void OpMode_Pager::stopSampling()
 
 void OpMode_Pager::update(rtxStatus_t *const status, const bool newCfg)
 {
-    (void)newCfg;
-
     uint32_t curSession = 0;
     if (!pager_state(&curSession)) {
         session = curSession;
@@ -129,7 +127,7 @@ void OpMode_Pager::update(rtxStatus_t *const status, const bool newCfg)
         sleepFor(0, 5);
         return;
     }
-    if (curSession != session || pager_protocol() != proto) {
+    if (newCfg || curSession != session || pager_protocol() != proto) {
         session = curSession;
         resetDecoder();
     } else if (pager_speed(proto) != speed) {
