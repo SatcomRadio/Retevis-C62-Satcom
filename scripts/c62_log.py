@@ -7,9 +7,10 @@
 """Show and save the C62 TETRA log (C62_TETRA_LOG) from the programming cable.
 
 Each line is printed and appended to a file, prefixed with the computer's
-clock time; the radio's own time (seconds since power on) follows it. Press
-side key + 0 on the radio to send the log it kept, between lines marked
-"--- stored log". Stop with Ctrl+C.
+clock time; the radio's own time (seconds since power on) follows it. (In
+TETRA-only debug builds without Band Scope, side key + 0 dumps the stored
+log between "--- stored log" lines; on Ultra 62, side key + 0 opens Band
+Scope.) Stop with Ctrl+C.
 
 The DSP firmware writes its own debug lines to the same port ("[DBG]
 undefined: write blocked ...", audio track starts and stops): they are left

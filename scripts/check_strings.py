@@ -105,7 +105,8 @@ def main() -> int:
         return 2
 
     other_files = sorted(
-        p for p in UI_DIR.glob("*Strings.h") if p.name != SOURCE_FILE
+        p for p in UI_DIR.glob("*Strings.h")
+        if p.name != SOURCE_FILE and p.name.lower() != STRUCT_FILE.lower()
     )
     if not other_files:
         print(f"error: no translation string tables found alongside {SOURCE_FILE}", file=sys.stderr)
@@ -116,7 +117,9 @@ def main() -> int:
     # 1. Every *Strings.h file (English included) against the actual struct --
     # the check English-vs-others alone can't do, since it never questions
     # whether English itself still matches stringsTable_t.
-    for path in sorted(UI_DIR.glob("*Strings.h")):
+    for path in sorted(
+        p for p in UI_DIR.glob("*Strings.h") if p.name.lower() != STRUCT_FILE.lower()
+    ):
         fields = extract_fields(path)
 
         missing = [f for f in struct_fields if f not in fields]

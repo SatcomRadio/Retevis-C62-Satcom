@@ -148,10 +148,14 @@ def main():
                         a.channels, "-o", image], check=True,
                        stdout=subprocess.DEVNULL)
         cmd = [exe, "-c", image, "-f", str(a.start)]
-        for line in open(levels_file):
-            mhz, dbm, path = line.split()
-            dbm = override.get(round(float(mhz), 4), float(dbm))
-            cmd += ["-C", f"{mhz}:{dbm}:{path}"]
+        with open(levels_file, encoding="utf-8") as lf:
+            for line in lf:
+                line = line.strip()
+                if not line:
+                    continue
+                mhz, dbm, path = line.split(None, 2)
+                dbm = override.get(round(float(mhz), 4), float(dbm))
+                cmd += ["-C", f"{mhz}:{dbm}:{path}"]
         for spec in a.fade:
             cmd += ["-F", spec]
         if a.seconds:

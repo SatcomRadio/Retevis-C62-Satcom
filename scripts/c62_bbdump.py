@@ -268,6 +268,7 @@ def main():
                 sinks[key] = Sink(prefix, not args.no_fill)
             sinks[key].add(p)
 
+    port = None
     try:
         if args.input:
             with open(args.input, "rb") as f:
@@ -302,6 +303,8 @@ def main():
     except KeyboardInterrupt:
         print(file=sys.stderr)
     finally:
+        if port:
+            port.close()
         if raw:
             raw.close()
         for s in sinks.values():

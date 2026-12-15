@@ -517,7 +517,8 @@ def parse(text):
             rest_args = yargs[2:]
             if rest_args:
                 s0 = rest_args[0].strip()
-                if TX_WRAP_RE.match(s0) or s0.startswith(("+", "-")):
+                is_signed_shift = s0.startswith(("+", "-")) and number(s0, line) != -1
+                if TX_WRAP_RE.match(s0) or is_signed_shift:
                     tx_freq = parse_tx_freq(s0, freq, line)
                     rest_args = rest_args[1:]
                 else:
@@ -645,7 +646,8 @@ def parse(text):
             rest_args = pos_args[2:]
             if rest_args:
                 s0 = rest_args[0].strip()
-                if TX_WRAP_RE.match(s0) or s0.startswith(("+", "-")):
+                is_signed_shift = s0.startswith(("+", "-")) and number(s0, line) != -1
+                if TX_WRAP_RE.match(s0) or is_signed_shift:
                     tx_freq = parse_tx_freq(s0, freq, line)
                     rest_args = rest_args[1:]
                 else:
