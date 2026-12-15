@@ -714,6 +714,624 @@ const color_t color_grey = {60, 60, 60, 255};
 const color_t color_white = {255, 255, 255, 255};
 const color_t yellow_fab413 = {250, 180, 19, 255};
 
+/*
+ * ===================== Design system: shared chrome ========================
+ * (tokens and rules in ui_default.h)
+ */
+
+color_t _ui_tint(color_t c, uint8_t amount)
+{
+    return gfx_blend(c, UI_COLOR_BG, amount);
+}
+
+color_t _ui_levelColor(uint16_t value, uint16_t good, uint16_t fair)
+{
+    if (good >= fair) {
+        if (value >= good)
+            return UI_COLOR_RX;
+        if (value >= fair)
+            return UI_COLOR_WARN;
+        return UI_COLOR_TX;
+    }
+    // Lower is better
+    if (value <= good)
+        return UI_COLOR_RX;
+    if (value <= fair)
+        return UI_COLOR_WARN;
+    return UI_COLOR_TX;
+}
+
+color_t _ui_batteryColor(uint8_t charge, bool charging)
+{
+    if (charging)
+        return UI_COLOR_ACCENT;
+    if (charge < 20)
+        return UI_COLOR_TX;
+    if (charge < 50)
+        return UI_COLOR_WARN;
+    return UI_COLOR_RX;
+}
+
+/**
+ * Width of a text in pixels, without the screen-width limit of
+ * gfx_getTextWidth(): a few letters at a time.
+ */
+static uint16_t _ui_textWidth(fontSize_t font, const char *text)
+{
+    char part[9];
+    uint16_t width = 0;
+    size_t len = strlen(text);
+
+    for (size_t i = 0; i < len; i += sizeof(part) - 1) {
+        snprintf(part, sizeof(part), "%s", text + i);
+        width += gfx_getTextWidth(font, part);
+    }
+    return width;
+}
+
+/** Shorten a text in place to fit a width, ending it with "..". */
+static uint16_t _ui_fitText(char *text, fontSize_t font, uint16_t maxW)
+{
+    uint16_t w = _ui_textWidth(font, text);
+    size_t len = strlen(text);
+
+    if (w <= maxW)
+        return w;
+    while (len > 1 && w > maxW) {
+        text[--len] = '\0';
+        if (len >= 2) {
+            text[len - 1] = '.';
+            text[len - 2] = '.';
+        }
+        w = _ui_textWidth(font, text);
+    }
+    return w;
+}
+
+uint8_t _ui_printWrapped(point_t pos, fontSize_t font, color_t ink,
+                         const char *text, uint16_t maxW, uint8_t lineH,
+                         uint8_t maxLines, bool draw)
+{
+    char line[48];
+    size_t len = 0;
+    uint8_t lines = 0;
+    const char *p = text;
+
+    if (text == NULL || maxLines == 0)
+        return 0;
+
+    while (*p != '\0' && lines < maxLines) {
+        // The next word, and the spaces before it
+        const char *w = p;
+        while (*w == ' ')
+            w++;
+        const char *e = w;
+        while (*e != '\0' && *e != ' ' && *e != '\n')
+            e++;
+
+        char trial[48];
+        size_t wlen = (size_t)(e - w);
+        size_t tlen = len;
+        memcpy(trial, line, len);
+        if (tlen > 0 && wlen > 0 && tlen < sizeof(trial) - 1)
+            trial[tlen++] = ' ';
+        for (size_t i = 0; i < wlen && tlen < sizeof(trial) - 1; i++)
+            trial[tlen++] = w[i];
+        trial[tlen] = '\0';
+
+        if (len > 0 && _ui_textWidth(font, trial) > maxW) {
+            // The word starts the next line
+            line[len] = '\0';
+            if (draw) {
+                point_t lp = { pos.x, (int16_t)(pos.y + lines * lineH) };
+                gfx_printBuffer(lp, font, TEXT_ALIGN_LEFT, ink, line);
+            }
+            lines++;
+            len = 0;
+            p = w;
+            continue;
+        }
+        if (len == 0 && _ui_textWidth(font, trial) > maxW) {
+            // A word longer than the line: as much of it as fits
+            size_t n = 1;
+            char cut[48];
+            while (n < wlen && n < sizeof(cut) - 1) {
+                memcpy(cut, w, n + 1);
+                cut[n + 1] = '\0';
+                if (_ui_textWidth(font, cut) > maxW)
+                    break;
+                n++;
+            }
+            memcpy(line, w, n);
+            len = n;
+            p = w + n;
+        } else {
+            memcpy(line, trial, tlen);
+            len = tlen;
+            p = e;
+        }
+        if (*p == '\n' || *p == '\0' || len >= sizeof(line) - 1
+            || (p != e)) {
+            line[len] = '\0';
+            if (draw && len > 0) {
+                point_t lp = { pos.x, (int16_t)(pos.y + lines * lineH) };
+                gfx_printBuffer(lp, font, TEXT_ALIGN_LEFT, ink, line);
+            }
+            if (len > 0 || *p == '\n')
+                lines++;
+            len = 0;
+            if (*p == '\n')
+                p++;
+        }
+    }
+    return lines;
+}
+
+void _ui_drawDivider(int16_t y, int16_t x0, int16_t x1)
+{
+    if (x1 < x0)
+        return;
+    point_t p = { x0, y };
+    gfx_drawRect(p, (uint16_t)(x1 - x0 + 1), 1, UI_COLOR_HAIRLINE, true);
+}
+
+void _ui_drawTopBar(void)
+{
+    point_t origin = { 0, 0 };
+    gfx_drawRect(origin, UI_SCREEN_W, UI_TOPBAR_H, UI_COLOR_SURFACE, true);
+    _ui_drawDivider(UI_TOPBAR_H, 0, UI_SCREEN_W - 1);
+}
+
+void _ui_drawHeader(const char *title, uint16_t index, uint16_t count)
+{
+#if CONFIG_SCREEN_HEIGHT > 127
+    const fontSize_t titleFont = FONT_SIZE_8PT;
+    const fontSize_t countFont = FONT_SIZE_6PT;
+#else
+    const fontSize_t titleFont = FONT_SIZE_6PT;
+    const fontSize_t countFont = FONT_SIZE_5PT;
+#endif
+    char counter[12] = "";
+    char name[40];
+    uint16_t countW = 0;
+
+    gfx_clearScreen();
+    _ui_drawTopBar();
+
+    if (count > 1) {
+        snprintf(counter, sizeof(counter), "%u/%u",
+                 (unsigned)((index < count) ? index + 1 : count),
+                 (unsigned)count);
+        countW = _ui_textWidth(countFont, counter);
+        point_t cp = { (int16_t)(UI_SCREEN_W - UI_MARGIN - countW),
+                       UI_TOPBAR_BASE };
+        gfx_printBuffer(cp, countFont, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_3,
+                        counter);
+    }
+
+    if (title == NULL || title[0] == '\0')
+        return;
+    snprintf(name, sizeof(name), "%s", title);
+    uint16_t maxW = UI_SCREEN_W - 2 * UI_MARGIN
+                  - ((countW > 0) ? countW + UI_GAP * 2 : 0);
+    uint16_t titleW = _ui_fitText(name, titleFont, maxW);
+    point_t tp = { UI_MARGIN, UI_TOPBAR_BASE };
+    gfx_printBuffer(tp, titleFont, TEXT_ALIGN_LEFT, UI_COLOR_TEXT, name);
+
+    // The title underlined in the accent, on the hairline
+#ifdef CONFIG_PIX_FMT_RGB565
+    if (titleW > 1) {
+        point_t up = { UI_MARGIN, UI_TOPBAR_H };
+        gfx_drawRect(up, (uint16_t)(titleW - 1), 1, UI_COLOR_ACCENT, true);
+    }
+#else
+    (void)titleW;
+#endif
+}
+
+color_t _ui_drawListRow(int16_t top, bool selected, bool editing,
+                        bool scrollbar)
+{
+    return _ui_drawListRowH(top, UI_ROW_H, selected, editing, scrollbar);
+}
+
+color_t _ui_drawListRowH(int16_t top, uint16_t height, bool selected,
+                         bool editing, bool scrollbar)
+{
+    if (!selected)
+        return UI_COLOR_TEXT;
+
+    const int16_t x0 = (UI_ROW_H > 12) ? 2 : 0;
+    int16_t right = UI_SCREEN_W - x0 - (scrollbar ? UI_SCROLLBAR_W : 0);
+    uint16_t w = (uint16_t)(right - x0);
+    point_t p = { x0, top };
+    uint16_t h = height;
+    if (height > 12) {
+        if (editing) {
+            p.y = top;
+            h = height;
+        } else {
+            p.y = (int16_t)(top + 1);
+            h = (uint16_t)(height - 2);
+        }
+    }
+
+#ifdef CONFIG_PIX_FMT_RGB565
+    if (editing) {
+        gfx_drawRoundRect(p, w, h, UI_RADIUS, _ui_tint(UI_COLOR_WARN, 36),
+                          true);
+        gfx_drawRoundRect(p, w, h, UI_RADIUS, UI_COLOR_WARN, false);
+        return UI_COLOR_TEXT;
+    }
+    gfx_drawRoundRect(p, w, h, UI_RADIUS, UI_COLOR_SEL, true);
+    // The accent rail, inset from the rounded corners
+    point_t rail = { x0, (int16_t)(p.y + 3) };
+    gfx_drawRect(rail, UI_RAIL_W, (uint16_t)(h - 6), UI_COLOR_ACCENT, true);
+    return UI_COLOR_TEXT;
+#else
+    if (editing) {
+        gfx_drawRect(p, w, h, color_white, false);
+        return color_white;
+    }
+    gfx_drawRect(p, w, h, color_white, true);
+    return color_black;
+#endif
+}
+
+void _ui_drawListItem(int16_t top, char *label, const char *value,
+                      bool selected, bool editing, bool scrollbar)
+{
+    const fontSize_t font = layout.menu_font;
+    color_t ink = _ui_drawListRow(top, selected, editing, scrollbar);
+#ifdef CONFIG_PIX_FMT_RGB565
+    color_t valueInk = !selected ? UI_COLOR_TEXT_2
+                     : editing   ? UI_COLOR_WARN
+                                 : UI_COLOR_ACCENT;
+#else
+    color_t valueInk = ink;
+#endif
+    int16_t left = UI_MARGIN + ((UI_ROW_H > 12) ? 2 : 0);
+    int16_t right = UI_SCREEN_W - UI_MARGIN
+                  - (scrollbar ? UI_SCROLLBAR_W : 0);
+    int16_t baseline = (int16_t)(top + UI_ROW_BASELINE);
+    uint16_t avail = (uint16_t)(right - left);
+
+    if (value == NULL || value[0] == '\0') {
+        _ui_fitText(label, font, avail);
+        point_t p = { left, baseline };
+        gfx_printBuffer(p, font, TEXT_ALIGN_LEFT, ink, label);
+        return;
+    }
+
+    fontSize_t valueFont = font;
+    uint16_t labelW = _ui_textWidth(font, label);
+    uint16_t valueW = _ui_textWidth(valueFont, value);
+    if (labelW + UI_GAP + valueW > avail && valueFont > FONT_SIZE_6PT) {
+        valueFont = (fontSize_t)(valueFont - 1);
+        valueW = _ui_textWidth(valueFont, value);
+    }
+    if (valueW > avail)
+        valueW = avail;
+    if (labelW + UI_GAP + valueW > avail) {
+        uint16_t room = (avail > valueW + UI_GAP)
+                      ? (uint16_t)(avail - valueW - UI_GAP) : 0;
+        _ui_fitText(label, font, room);
+    }
+
+    point_t lp = { left, baseline };
+    gfx_printBuffer(lp, font, TEXT_ALIGN_LEFT, ink, label);
+    point_t vp = { (int16_t)(right - valueW), baseline };
+    gfx_printBufferClipped(vp, valueFont, TEXT_ALIGN_LEFT, valueInk, value,
+                           (uint16_t)right, 0, UI_SCREEN_H - 1);
+}
+
+void _ui_drawScrollbar(uint16_t first, uint16_t visible, uint16_t total,
+                       int16_t bottom)
+{
+    if (visible == 0 || total <= visible)
+        return;
+
+    const int16_t x = UI_SCREEN_W - 3;
+    int16_t trackY = UI_LIST_Y + 1;
+    int16_t trackH = (int16_t)(bottom - 2 - trackY);
+    if (trackH < 8)
+        return;
+
+    point_t tp = { x, trackY };
+    gfx_drawRoundRect(tp, 2, (uint16_t)trackH, 1, UI_COLOR_TRACK, true);
+
+    int16_t thumbH = (int16_t)((int32_t)trackH * visible / total);
+    if (thumbH < 6)
+        thumbH = 6;
+    if (thumbH > trackH)
+        thumbH = trackH;
+    uint16_t maxFirst = (uint16_t)(total - visible);
+    if (first > maxFirst)
+        first = maxFirst;
+    int16_t thumbY = (int16_t)(trackY
+                   + (int32_t)(trackH - thumbH) * first / maxFirst);
+    point_t bp = { x, thumbY };
+    gfx_drawRoundRect(bp, 2, (uint16_t)thumbH, 1, UI_COLOR_TEXT_3, true);
+}
+
+void _ui_drawHintBar(const char *left, const char *center, const char *right)
+{
+#if CONFIG_SCREEN_HEIGHT > 127
+    const fontSize_t font = FONT_SIZE_6PT;
+#else
+    const fontSize_t font = FONT_SIZE_5PT;
+#endif
+    point_t bar = { 0, UI_HINTBAR_Y };
+    gfx_drawRect(bar, UI_SCREEN_W, UI_HINTBAR_H, UI_COLOR_SURFACE, true);
+    _ui_drawDivider(UI_HINTBAR_Y, 0, UI_SCREEN_W - 1);
+
+    int16_t baseline = UI_SCREEN_H - 3;
+    if (left != NULL && left[0] != '\0') {
+        point_t p = { UI_MARGIN, baseline };
+        gfx_printBuffer(p, font, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2, left);
+    }
+    if (center != NULL && center[0] != '\0') {
+        uint16_t w = _ui_textWidth(font, center);
+        point_t p = { (int16_t)((UI_SCREEN_W - w) / 2), baseline };
+        gfx_printBuffer(p, font, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2, center);
+    }
+    if (right != NULL && right[0] != '\0') {
+        uint16_t w = _ui_textWidth(font, right);
+        point_t p = { (int16_t)(UI_SCREEN_W - UI_MARGIN - w), baseline };
+        gfx_printBuffer(p, font, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2, right);
+    }
+}
+
+uint16_t _ui_pillHeight(fontSize_t font)
+{
+    return (uint16_t)(gfx_getCapHeight(font) + 4);
+}
+
+uint16_t _ui_pillWidth(fontSize_t font, const char *text)
+{
+    uint16_t h = _ui_pillHeight(font);
+    uint16_t pad = (uint16_t)(h / 3 + 1);
+    return (uint16_t)(_ui_textWidth(font, text) + 2 * pad - 1);
+}
+
+uint16_t _ui_drawPill(point_t pos, fontSize_t font, const char *text,
+                      color_t ink, color_t fill, bool outline)
+{
+    uint16_t h = _ui_pillHeight(font);
+    uint16_t pad = (uint16_t)(h / 3 + 1);
+    uint16_t w = _ui_pillWidth(font, text);
+    uint8_t radius = (uint8_t)((h >= 8) ? (h / 2 - 2) : 1);
+
+    if (outline)
+        gfx_drawRoundRect(pos, w, h, radius, ink, false);
+    else
+        gfx_drawRoundRect(pos, w, h, radius, fill, true);
+
+    // TomThumb stands above its baseline, the others on it
+    uint8_t cap = gfx_getCapHeight(font);
+    int16_t baseline = (int16_t)(pos.y + 2 + cap - ((font == FONT_SIZE_5PT)
+                                                    ? 0 : 1));
+    point_t tp = { (int16_t)(pos.x + pad), baseline };
+    gfx_printBuffer(tp, font, TEXT_ALIGN_LEFT, ink, text);
+    return w;
+}
+
+uint16_t _ui_drawBadge(point_t pos, const char *text, uint8_t kind)
+{
+#if CONFIG_SCREEN_HEIGHT > 127
+    const fontSize_t font = FONT_SIZE_6PT;
+#else
+    const fontSize_t font = FONT_SIZE_5PT;
+#endif
+    color_t ink;
+
+    switch (kind) {
+        case UI_BADGE_ACCENT:
+            ink = UI_COLOR_ACCENT;
+            break;
+        case UI_BADGE_RX:
+            ink = UI_COLOR_RX;
+            break;
+        case UI_BADGE_TX:
+            ink = UI_COLOR_TX;
+            break;
+        case UI_BADGE_WARN:
+            ink = UI_COLOR_WARN;
+            break;
+        case UI_BADGE_BRAND:
+            ink = UI_COLOR_BRAND;
+            break;
+        case UI_BADGE_SOLID:
+#ifdef CONFIG_PIX_FMT_RGB565
+            return _ui_drawPill(pos, font, text, UI_COLOR_BG,
+                                UI_COLOR_ACCENT, false);
+#else
+            return _ui_drawPill(pos, font, text, color_black, color_white,
+                                false);
+#endif
+        default:
+#ifdef CONFIG_PIX_FMT_RGB565
+            return _ui_drawPill(pos, font, text, UI_COLOR_TEXT_2,
+                                UI_COLOR_SURFACE_2, false);
+#else
+            return _ui_drawPill(pos, font, text, color_white, color_black,
+                                true);
+#endif
+    }
+#ifdef CONFIG_PIX_FMT_RGB565
+    return _ui_drawPill(pos, font, text, ink, _ui_tint(ink, 48), false);
+#else
+    return _ui_drawPill(pos, font, text, ink, color_black, true);
+#endif
+}
+
+uint16_t _ui_drawBadgeRight(int16_t right, int16_t top, const char *text,
+                            uint8_t kind)
+{
+#if CONFIG_SCREEN_HEIGHT > 127
+    const fontSize_t font = FONT_SIZE_6PT;
+#else
+    const fontSize_t font = FONT_SIZE_5PT;
+#endif
+    uint16_t w = _ui_pillWidth(font, text);
+    point_t p = { (int16_t)(right - w), top };
+    _ui_drawBadge(p, text, kind);
+    return (uint16_t)p.x;
+}
+
+void _ui_drawMeter(point_t pos, uint16_t width, uint16_t height,
+                   uint16_t value, uint16_t max, color_t fill,
+                   uint8_t segment)
+{
+    if (width == 0 || height == 0)
+        return;
+    uint8_t radius = (height >= 4) ? 1 : 0;
+#ifdef CONFIG_PIX_FMT_RGB565
+    gfx_drawRoundRect(pos, width, height, radius, UI_COLOR_TRACK, true);
+#else
+    gfx_drawRect(pos, width, height, color_white, false);
+#endif
+    if (max == 0 || value == 0)
+        return;
+    uint16_t fw = (value >= max) ? width
+                : (uint16_t)(((uint32_t)width * value + max / 2) / max);
+    if (fw == 0)
+        fw = 1;
+    if (segment == 0) {
+        gfx_drawRoundRect(pos, fw, height, radius, fill, true);
+        return;
+    }
+    for (uint16_t x = 0; x < fw; x += (uint16_t)(segment + 1)) {
+        uint16_t sw = (uint16_t)((fw - x < segment) ? fw - x : segment);
+        point_t s = { (int16_t)(pos.x + x), pos.y };
+        gfx_drawRect(s, sw, height, fill, true);
+    }
+}
+
+void _ui_drawMeterTick(point_t pos, uint16_t width, uint16_t height,
+                       uint16_t value, uint16_t max, color_t color)
+{
+    if (max == 0 || width == 0)
+        return;
+    if (value > max)
+        value = max;
+    int16_t x = (int16_t)(pos.x + ((uint32_t)(width - 1) * value) / max);
+    point_t p = { x, (int16_t)(pos.y - 1) };
+    gfx_drawRect(p, 1, (uint16_t)(height + 2), color, true);
+}
+
+void _ui_drawLabeledMeter(int16_t top, const char *label, uint16_t value,
+                          uint16_t max, color_t fill)
+{
+    const int16_t meterX = 24;
+    if (label != NULL && label[0] != '\0') {
+        point_t lp = { UI_MARGIN, (int16_t)(top + 7) };
+        gfx_printBuffer(lp, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_3,
+                        label);
+    }
+    point_t mp = { meterX, (int16_t)(top + 2) };
+    _ui_drawMeter(mp, (uint16_t)(UI_SCREEN_W - UI_MARGIN - meterX), 5, value,
+                  max, fill, 3);
+}
+
+void _ui_drawCard(point_t pos, uint16_t width, uint16_t height)
+{
+    gfx_drawRoundRect(pos, width, height, UI_RADIUS, UI_COLOR_SURFACE, true);
+    gfx_drawRoundRect(pos, width, height, UI_RADIUS, UI_COLOR_HAIRLINE, false);
+}
+
+void _ui_dimScreen(void)
+{
+#ifdef CONFIG_PIX_FMT_RGB565
+    color_t veil = UI_COLOR_BG;
+    veil.alpha = 176;
+    point_t origin = { 0, 0 };
+    gfx_drawRect(origin, UI_SCREEN_W, UI_SCREEN_H, veil, true);
+#endif
+}
+
+void _ui_drawDialog(const char *title, const char *msg, uint8_t kind)
+{
+#if CONFIG_SCREEN_HEIGHT > 127
+    const fontSize_t titleFont = FONT_SIZE_8PT;
+    const fontSize_t msgFont = FONT_SIZE_6PT;
+    const int16_t margin = 6, pad = 9, msgH = 13, titleH = 15;
+    const int16_t titleCap = 11, msgCap = 8;
+#else
+    const fontSize_t titleFont = FONT_SIZE_6PT;
+    const fontSize_t msgFont = FONT_SIZE_5PT;
+    const int16_t margin = 2, pad = 3, msgH = 7, titleH = 9;
+    const int16_t titleCap = 8, msgCap = 6;
+#endif
+    color_t titleInk;
+    switch (kind) {
+        case UI_BADGE_RX:
+            titleInk = UI_COLOR_RX;
+            break;
+        case UI_BADGE_TX:
+            titleInk = UI_COLOR_TX;
+            break;
+        case UI_BADGE_WARN:
+            titleInk = UI_COLOR_WARN;
+            break;
+        case UI_BADGE_BRAND:
+            titleInk = UI_COLOR_BRAND;
+            break;
+        case UI_BADGE_NEUTRAL:
+            titleInk = UI_COLOR_TEXT;
+            break;
+        default:
+            titleInk = UI_COLOR_ACCENT;
+            break;
+    }
+
+    const int16_t x = margin;
+    const int16_t w = UI_SCREEN_W - 2 * margin;
+    const int16_t textX = (int16_t)(x + pad);
+    const uint16_t textW = (uint16_t)(w - 2 * pad);
+    point_t none = { 0, 0 };
+
+    // Lines of each part, the card as tall as they need (up to the screen)
+    uint8_t tLines = _ui_printWrapped(none, titleFont, titleInk, title, textW,
+                                      (uint8_t)titleH, 2, false);
+    int16_t room = (int16_t)(UI_SCREEN_H - 2 * margin - 2 * pad
+                   - (tLines > 0 ? (tLines - 1) * titleH + titleCap + 6 : 0));
+    uint8_t mMax = (room >= msgCap) ? (uint8_t)((room - msgCap) / msgH + 1)
+                                    : 0;
+    uint8_t mLines = _ui_printWrapped(none, msgFont, UI_COLOR_TEXT_2, msg,
+                                      textW, (uint8_t)msgH, mMax, false);
+    int16_t h = (int16_t)(2 * pad);
+    if (tLines > 0)
+        h += (int16_t)((tLines - 1) * titleH + titleCap);
+    if (tLines > 0 && mLines > 0)
+        h += 6;
+    if (mLines > 0)
+        h += (int16_t)((mLines - 1) * msgH + msgCap + 2);
+    int16_t y = (int16_t)((UI_SCREEN_H - h) / 2);
+
+    _ui_dimScreen();
+    point_t card = { x, y };
+    _ui_drawCard(card, (uint16_t)w, (uint16_t)h);
+#ifdef CONFIG_PIX_FMT_RGB565
+    // A short rule of the dialog's colour on the card's top edge
+    point_t rule = { textX, y };
+    gfx_drawRect(rule, 16, 2, titleInk, true);
+#endif
+
+    int16_t cursor = (int16_t)(y + pad);
+    if (tLines > 0) {
+        point_t tp = { textX, (int16_t)(cursor + titleCap - 1) };
+        _ui_printWrapped(tp, titleFont, titleInk, title, textW,
+                         (uint8_t)titleH, tLines, true);
+        cursor += (int16_t)((tLines - 1) * titleH + titleCap + 6);
+    }
+    if (mLines > 0) {
+        point_t mp = { textX, (int16_t)(cursor + msgCap - 1) };
+        _ui_printWrapped(mp, msgFont, UI_COLOR_TEXT_2, msg, textW,
+                         (uint8_t)msgH, mLines, true);
+    }
+}
+
 layout_t layout;
 state_t last_state;
 bool macro_latched;
@@ -755,28 +1373,53 @@ static void _ui_drawToast(void)
     if((toastMsg[0] == '\0') || (getTick() >= toastUntil))
         return;
 
-    static const color_t bgColors[4] = {
-        { 20, 60, 80, 255 },   /* INFO: dark cyan */
-        { 20, 90, 40, 255 },   /* OK: dark green */
-        { 110, 75, 10, 255 },  /* WARN: dark amber */
-        { 140, 25, 25, 255 },  /* ERR: dark red */
-    };
-    static const color_t fgColors[4] = {
-        { 160, 240, 255, 255 }, /* INFO: cyan/white */
-        { 90, 255, 140, 255 },  /* OK: green */
-        { 255, 210, 60, 255 },  /* WARN: amber */
-        { 255, 120, 120, 255 }, /* ERR: red */
-    };
-    uint8_t k = (toastKind < 4u) ? toastKind : 0u;
-    uint16_t h = 14;
-    point_t box = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - h) };
-    gfx_drawRect(box, CONFIG_SCREEN_WIDTH, h, bgColors[k], true);
-    gfx_drawHLine(box.y, 1, fgColors[k]);
-    point_t txt = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 3) };
-    gfx_print(txt, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, fgColors[k], "%s",
-              toastMsg);
+    // A snackbar docked at the foot: covers the meters or hint bar under it,
+    // its kind as a coloured rail and top edge
+    color_t ink;
+    switch(toastKind)
+    {
+        case UI_TOAST_OK:
+            ink = UI_COLOR_RX;
+            break;
+        case UI_TOAST_WARN:
+            ink = UI_COLOR_WARN;
+            break;
+        case UI_TOAST_ERR:
+            ink = UI_COLOR_TX;
+            break;
+        default:
+            ink = UI_COLOR_ACCENT;
+            break;
+    }
+#if CONFIG_SCREEN_HEIGHT > 127
+    const fontSize_t font = FONT_SIZE_6PT;
+    const int16_t h = 18, pad = 10;
+#else
+    const fontSize_t font = FONT_SIZE_5PT;
+    const int16_t h = 10, pad = 4;
+#endif
+    char msg[sizeof(toastMsg)];
+    snprintf(msg, sizeof(msg), "%s", toastMsg);
+    uint16_t tw = _ui_fitText(msg, font, (uint16_t)(UI_SCREEN_W - 2 * pad));
+    point_t box = { 0, (int16_t)(UI_SCREEN_H - h) };
+#ifdef CONFIG_PIX_FMT_RGB565
+    gfx_drawRect(box, UI_SCREEN_W, (uint16_t)h,
+                 gfx_blend(ink, UI_COLOR_SURFACE, 30), true);
+    gfx_drawRect(box, UI_SCREEN_W, 1, gfx_blend(ink, UI_COLOR_SURFACE, 170),
+                 true);
+    point_t rail = { 0, (int16_t)(box.y + 1) };
+    gfx_drawRect(rail, 3, (uint16_t)(h - 1), ink, true);
+#else
+    gfx_drawRect(box, UI_SCREEN_W, (uint16_t)h, UI_COLOR_BG, true);
+    gfx_drawRect(box, UI_SCREEN_W, 1, UI_COLOR_HAIRLINE, true);
+    (void)ink;
+#endif
+    uint8_t cap = gfx_getCapHeight(font);
+    point_t txt = { (int16_t)((UI_SCREEN_W - tw) / 2),
+                    (int16_t)(box.y + 1 + (h - 1 - cap) / 2 + cap
+                              - ((font == FONT_SIZE_5PT) ? 0 : 1)) };
+    gfx_printBuffer(txt, font, TEXT_ALIGN_LEFT, UI_COLOR_TEXT, msg);
 }
-
 /* Key-beep stop timer (20 ms 1200 Hz via platform_beepStart) */
 static long long keyBeepStopTick = 0;
 
@@ -976,9 +1619,36 @@ static void _ui_calculateLayout(layout_t *layout)
     memcpy(layout, &new_layout, sizeof(layout_t));
 }
 
+/** Print a line centred on the screen, cut short with ".." if too long. */
+static void _ui_printCentered(int16_t baseline, fontSize_t font, color_t ink,
+                              const char *text)
+{
+    char buf[48];
+    snprintf(buf, sizeof(buf), "%s", text);
+    uint16_t w = _ui_fitText(buf, font, UI_SCREEN_W - 2 * UI_MARGIN);
+    point_t p = { (int16_t)((UI_SCREEN_W - w) / 2), baseline };
+    gfx_printBuffer(p, font, TEXT_ALIGN_LEFT, ink, buf);
+}
+
 static void _ui_drawLowBatteryScreen()
 {
     gfx_clearScreen();
+#if CONFIG_SCREEN_HEIGHT > 127
+    // A large battery, nearly empty: 2 px rounded outline, tip, red charge
+    const uint16_t bw = 52, bh = 26;
+    point_t bat = { (int16_t)((UI_SCREEN_W - bw - 3) / 2), 24 };
+    gfx_drawRoundRect(bat, bw, bh, 4, UI_COLOR_TEXT_2, true);
+    point_t in = { (int16_t)(bat.x + 2), (int16_t)(bat.y + 2) };
+    gfx_drawRoundRect(in, bw - 4, bh - 4, 2, UI_COLOR_BG, true);
+    point_t tip = { (int16_t)(bat.x + bw + 1), (int16_t)(bat.y + bh / 2 - 5) };
+    gfx_drawRoundRect(tip, 3, 10, 1, UI_COLOR_TEXT_2, true);
+    point_t charge = { (int16_t)(bat.x + 5), (int16_t)(bat.y + 5) };
+    gfx_drawRoundRect(charge, 6, bh - 10, 1, UI_COLOR_TX, true);
+    _ui_printCentered(78, FONT_SIZE_8PT, UI_COLOR_TX, "Low battery");
+    _ui_printCentered(96, FONT_SIZE_6PT, UI_COLOR_TEXT_2,
+                      currentLanguage->forEmergencyUse);
+    _ui_drawHintBar(NULL, currentLanguage->pressAnyButton, NULL);
+#else
     uint16_t bat_width = CONFIG_SCREEN_WIDTH / 2;
     uint16_t bat_height = CONFIG_SCREEN_HEIGHT / 3;
     point_t bat_pos = {CONFIG_SCREEN_WIDTH / 4, CONFIG_SCREEN_HEIGHT / 8};
@@ -986,25 +1656,15 @@ static void _ui_drawLowBatteryScreen()
     point_t text_pos_0 = {0, CONFIG_SCREEN_HEIGHT / 2 + 6};
     point_t text_pos_1 = {0, CONFIG_SCREEN_HEIGHT * 2 / 3 + 4};
     point_t text_pos_2 = {0, CONFIG_SCREEN_HEIGHT * 2 / 3 + 18};
-    static const color_t lowRed = {255, 80, 70, 255};
 
-    gfx_print(text_pos_0,
-              FONT_SIZE_8PT,
-              TEXT_ALIGN_CENTER,
-              lowRed,
+    gfx_print(text_pos_0, FONT_SIZE_8PT, TEXT_ALIGN_CENTER, UI_COLOR_TX,
               "LOW BATTERY");
-    gfx_print(text_pos_1,
-              FONT_SIZE_6PT,
-              TEXT_ALIGN_CENTER,
-              color_white,
+    gfx_print(text_pos_1, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT,
               currentLanguage->forEmergencyUse);
-    gfx_print(text_pos_2,
-              FONT_SIZE_6PT,
-              TEXT_ALIGN_CENTER,
-              yellow_fab413,
+    gfx_print(text_pos_2, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_2,
               currentLanguage->pressAnyButton);
+#endif
 }
-
 static freq_t _ui_freq_add_digit(freq_t freq, uint8_t pos, uint8_t number)
 {
     freq_t coefficient = 100;
@@ -1100,12 +1760,18 @@ return _ui_freq_check_limits(channel->rx_frequency) &&
 
 static bool _ui_drawDarkOverlay()
 {
-    color_t alpha_grey = {0, 0, 0, 255};
+    // A heavy veil of the background: what is under it only just shows
     point_t origin = {0, 0};
-    gfx_drawRect(origin, CONFIG_SCREEN_WIDTH, CONFIG_SCREEN_HEIGHT, alpha_grey, true);
+#ifdef CONFIG_PIX_FMT_RGB565
+    color_t veil = UI_COLOR_BG;
+    veil.alpha = 226;
+    gfx_drawRect(origin, CONFIG_SCREEN_WIDTH, CONFIG_SCREEN_HEIGHT, veil, true);
+#else
+    gfx_drawRect(origin, CONFIG_SCREEN_WIDTH, CONFIG_SCREEN_HEIGHT,
+                 UI_COLOR_BG, true);
+#endif
     return true;
 }
-
 #ifdef CONFIG_CHEDITS
 /* The memory channel loaded, as loaded, to see it changed */
 static int32_t editedIndex = -1;
@@ -1255,9 +1921,10 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
         state.reverse = false;
         _ui_applyChannelFilters();
         *sync_rtx = true;
+        return result;
     }
 
-    return result;
+    return -1;
 }
 
 #ifdef CONFIG_CHEDITS
@@ -1277,8 +1944,10 @@ static void _ui_noteChannelEdit(void)
         return;
 
     channel_t base;
+    size_t zoneBase = 0;
 #ifdef CONFIG_CHLIST
-    if((size_t)editedIndex < chlist_channelCount())
+    zoneBase = chlist_channelCount();
+    if((size_t)editedIndex < zoneBase)
     {
         if(cps_readChannel(&base, editedIndex) != -1)
         {
@@ -1286,15 +1955,15 @@ static void _ui_noteChannelEdit(void)
                 ui_toast("15 edits max - save to zone", 2500, UI_TOAST_WARN);
         }
     }
-#ifdef CONFIG_MEMCH
     else
+#endif
     {
-        int slot = memch_nth((uint16_t)(editedIndex - chlist_channelCount()));
+#ifdef CONFIG_MEMCH
+        int slot = memch_nth((uint16_t)(editedIndex - zoneBase));
         if(slot >= 0)
             chedits_noteSaved((uint16_t)slot, &state.channel);
+#endif
     }
-#endif
-#endif
     (void)base;
     editedChannel = state.channel;
 }
@@ -3334,6 +4003,12 @@ static int16_t memoryIndexOfMode[OPMODE_DSTAR + 1] = {
     -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
 };
 
+static void _ui_memoryIndicesInvalidate(void)
+{
+    for(size_t i = 0; i < sizeof(memoryIndexOfMode) / sizeof(memoryIndexOfMode[0]); i++)
+        memoryIndexOfMode[i] = -1;
+}
+
 /* Last VFO of each mode: red keeps to the mode it is in, both ways */
 static channel_t vfoOfMode[OPMODE_DSTAR + 1];
 static bool vfoOfModeSet[OPMODE_DSTAR + 1];
@@ -3628,8 +4303,6 @@ static bool _ui_scanModeOk(uint8_t mode)
 {
     if(state.ui_screen != MAIN_MEM)
         return mode == OPMODE_FM;
-    if(!state.settings.scanAllModes)
-        return mode == ui_state.scan_mode;
     switch(mode)
     {
         case OPMODE_FM:
@@ -3651,7 +4324,7 @@ static bool _ui_scanModeOk(uint8_t mode)
         #ifdef CONFIG_DSTAR
         case OPMODE_DSTAR:
         #endif
-            return true;
+            return state.settings.scanAllModes || (mode == ui_state.scan_mode);
         default:
             return false;
     }
@@ -3722,9 +4395,12 @@ static void _ui_scanHopMemory(bool *sync_rtx)
     for(int32_t tries = 0; tries < count; tries++)
     {
         idx = (idx + ui_state.scan_dir + count) % count;
+        channel_t ch;
+        if((_ui_readMemoryChannel(base + idx, &ch) == -1)
+           || !_ui_scanModeOk(ch.mode))
+            continue;
         if((_ui_fsm_loadChannel((int16_t)(base + idx), sync_rtx) != -1)
-           && (state.channel_index == base + idx)
-           && _ui_scanModeOk(state.channel.mode))
+           && (state.channel_index == base + idx))
             break;
     }
     ui_state.scan_switched = (state.channel.mode != mode);
@@ -3796,11 +4472,39 @@ static void _ui_scanStart(bool *sync_rtx)
             ui_toast("Zone: 2 channels min", 2000, UI_TOAST_INFO);
             return;
         }
-        channel_t ch;
-        int slot = memch_nth(0);
-        if((state.channel_index < _ui_zoneBase()) && (slot >= 0)
-           && memch_read((uint16_t)slot, &ch))
-            ui_state.scan_mode = ch.mode;
+        // Pick first scannable channel's mode when starting from a list channel
+        if(state.channel_index < _ui_zoneBase())
+        {
+            uint8_t savedAll = state.settings.scanAllModes;
+            state.settings.scanAllModes = 1;
+            for(uint16_t k = 0; k < ui_state.scan_count; k++)
+            {
+                channel_t ch;
+                int slot = memch_nth(k);
+                if((slot >= 0) && memch_read((uint16_t)slot, &ch)
+                   && _ui_scanModeOk(ch.mode))
+                {
+                    ui_state.scan_mode = ch.mode;
+                    break;
+                }
+            }
+            state.settings.scanAllModes = savedAll;
+        }
+        // Require at least 2 scannable channels in this zone
+        uint16_t match = 0;
+        for(uint16_t k = 0; k < ui_state.scan_count; k++)
+        {
+            channel_t ch;
+            int slot = memch_nth(k);
+            if((slot >= 0) && memch_read((uint16_t)slot, &ch)
+               && _ui_scanModeOk(ch.mode))
+                match++;
+        }
+        if(match < 2)
+        {
+            ui_toast("Zone: 2 scannable min", 2000, UI_TOAST_INFO);
+            return;
+        }
     }
 #endif
     if(!_ui_scanModeOk(ui_state.scan_mode))
@@ -4318,8 +5022,7 @@ static bool _ui_aprsParseCoordE4(const char *s, int32_t maxAbsE4, int32_t *out)
 
 static void _ui_aprsStartNow(long long now, bool *sync_rtx)
 {
-    aprs_setMyCall(state.settings.callsign,
-                   aprs_effectiveSsid(state.settings.aprsSsid));
+    aprs_setMyCall(state.settings.callsign, state.settings.aprsSsid);
     aprs_setPath(state.settings.aprsPath);
     aprs_start();
     aprs_lastDigi(NULL, &aprsLastDigiSeq);
@@ -4329,6 +5032,7 @@ static void _ui_aprsStartNow(long long now, bool *sync_rtx)
     ui_state.aprs_bcn_next_tick =
         (aprs_beaconIntervalMs(state.settings.aprsBeaconInt) > 0U)
             ? (now + 5000LL) : 0;
+    state.txDisable = true;
     *sync_rtx = true;
     ui_state.menu_selected = 0;
     state.ui_screen = APRS_LIST;
@@ -4341,7 +5045,7 @@ static void _ui_aprsSendBeacon(long long now)
                          : state.channel.rx_frequency;
     enum aprsTxResult r = aprs_sendBeaconEx(
         state.settings.callsign,
-        aprs_effectiveSsid(state.settings.aprsSsid),
+        state.settings.aprsSsid,
         state.settings.aprsBeaconMsg,
         state.settings.aprsLatE4,
         state.settings.aprsLonE4,
@@ -5059,12 +5763,12 @@ static void _ui_replayTrigger(bool stopOnly)
 {
     if (!_ui_replayScreenOk())
         return;
-    if (stopOnly) {
+    struct replayStatus r;
+    replay_get(&r);
+    if (stopOnly || r.playing) {
         replay_stop();
         return;
     }
-    struct replayStatus r;
-    replay_get(&r);
     if (r.count == 0)
         ui_toast("Nothing to replay", 2000, UI_TOAST_INFO);
     replay_play();
@@ -5090,7 +5794,7 @@ static void _ui_runProgAction(uint8_t action, bool isLong, bool *sync_rtx)
             break;
         case PKEY_REPLAY:
 #ifdef CONFIG_REPLAY
-            _ui_replayTrigger(isLong);
+            _ui_replayTrigger(false);
 #endif
             break;
         case PKEY_SCAN:
@@ -5104,6 +5808,8 @@ static void _ui_runProgAction(uint8_t action, bool isLong, bool *sync_rtx)
 #endif
             break;
         case PKEY_POWER: {
+            if ((state.ui_screen != MAIN_VFO) && (state.ui_screen != MAIN_MEM))
+                break;
             char buf[24];
             _ui_stepPower(1);
             *sync_rtx = true;
@@ -5240,17 +5946,11 @@ static bool _ui_replayKey(kbd_msg_t msg, bool *sync_rtx)
 #endif
     uint8_t lAct = (state.settings.keyP2Long == PKEY_DEFAULT)
                        ? PKEY_REPLAY : state.settings.keyP2Long;
-    // Replay set on the long press stops it; the default plays it
-    bool lStop = (state.settings.keyP2Long != PKEY_DEFAULT);
-
-    if (ui_state.input_locked) {
-        pending = false;
-        return false;
-    }
 
     if (pending && ((msg.keys & KEY_F2) == 0)) {
         pending = false;
-        _ui_runProgAction(sAct, false, sync_rtx);
+        if (!ui_state.input_locked || sAct == PKEY_TORCH || sAct == PKEY_LOCK)
+            _ui_runProgAction(sAct, false, sync_rtx);
         return msg.keys == 0;
     }
     if ((msg.keys & KEY_F2) == 0)
@@ -5259,11 +5959,14 @@ static bool _ui_replayKey(kbd_msg_t msg, bool *sync_rtx)
     if (msg.long_press) {
         pending = false;
         if (lAct == PKEY_MONITOR) {
-            moniHeld = true;
-            state.monitor = true;
-            *sync_rtx = true;
-        } else {
-            _ui_runProgAction(lAct, lStop, sync_rtx);
+            if (!ui_state.input_locked) {
+                moniHeld = true;
+                state.monitor = true;
+                *sync_rtx = true;
+            }
+        } else if (!ui_state.input_locked || lAct == PKEY_TORCH
+                   || lAct == PKEY_LOCK) {
+            _ui_runProgAction(lAct, true, sync_rtx);
         }
     } else {
         pending = true;
@@ -5975,6 +6678,7 @@ static void _ui_modePickKey(kbd_msg_t msg, bool *sync_rtx)
     {
         state.ui_screen = ui_state.last_main_state;
         state.txDisable = false;
+        *sync_rtx = true;
     }
 }
 
@@ -6023,6 +6727,8 @@ static void _ui_takeSettingsChange(bool *sync_rtx)
 #endif
 #ifdef CONFIG_APRS
     aprs_setFrequency(state.settings.aprsFreq);
+    aprs_setMyCall(state.settings.callsign, state.settings.aprsSsid);
+    aprs_setPath(state.settings.aprsPath);
 #endif
     *sync_rtx = true;
 }
@@ -6833,6 +7539,8 @@ void ui_init()
 #endif
 #ifdef CONFIG_APRS
     aprs_setFrequency(state.settings.aprsFreq);
+    aprs_setMyCall(state.settings.callsign, state.settings.aprsSsid);
+    aprs_setPath(state.settings.aprsPath);
 #endif
 #ifdef TARGET_C62
     {
@@ -6861,29 +7569,262 @@ void ui_init()
     }
 }
 
+/*
+ * ============================ Start screen =================================
+ *
+ * An emblem (a gold beacon with radio waves on both sides), the two-tone
+ * wordmark of the firmware letter-spaced under it, an accent rule, and the
+ * credit and version at the foot. Drawn once at power on.
+ */
+#if CONFIG_SCREEN_HEIGHT > 64
+
+#define SPLASH_PI 3.14159265f
+
+/** A colour with a coverage (0..1) as its alpha. */
+static color_t _ui_splashAlpha(color_t c, float coverage)
+{
+    if (coverage <= 0.0f)
+        coverage = 0.0f;
+    if (coverage >= 1.0f)
+        coverage = 1.0f;
+    c.alpha = (uint8_t)(coverage * 255.0f + 0.5f);
+    return c;
+}
+
+/**
+ * One side of the emblem's waves: a ring band from r to r + thick,
+ * anti-aliased, over +- span degrees around the horizontal, fading out to
+ * its tips.
+ *
+ * @param dir: +1 right of the centre, -1 left.
+ */
+static void _ui_splashWave(int16_t cx, int16_t cy, float r, float thick,
+                           float spanDeg, int dir, color_t color)
+{
+    float rOut = r + thick;
+    float span = spanDeg * SPLASH_PI / 180.0f;
+    int16_t ext = (int16_t)(rOut + 1.0f);
+
+    for (int16_t dy = -ext; dy <= ext; dy++) {
+        for (int16_t dx = 1; dx <= ext; dx++) {
+            float fx = (float)dx;
+            float fy = (float)dy;
+            float d = sqrtf(fx * fx + fy * fy);
+            float in = d - r + 0.5f;
+            float out = rOut - d + 0.5f;
+            float cov = (in < out) ? in : out;
+            if (cov <= 0.0f)
+                continue;
+            float t = atan2f(fabsf(fy), fx) / span;
+            if (t >= 1.0f)
+                continue;
+            float fade = (t < 0.55f) ? 1.0f : (1.0f - t) / 0.45f;
+            color_t c = _ui_splashAlpha(color, cov * fade);
+            if (c.alpha < 8)
+                continue;
+            point_t p = { (int16_t)(cx + dir * dx), (int16_t)(cy + dy) };
+            gfx_setPixel(p, c);
+        }
+    }
+}
+
+/**
+ * An anti-aliased disc, with a soft glow of the same colour around it.
+ */
+static void _ui_splashBeacon(int16_t cx, int16_t cy, float radius,
+                             float glow, color_t color)
+{
+    int16_t ext = (int16_t)(radius + glow + 1.0f);
+
+    for (int16_t dy = -ext; dy <= ext; dy++) {
+        for (int16_t dx = -ext; dx <= ext; dx++) {
+            float d = sqrtf((float)(dx * dx + dy * dy));
+            float cov = radius + 0.5f - d;
+            if (cov < 1.0f && glow > 0.0f) {
+                // Outside the disc: the glow, fading with the distance
+                float g = 1.0f - (d - radius) / glow;
+                float halo = (g > 0.0f) ? g * g * 0.22f : 0.0f;
+                if (cov < halo)
+                    cov = halo;
+            }
+            color_t c = _ui_splashAlpha(color, cov);
+            if (c.alpha < 6)
+                continue;
+            point_t p = { (int16_t)(cx + dx), (int16_t)(cy + dy) };
+            gfx_setPixel(p, c);
+        }
+    }
+}
+
+/** Width of a text printed with track px between its letters. */
+static uint16_t _ui_splashTrackedWidth(fontSize_t font, const char *text,
+                                       uint8_t track)
+{
+    uint16_t w = 0;
+    char one[2] = { 0, 0 };
+
+    for (size_t i = 0; text[i] != '\0'; i++) {
+        one[0] = text[i];
+        w += gfx_getTextWidth(font, one);
+        if (text[i + 1] != '\0')
+            w += track;
+    }
+    return w;
+}
+
+/** Print a text with track px between its letters. @return the x after. */
+static int16_t _ui_splashTracked(point_t pos, fontSize_t font, color_t color,
+                                 const char *text, uint8_t track)
+{
+    char one[2] = { 0, 0 };
+
+    for (size_t i = 0; text[i] != '\0'; i++) {
+        one[0] = text[i];
+        gfx_printBuffer(pos, font, TEXT_ALIGN_LEFT, color, one);
+        pos.x = (int16_t)(pos.x + gfx_getTextWidth(font, one) + track);
+    }
+    return pos.x;
+}
+
+/**
+ * The two words of the wordmark: from CONFIG_SPLASH_LOGO ("U L T R A\n6 2"),
+ * spaces taken out, the first line and the second.
+ */
+static void _ui_splashWords(char *first, char *second, size_t len)
+{
+#ifdef CONFIG_SPLASH_LOGO
+    const char *logo = CONFIG_SPLASH_LOGO;
+#else
+    const char *logo = "OPEN\nRTX";
+#endif
+    char *out = first;
+    size_t n = 0;
+
+    first[0] = '\0';
+    second[0] = '\0';
+    for (size_t i = 0; logo[i] != '\0'; i++) {
+        if (logo[i] == '\n' && out == first) {
+            out = second;
+            n = 0;
+            continue;
+        }
+        if (logo[i] == ' ' || n + 1 >= len)
+            continue;
+        out[n++] = logo[i];
+        out[n] = '\0';
+    }
+}
+#endif /* CONFIG_SCREEN_HEIGHT > 64 */
+
 void ui_drawSplashScreen()
 {
     gfx_clearScreen();
 
     #if CONFIG_SCREEN_HEIGHT > 64
-    static const point_t    logo_orig = {0, (CONFIG_SCREEN_HEIGHT / 2) - 6};
-    static const point_t    call_orig = {0, CONFIG_SCREEN_HEIGHT - 8};
-    static const fontSize_t logo_font = FONT_SIZE_12PT;
-    static const fontSize_t call_font = FONT_SIZE_8PT;
+    const int16_t cx = CONFIG_SCREEN_WIDTH / 2;
+    const int16_t emblemY = CONFIG_SCREEN_HEIGHT * 30 / 100;
+    int16_t wordY = CONFIG_SCREEN_HEIGHT * 67 / 100;
+    const int16_t ruleY = wordY + 9;
+    const int16_t footY = CONFIG_SCREEN_HEIGHT - 11;
+
+    // Emblem: the beacon and three waves each side, fainter outwards
+    _ui_splashBeacon(cx, emblemY, 3.2f, 7.0f, UI_COLOR_BRAND);
+    static const float waveR[3] = { 8.0f, 14.0f, 20.0f };
+    static const uint8_t waveTint[3] = { 255, 190, 115 };
+    for (int i = 0; i < 3; i++) {
+        color_t c = _ui_tint(UI_COLOR_ACCENT, waveTint[i]);
+        _ui_splashWave(cx, emblemY, waveR[i], 2.0f, 44.0f, 1, c);
+        _ui_splashWave(cx, emblemY, waveR[i], 2.0f, 44.0f, -1, c);
+    }
+
+    // Wordmark: first word in the primary ink, second in the brand gold.
+    // Pick the largest font + tracking that fits cleanly inside the margins.
+    char first[16], second[16];
+    _ui_splashWords(first, second, sizeof(first));
+    static const struct {
+        fontSize_t font;
+        uint8_t track;
+        uint8_t space;
+    } wordFits[] = {
+        { FONT_SIZE_16PT, 2, 9 },
+        { FONT_SIZE_16PT, 1, 7 },
+        { FONT_SIZE_16PT, 0, 5 },
+        { FONT_SIZE_12PT, 2, 8 },
+        { FONT_SIZE_12PT, 1, 6 },
+        { FONT_SIZE_12PT, 0, 4 },
+        { FONT_SIZE_10PT, 0, 4 },
+    };
+    const uint16_t maxWordW = (CONFIG_SCREEN_WIDTH > 12)
+                            ? (uint16_t)(CONFIG_SCREEN_WIDTH - 12)
+                            : CONFIG_SCREEN_WIDTH;
+    fontSize_t wordFont = FONT_SIZE_10PT;
+    uint8_t track = 0;
+    uint16_t w1 = 0, w2 = 0, space = 0;
+    for (size_t i = 0; i < sizeof(wordFits) / sizeof(wordFits[0]); i++) {
+        wordFont = wordFits[i].font;
+        track = wordFits[i].track;
+        w1 = _ui_splashTrackedWidth(wordFont, first, track);
+        w2 = _ui_splashTrackedWidth(wordFont, second, track);
+        space = (second[0] != '\0') ? wordFits[i].space : 0;
+        if ((uint16_t)(w1 + space + w2) <= maxWordW)
+            break;
+    }
+    if (wordFont <= FONT_SIZE_12PT)
+        wordY -= 2;
+    point_t wp = { (int16_t)(cx - (w1 + space + w2) / 2), wordY };
+    wp.x = _ui_splashTracked(wp, wordFont, UI_COLOR_TEXT, first, track);
+    wp.x = (int16_t)(wp.x - track + space);
+    _ui_splashTracked(wp, wordFont, UI_COLOR_BRAND, second, track);
+
+    // Accent rule under the wordmark
+    point_t rule = { (int16_t)(cx - 12), ruleY };
+    gfx_drawRoundRect(rule, 24, 2, 1, UI_COLOR_ACCENT, true);
+
+    // Foot: credit (or callsign) . version
+    #ifdef CONFIG_SPLASH_LINE
+    const char *credit = CONFIG_SPLASH_LINE;
     #else
+    const char *credit = state.settings.callsign;
+    #endif
+    char version[16] = "";
+    #ifdef GIT_VERSION
+    {
+        const char *v = GIT_VERSION;
+        const char *dash = strrchr(v, '-');
+        if (dash != NULL && dash[1] == 'v')
+            v = dash + 1;
+        snprintf(version, sizeof(version), "%.15s", v);
+    }
+    #endif
+    const fontSize_t footFont = FONT_SIZE_6PT;
+    uint16_t cw = gfx_getTextWidth(footFont, credit);
+    uint16_t vw = gfx_getTextWidth(footFont, version);
+    uint16_t sep = (cw > 0 && vw > 0) ? 14 : 0;
+    point_t fp = { (int16_t)(cx - (cw + sep + vw) / 2), footY };
+    gfx_printBuffer(fp, footFont, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2, credit);
+    if (sep > 0) {
+        point_t dot = { (int16_t)(fp.x + cw + sep / 2 - 2),
+                        (int16_t)(footY - 3) };
+        gfx_drawRect(dot, 2, 2, UI_COLOR_TEXT_3, true);
+    }
+    fp.x = (int16_t)(fp.x + cw + sep);
+    gfx_printBuffer(fp, footFont, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_3, version);
+
+    #else
+    // Small screens: the wordmark and the credit, in the brand colours
     static const point_t    logo_orig = {0, 19};
     static const point_t    call_orig = {0, CONFIG_SCREEN_HEIGHT - 8};
     static const fontSize_t logo_font = FONT_SIZE_8PT;
     static const fontSize_t call_font = FONT_SIZE_6PT;
-    #endif
 
     #ifdef CONFIG_SPLASH_LOGO
     // A radio's own start screen (hwconfig.h)
-    gfx_print(logo_orig, logo_font, TEXT_ALIGN_CENTER, yellow_fab413, CONFIG_SPLASH_LOGO);
-    gfx_print(call_orig, call_font, TEXT_ALIGN_CENTER, color_white, CONFIG_SPLASH_LINE);
+    gfx_print(logo_orig, logo_font, TEXT_ALIGN_CENTER, UI_COLOR_BRAND, CONFIG_SPLASH_LOGO);
+    gfx_print(call_orig, call_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_2, CONFIG_SPLASH_LINE);
     #else
-    gfx_print(logo_orig, logo_font, TEXT_ALIGN_CENTER, yellow_fab413, "O P N\nR T X");
-    gfx_print(call_orig, call_font, TEXT_ALIGN_CENTER, color_white, state.settings.callsign);
+    gfx_print(logo_orig, logo_font, TEXT_ALIGN_CENTER, UI_COLOR_BRAND, "O P N\nR T X");
+    gfx_print(call_orig, call_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_2, state.settings.callsign);
+    #endif
     #endif
 
     vp_announceSplashScreen();
@@ -7112,6 +8053,9 @@ static void _ui_zoneUse(uint8_t zone, bool *sync_rtx)
         return;
     }
     _ui_channelCacheInvalidate();
+#ifdef UI_MEMORY_BY_MODE
+    _ui_memoryIndicesInvalidate();
+#endif
 #ifdef CONFIG_CHEDITS
     editedIndex = -1;
 #endif
@@ -7297,6 +8241,8 @@ static void _ui_cheditStepField(uint8_t field, int step)
                        sizeof(ui_chedit_ch) - offsetof(channel_t, fm));
                 if(next == OPMODE_P25)
                     ui_chedit_ch.p25.siteIdx = 0xFF;
+                if((next != OPMODE_FM) && (next != OPMODE_TETRA))
+                    ui_chedit_ch.bandwidth = BW_12_5;
             }
             break;
         }
@@ -7558,6 +8504,9 @@ static void _ui_cheditActionKeys(kbd_msg_t msg, bool *sync_rtx)
                 if(memch_save(slot, &state.channel) == 0)
                 {
                     _ui_channelCacheInvalidate();
+#ifdef UI_MEMORY_BY_MODE
+                    _ui_memoryIndicesInvalidate();
+#endif
                     _ui_cheditSetStatus("Saved", (int)slot, UI_TOAST_OK);
                 }
                 else
@@ -7570,9 +8519,17 @@ static void _ui_cheditActionKeys(kbd_msg_t msg, bool *sync_rtx)
                 {
                     // In its zone, which becomes the current one
                     uint8_t zone = (uint8_t)(slot / MEMCH_ZONE_SLOTS);
-                    if((zone != memch_zone()) && (memch_setZone(zone) == 0))
+                    if(zone != memch_zone())
                     {
+                        if(memch_setZone(zone) < 0)
+                        {
+                            ui_toast("Write failed", 2000, UI_TOAST_ERR);
+                            break;
+                        }
                         _ui_channelCacheInvalidate();
+#ifdef UI_MEMORY_BY_MODE
+                        _ui_memoryIndicesInvalidate();
+#endif
 #ifdef CONFIG_CHEDITS
                         editedIndex = -1;
 #endif
@@ -7632,6 +8589,22 @@ static void _ui_cheditActionKeys(kbd_msg_t msg, bool *sync_rtx)
                 if(memch_delete(slot) == 0)
                 {
                     _ui_channelCacheInvalidate();
+#ifdef UI_MEMORY_BY_MODE
+                    _ui_memoryIndicesInvalidate();
+#endif
+                    if(ui_state.last_main_state == MAIN_MEM
+                       && state.channel_index >= (int16_t)_ui_zoneBase())
+                    {
+                        int32_t first = (memch_count() > 0) ? _ui_zoneBase() : 0;
+                        if(_ui_fsm_loadChannel((int16_t)first, sync_rtx) == -1)
+                        {
+                            state.channel = state.vfo_channel;
+                            state.reverse = false;
+                            _ui_applyChannelFilters();
+                            *sync_rtx = true;
+                            ui_state.last_main_state = MAIN_VFO;
+                        }
+                    }
                     _ui_cheditSetStatus("Cleared", (int)slot, UI_TOAST_OK);
                 }
                 else
@@ -7857,6 +8830,9 @@ static void _ui_cheditFormKeys(kbd_msg_t msg, bool *sync_rtx)
             if(memch_save(slot, &ui_chedit_ch) == 0)
             {
                 _ui_channelCacheInvalidate();
+#ifdef UI_MEMORY_BY_MODE
+                _ui_memoryIndicesInvalidate();
+#endif
                 _ui_cheditSetStatus("Saved", (int)slot, UI_TOAST_OK);
                 /* The memory channel in use: loaded again, as saved */
                 int n = memch_indexOf(slot);
@@ -7964,6 +8940,7 @@ static bool _ui_repeatScreen()
         case CHEDIT_FORM:
 #endif
 #ifdef CONFIG_SPECTRUM
+        case SPECTRUM_MENU:
         case SPECTRUM:
 #endif
             return true;
@@ -8367,8 +9344,24 @@ void ui_updateFSM(bool *sync_rtx)
         }
 #endif
 #ifdef CONFIG_SCAN
+        if(ui_state.scan_on)
+            _ui_scanStop();
         if(rscanActive)
             _ui_rscanLeaveRestore(sync_rtx);
+#endif
+#ifdef CONFIG_FAST_COPY
+        if(fastCopy_requested())
+        {
+            fastCopy_stop();
+            *sync_rtx = true;
+        }
+#endif
+#ifdef CONFIG_BCAST_FM
+        if(bcast_requested())
+        {
+            bcast_stop();
+            *sync_rtx = true;
+        }
 #endif
         _ui_dwRestore(sync_rtx);
         return;
@@ -8457,6 +9450,20 @@ void ui_updateFSM(bool *sync_rtx)
     // Range scan has the radio only on its screen: restore if left abruptly
     if(rscanActive && (state.ui_screen != RANGE_SCAN))
         _ui_rscanLeaveRestore(sync_rtx);
+#endif
+#ifdef CONFIG_FAST_COPY
+    if(fastCopy_requested() && (state.ui_screen != FAST_COPY))
+    {
+        fastCopy_stop();
+        *sync_rtx = true;
+    }
+#endif
+#ifdef CONFIG_BCAST_FM
+    if(bcast_requested() && (state.ui_screen != BCAST_FM))
+    {
+        bcast_stop();
+        *sync_rtx = true;
+    }
 #endif
 
     long long now = getTick();
@@ -9531,7 +10538,7 @@ void ui_updateFSM(bool *sync_rtx)
                                  sizeof(state.settings.callsign), "%s",
                                  ui_state.new_callsign);
                         aprs_setMyCall(state.settings.callsign,
-                                       aprs_effectiveSsid(state.settings.aprsSsid));
+                                       state.settings.aprsSsid);
                         ui_state.edit_mode = false;
                     }
                     else if(msg.keys & KEY_ESC)
@@ -9652,7 +10659,7 @@ void ui_updateFSM(bool *sync_rtx)
                                 state.settings.aprsSsid = (uint8_t)(
                                     (state.settings.aprsSsid + 17 + d) % 17);
                                 aprs_setMyCall(state.settings.callsign,
-                                               aprs_effectiveSsid(state.settings.aprsSsid));
+                                               state.settings.aprsSsid);
                                 break;
                             case APRS_M_SYM:
                                 state.settings.aprsSymbol = (uint8_t)(
@@ -10460,9 +11467,9 @@ void ui_updateFSM(bool *sync_rtx)
             // Flash backup and restore menu screen
             case MENU_BACKUP_RESTORE:
                 if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
-                    _ui_menuUp(settings_num);
+                    _ui_menuUp(backup_restore_num);
                 else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
-                    _ui_menuDown(settings_num);
+                    _ui_menuDown(backup_restore_num);
                 else if(msg.keys & KEY_ENTER)
                 {
 

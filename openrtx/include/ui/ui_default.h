@@ -981,4 +981,313 @@ extern const color_t color_grey;
 extern const color_t color_white;
 extern const color_t yellow_fab413;
 
+/*
+ * ===================== Ultra 62 design system ==============================
+ *
+ * One dark theme for every screen. Colour tokens come in two forms:
+ * UI_INIT_<NAME> is an initialiser (for static const tables),
+ * UI_COLOR_<NAME> is a color_t value (for calls). On displays that are not
+ * RGB565 every surface is blank and every ink is white, so the same code
+ * stays readable in black and white.
+ *
+ * Rules:
+ *  - Background is GFX_COLOR_BG (gfx_clearScreen() paints it). Erase with
+ *    UI_COLOR_BG, never with black.
+ *  - Ink: TEXT for content, TEXT_2 for labels and values, TEXT_3 for hints,
+ *    units and disabled items. Pure white is not used for body text.
+ *  - One accent (cyan) for focus and selection. Semantic colours only where
+ *    they mean something: RX green, TX red, WARN amber, BRAND gold.
+ *  - Coloured fills are tinted (_ui_tint()), never saturated blocks: a
+ *    badge is a dark tint of its colour with the colour as ink.
+ *  - Lines are 1 px HAIRLINEs; cards and highlights have rounded corners
+ *    (UI_RADIUS).
+ */
+#ifdef CONFIG_PIX_FMT_RGB565
+#define UI_INIT_BG        GFX_BG_INIT             /* Screen background     */
+#define UI_INIT_SURFACE   {  20,  26,  36, 255 }  /* Bars, cards           */
+#define UI_INIT_SURFACE_2 {  32,  40,  54, 255 }  /* Raised, pressed       */
+#define UI_INIT_HAIRLINE  {  46,  56,  72, 255 }  /* Dividers, borders     */
+#define UI_INIT_TRACK     {  28,  35,  47, 255 }  /* Empty meter/scroll    */
+#define UI_INIT_TEXT      { 236, 240, 245, 255 }  /* Primary ink           */
+#define UI_INIT_TEXT_2    { 152, 163, 178, 255 }  /* Secondary ink         */
+#define UI_INIT_TEXT_3    {  96, 108, 124, 255 }  /* Tertiary ink, hints   */
+#define UI_INIT_ACCENT    {  56, 200, 236, 255 }  /* Focus, selection      */
+#define UI_INIT_SEL       {  18,  50,  64, 255 }  /* Selected row fill     */
+#define UI_INIT_RX        {  64, 214, 150, 255 }  /* Receive, on, good     */
+#define UI_INIT_TX        { 246,  84,  76, 255 }  /* Transmit, error       */
+#define UI_INIT_WARN      { 250, 190,  50, 255 }  /* Warning, editing      */
+#define UI_INIT_BRAND     { 255, 178,  36, 255 }  /* Ultra 62 gold         */
+#else
+#define UI_INIT_BG        GFX_BG_INIT
+#define UI_INIT_SURFACE   {   0,   0,   0, 255 }
+#define UI_INIT_SURFACE_2 {   0,   0,   0, 255 }
+#define UI_INIT_HAIRLINE  { 255, 255, 255, 255 }
+#define UI_INIT_TRACK     {   0,   0,   0, 255 }
+#define UI_INIT_TEXT      { 255, 255, 255, 255 }
+#define UI_INIT_TEXT_2    { 255, 255, 255, 255 }
+#define UI_INIT_TEXT_3    { 255, 255, 255, 255 }
+#define UI_INIT_ACCENT    { 255, 255, 255, 255 }
+#define UI_INIT_SEL       {   0,   0,   0, 255 }
+#define UI_INIT_RX        { 255, 255, 255, 255 }
+#define UI_INIT_TX        { 255, 255, 255, 255 }
+#define UI_INIT_WARN      { 255, 255, 255, 255 }
+#define UI_INIT_BRAND     { 255, 255, 255, 255 }
+#endif
+
+#define UI_COLOR_BG        ((color_t)UI_INIT_BG)
+#define UI_COLOR_SURFACE   ((color_t)UI_INIT_SURFACE)
+#define UI_COLOR_SURFACE_2 ((color_t)UI_INIT_SURFACE_2)
+#define UI_COLOR_HAIRLINE  ((color_t)UI_INIT_HAIRLINE)
+#define UI_COLOR_TRACK     ((color_t)UI_INIT_TRACK)
+#define UI_COLOR_TEXT      ((color_t)UI_INIT_TEXT)
+#define UI_COLOR_TEXT_2    ((color_t)UI_INIT_TEXT_2)
+#define UI_COLOR_TEXT_3    ((color_t)UI_INIT_TEXT_3)
+#define UI_COLOR_ACCENT    ((color_t)UI_INIT_ACCENT)
+#define UI_COLOR_SEL       ((color_t)UI_INIT_SEL)
+#define UI_COLOR_RX        ((color_t)UI_INIT_RX)
+#define UI_COLOR_TX        ((color_t)UI_INIT_TX)
+#define UI_COLOR_WARN      ((color_t)UI_INIT_WARN)
+#define UI_COLOR_BRAND     ((color_t)UI_INIT_BRAND)
+
+/*
+ * Layout grid. 160x128 (and taller) screens:
+ *
+ *   y 0..15    top bar (UI_TOPBAR_H), SURFACE, title/status on baseline 12
+ *   y 16       hairline
+ *   y 17..     content (UI_CONTENT_Y); lists start at UI_LIST_Y
+ *   rows       UI_ROW_H tall, text baseline at row top + UI_ROW_BASELINE
+ *   y 116..127 optional hint bar (UI_HINTBAR_H), hairline on its top row
+ *   x          text at UI_MARGIN from each side; scrollbar in the last
+ *              UI_SCROLLBAR_W columns
+ */
+#if CONFIG_SCREEN_HEIGHT > 127
+#define UI_TOPBAR_H      16   /* Top bar rows 0..15, hairline on row 16   */
+#define UI_TOPBAR_BASE   12   /* Baseline of 8 pt text in the top bar     */
+#define UI_TOPBAR_BASE_S 11   /* Baseline of 6 pt text in the top bar     */
+#define UI_ROW_H         18   /* List row height                          */
+#define UI_ROW_BASELINE  12   /* 8 pt baseline inside a row               */
+#define UI_HINTBAR_H     12   /* Bottom hint bar                          */
+#define UI_MARGIN        6    /* Text margin left and right               */
+#define UI_GAP           4    /* Space between neighbouring items         */
+#define UI_RADIUS        3    /* Corners of cards and highlights          */
+#define UI_PILL_H        12   /* Badge height with 6 pt text              */
+#else
+#define UI_TOPBAR_H      11
+#define UI_TOPBAR_BASE   9
+#define UI_TOPBAR_BASE_S 9
+#define UI_ROW_H         10
+#define UI_ROW_BASELINE  8
+#define UI_HINTBAR_H     9
+#define UI_MARGIN        2
+#define UI_GAP           2
+#define UI_RADIUS        1
+#define UI_PILL_H        9
+#endif
+#define UI_SCREEN_W      CONFIG_SCREEN_WIDTH
+#define UI_SCREEN_H      CONFIG_SCREEN_HEIGHT
+#define UI_CONTENT_Y     (UI_TOPBAR_H + 1)        /* First row under bar   */
+#define UI_LIST_Y        (UI_TOPBAR_H + 2)        /* First list row top    */
+#define UI_HINTBAR_Y     (UI_SCREEN_H - UI_HINTBAR_H)
+#define UI_SCROLLBAR_W   4    /* Columns kept free for the scrollbar      */
+#define UI_RAIL_W        2    /* Accent rail of a selected row            */
+
+/** @return rows of UI_ROW_H that fit from UI_LIST_Y to bottom (y excl.) */
+#define UI_LIST_ROWS(bottom) (((bottom) - UI_LIST_Y) / UI_ROW_H)
+
+/* Badge kinds, _ui_drawBadge() */
+enum uiBadge
+{
+    UI_BADGE_NEUTRAL = 0, /**< Grey: plain information            */
+    UI_BADGE_ACCENT,      /**< Cyan: the active/selected thing    */
+    UI_BADGE_RX,          /**< Green: receiving, on, good         */
+    UI_BADGE_TX,          /**< Red: transmitting, error           */
+    UI_BADGE_WARN,        /**< Amber: attention, editing          */
+    UI_BADGE_BRAND,       /**< Gold                               */
+    UI_BADGE_SOLID,       /**< Accent fill with dark ink: strong  */
+};
+
+/**
+ * A colour laid over the background: amount 0 is the background, 255 the
+ * colour. Use for tinted fills, e.g. _ui_tint(UI_COLOR_RX, 56).
+ */
+color_t _ui_tint(color_t c, uint8_t amount);
+
+/**
+ * Traffic light: RX green from good up, WARN amber from fair up, else TX
+ * red. (Pass good < fair for "lower is better" values.)
+ */
+color_t _ui_levelColor(uint16_t value, uint16_t good, uint16_t fair);
+
+/** Battery fill colour: green, amber under 50 %, red under 20 %, accent
+ * while charging. */
+color_t _ui_batteryColor(uint8_t charge, bool charging);
+
+/**
+ * The top bar background: SURFACE rows 0..UI_TOPBAR_H-1 and the hairline
+ * under it. Every screen with a top bar starts with this (main screens
+ * then add their status items; menus use _ui_drawHeader()).
+ */
+void _ui_drawTopBar(void);
+
+/**
+ * A page header: clears the screen, draws the top bar with the title left
+ * (8 pt, TEXT) under-lined in ACCENT, and "index/count" right in TEXT_3.
+ *
+ * @param title: page title.
+ * @param index: selected item, 0 based (shown + 1).
+ * @param count: items; 0 or 1 hides the counter.
+ */
+void _ui_drawHeader(const char *title, uint16_t index, uint16_t count);
+
+/**
+ * The background of a list row and the ink to write it in. Selected: a
+ * SEL tinted rounded bar with an ACCENT rail on its left; editing: an
+ * outlined bar in WARN. B/W screens: the classic inverted bar.
+ *
+ * @param top: top row of the list row (UI_LIST_Y + n * UI_ROW_H).
+ * @param selected: the row has the focus.
+ * @param editing: its value is being changed.
+ * @param scrollbar: a scrollbar is drawn (the bar stops short of it).
+ * @return the ink for the row's label (TEXT, or black on a B/W bar).
+ */
+color_t _ui_drawListRow(int16_t top, bool selected, bool editing,
+                        bool scrollbar);
+
+/**
+ * As _ui_drawListRow(), for a row of any height (two-line rows: e.g.
+ * 2 * UI_ROW_H - 4). Rows over 12 px keep 1 px clear above and below.
+ */
+color_t _ui_drawListRowH(int16_t top, uint16_t height, bool selected,
+                         bool editing, bool scrollbar);
+
+/**
+ * A list row with a label left and a value right, at UI_MARGIN. The value
+ * goes a font size smaller, then the label is cut with "..", so they never
+ * overlap. Draws the row background too (_ui_drawListRow()).
+ *
+ * @param top: top of the row.
+ * @param label: label text (may be shortened in place: give a buffer).
+ * @param value: value text, NULL or "" for none.
+ * @param selected, editing, scrollbar: as _ui_drawListRow().
+ */
+void _ui_drawListItem(int16_t top, char *label, const char *value,
+                      bool selected, bool editing, bool scrollbar);
+
+/**
+ * A thin rounded scrollbar in the last columns, from UI_LIST_Y to bottom.
+ * Nothing when everything is visible.
+ *
+ * @param first: first item shown.
+ * @param visible: items that fit.
+ * @param total: items in the list.
+ * @param bottom: last row + 1 the bar may use (UI_SCREEN_H, or
+ *                UI_HINTBAR_Y with a hint bar).
+ */
+void _ui_drawScrollbar(uint16_t first, uint16_t visible, uint16_t total,
+                       int16_t bottom);
+
+/**
+ * The bottom hint bar: SURFACE with a hairline on top, key hints in 6 pt
+ * TEXT_2 left, centre and right. NULL or "" leaves a place empty.
+ */
+void _ui_drawHintBar(const char *left, const char *center, const char *right);
+
+/**
+ * A rounded pill with text in it.
+ *
+ * @param pos: top left corner.
+ * @param font: text font (FONT_SIZE_5PT / 6PT / 8PT).
+ * @param text: the text.
+ * @param ink: text colour (and border when outline).
+ * @param fill: fill colour (ignored when outline).
+ * @param outline: a 1 px border in ink instead of a fill.
+ * @return the width drawn, for chaining (add UI_GAP).
+ */
+uint16_t _ui_drawPill(point_t pos, fontSize_t font, const char *text,
+                      color_t ink, color_t fill, bool outline);
+
+/** @return the height of _ui_drawPill() with a font. */
+uint16_t _ui_pillHeight(fontSize_t font);
+
+/** @return the width _ui_drawPill() would draw. */
+uint16_t _ui_pillWidth(fontSize_t font, const char *text);
+
+/**
+ * A 6 pt badge (UI_PILL_H tall) of a kind: tinted fill, coloured ink.
+ *
+ * @param pos: top left corner.
+ * @param text: the text, short ("FM", "NAC 293", "LOCK").
+ * @param kind: enum uiBadge.
+ * @return the width drawn.
+ */
+uint16_t _ui_drawBadge(point_t pos, const char *text, uint8_t kind);
+
+/** As _ui_drawBadge(), right edge at right (exclusive). @return its x. */
+uint16_t _ui_drawBadgeRight(int16_t right, int16_t top, const char *text,
+                            uint8_t kind);
+
+/**
+ * A meter: a rounded TRACK, filled to value/max in fill. segment > 0 cuts
+ * the fill in blocks of that many pixels with 1 px gaps.
+ */
+void _ui_drawMeter(point_t pos, uint16_t width, uint16_t height,
+                   uint16_t value, uint16_t max, color_t fill,
+                   uint8_t segment);
+
+/**
+ * A marker on a meter drawn by _ui_drawMeter() with the same pos, width
+ * and height (e.g. the squelch level): 1 px wide, 1 px taller than the
+ * meter above and below.
+ */
+void _ui_drawMeterTick(point_t pos, uint16_t width, uint16_t height,
+                       uint16_t value, uint16_t max, color_t color);
+
+/**
+ * A meter row: a 5 pt TEXT_3 label at UI_MARGIN, the meter (5 px tall,
+ * segments of 3) from x 24 to the right margin, vertically centred in a
+ * 10 px row starting at top.
+ */
+void _ui_drawLabeledMeter(int16_t top, const char *label, uint16_t value,
+                          uint16_t max, color_t fill);
+
+/**
+ * A card: SURFACE rounded rectangle with a HAIRLINE border.
+ */
+void _ui_drawCard(point_t pos, uint16_t width, uint16_t height);
+
+/** A HAIRLINE from x0 to x1 (inclusive) on row y. */
+void _ui_drawDivider(int16_t y, int16_t x0, int16_t x1);
+
+/**
+ * Print a text word-wrapped to a width (breaking long words, honouring
+ * '\n'), left aligned.
+ *
+ * @param pos: x and baseline of the first line.
+ * @param font: text font.
+ * @param ink: text colour.
+ * @param text: the text.
+ * @param maxW: line width in pixels.
+ * @param lineH: baseline to baseline (6 pt: 12..14, 8 pt: 15..18).
+ * @param maxLines: at most this many lines.
+ * @param draw: false only counts the lines.
+ * @return lines used.
+ */
+uint8_t _ui_printWrapped(point_t pos, fontSize_t font, color_t ink,
+                         const char *text, uint16_t maxW, uint8_t lineH,
+                         uint8_t maxLines, bool draw);
+
+/**
+ * A modal dialog over what is on screen: the screen dimmed, a centred card
+ * with a coloured title (kind as enum uiBadge colours) and a message that
+ * wraps on its lines ('\n' too).
+ *
+ * @param title: short title, NULL for none.
+ * @param msg: the message, NULL for none.
+ * @param kind: enum uiBadge, the title colour.
+ */
+void _ui_drawDialog(const char *title, const char *msg, uint8_t kind);
+
+/** Dim everything on screen (for overlays): an alpha veil of UI_COLOR_BG. */
+void _ui_dimScreen(void);
+
 #endif /* UI_DEFAULT_H */

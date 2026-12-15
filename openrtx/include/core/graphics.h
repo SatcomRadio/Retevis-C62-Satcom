@@ -161,8 +161,21 @@ int gfx_displayList(uint8_t *buf, size_t cap, uint32_t *seq);
 uint32_t gfx_renderCount(void);
 
 /**
+ * Theme background: what gfx_clearScreen() and gfx_clearRows() leave on the
+ * screen. A deep obsidian on colour displays (it reads as black, but with
+ * depth); plain black (= blank, white on B/W panels) everywhere else.
+ * GFX_BG_INIT is an initialiser, for static tables; GFX_COLOR_BG a value.
+ */
+#ifdef CONFIG_PIX_FMT_RGB565
+#define GFX_BG_INIT { 8, 12, 18, 255 }
+#else
+#define GFX_BG_INIT { 0, 0, 0, 255 }
+#endif
+#define GFX_COLOR_BG ((color_t)GFX_BG_INIT)
+
+/**
  * Clears a portion of the screen content
- * This results in a black screen on color displays
+ * This results in the theme background (GFX_COLOR_BG) on color displays
  * And a white screen on B/W displays
  * @param startRow: first row of the framebuffer section to be cleared
  * @param endRow: last row of the framebuffer section to be cleared
@@ -171,7 +184,7 @@ void gfx_clearRows(uint8_t startRow, uint8_t endRow);
 
 /**
  * Clears the content of the screen
- * This results in a black screen on color displays
+ * This results in the theme background (GFX_COLOR_BG) on color displays
  * And a white screen on B/W displays
  */
 void gfx_clearScreen();
@@ -225,6 +238,68 @@ void gfx_drawRect(point_t start, uint16_t width, uint16_t height, color_t color,
                   bool fill);
 
 /**
+ * Draw a rectangle with rounded corners. Built from plain rectangles, so it
+ * is cheap and shows on the PC link copy of the screen as drawn.
+ *
+ * @param start: top left corner, in pixels.
+ * @param width: width in pixels, border included.
+ * @param height: height in pixels, border included.
+ * @param radius: corner radius in pixels, 0 for square corners; limited to
+ *                half the smaller side (a pill when it is that).
+ * @param color: border and fill color.
+ * @param fill: solid if true, else a one pixel outline.
+ */
+void gfx_drawRoundRect(point_t start, uint16_t width, uint16_t height,
+                       uint8_t radius, color_t color, bool fill);
+
+/**
+ * Mix two colours.
+ *
+ * @param fg: the colour laid over.
+ * @param bg: the colour under it.
+ * @param amount: how much of fg, 0 (only bg) to 255 (only fg). On B/W
+ *                displays the result is fg from 128 up, else bg.
+ * @return the mix, opaque.
+ */
+color_t gfx_blend(color_t fg, color_t bg, uint8_t amount);
+
+/**
+ * A vector battery: rounded 1 px outline, a 1 px gap, the charge as a fill
+ * and the tip on the right (2 px wide, not counted in width).
+ *
+ * @param start: top left corner of the body.
+ * @param width: body width, at least 8.
+ * @param height: body height, at least 6.
+ * @param percentage: charge, 0 to 100.
+ * @param outline: outline and tip colour.
+ * @param fill: charge colour.
+ */
+void gfx_drawBatteryIcon(point_t start, uint16_t width, uint16_t height,
+                         uint8_t percentage, color_t outline, color_t fill);
+
+/**
+ * Signal strength as ascending bars, bottom aligned.
+ *
+ * @param start: top left corner.
+ * @param height: height of the tallest bar.
+ * @param bars: number of bars (2 px wide, 1 px apart).
+ * @param lit: how many are lit, from the left.
+ * @param on: colour of the lit bars.
+ * @param off: colour of the others.
+ * @return the width drawn.
+ */
+uint16_t gfx_drawSignalBars(point_t start, uint8_t height, uint8_t bars,
+                            uint8_t lit, color_t on, color_t off);
+
+/**
+ * A padlock, 7 px wide and 9 px tall.
+ *
+ * @param start: top left corner.
+ * @param color: its colour.
+ */
+void gfx_drawLockIcon(point_t start, color_t color);
+
+/**
  * Draw the outline of a circle of specified radius and color.
  * @param start: screen position of the center of the circle, in pixels
  * @param r: circle radius, in pixels, border included.
@@ -238,6 +313,14 @@ void gfx_drawCircle(point_t start, uint16_t r, color_t color);
  * @return font height
  */
 uint8_t gfx_getFontHeight(fontSize_t size);
+
+/**
+ * Height of the capital letters of a font: they stand on the baseline given
+ * to gfx_print() and reach this many pixels up (baseline row included).
+ * @param size: text font size.
+ * @return cap height in pixels.
+ */
+uint8_t gfx_getCapHeight(fontSize_t size);
 
 /**
  * Prints text on the screen at the specified coordinates.

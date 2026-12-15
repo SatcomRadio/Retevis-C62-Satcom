@@ -19,8 +19,10 @@
 #include "ui/ui_strings.h"
 
 #if defined(CONFIG_UI_FM_SCREEN) || defined(CONFIG_DMR_RX) \
-    || defined(CONFIG_P25) || defined(CONFIG_YSF) || defined(CONFIG_DSTAR) \
-    || defined(CONFIG_SCAN)
+    || defined(CONFIG_NXDN_RX) || defined(CONFIG_P25) || defined(CONFIG_YSF) \
+    || defined(CONFIG_DSTAR) || defined(CONFIG_SCAN) || defined(CONFIG_APRS) \
+    || defined(CONFIG_PAGER) || defined(CONFIG_SPECTRUM) \
+    || defined(CONFIG_BCAST_FM) || defined(CONFIG_FAST_COPY)
 
 #include "core/utils.h"
 #include "interfaces/delays.h"
@@ -72,28 +74,20 @@
 #include "protocols/TETRA/TetraCallStore.h"
 #endif
 
-/* Colours, as on the TETRA screens */
-static const color_t mdGroup = { 90, 200, 255, 255 };  /* Sky blue */
-static const color_t mdPlace = { 110, 220, 110, 255 }; /* Green */
-static const color_t mdVoice = { 60, 255, 120, 255 };  /* Bright green */
-static const color_t mdTalk = { 255, 191, 0, 255 };    /* Amber */
-static const color_t mdMuted = { 150, 150, 150, 255 }; /* Grey */
-static const color_t mdWarn = { 255, 150, 30, 255 };   /* Orange */
-static const color_t mdTx = { 240, 60, 50, 255 };      /* Red */
-static const color_t mdTrack = { 45, 45, 45, 255 };
-static const color_t mdGood = { 60, 230, 90, 255 };
-static const color_t mdFair = { 250, 200, 40, 255 };
-static const color_t mdPoor = { 240, 60, 50, 255 };
+/* Free horizontal span of the main top bar (exported by ui_main.c) */
+extern uint16_t _ui_mainTopFreeLeft(void);
+extern uint16_t _ui_mainTopFreeRight(void);
 
-/** Traffic light colour of a reading */
+#if defined(CONFIG_UI_FM_SCREEN) || defined(CONFIG_DMR_RX) \
+    || defined(CONFIG_NXDN_RX) || defined(CONFIG_P25) || defined(CONFIG_YSF) \
+    || defined(CONFIG_DSTAR) || defined(CONFIG_BCAST_FM) \
+    || defined(CONFIG_SCAN)
+/** Traffic light colour of a reading (delegates to design system) */
 static color_t _ui_mdTraffic(unsigned value, unsigned good, unsigned fair)
 {
-    if (value >= good)
-        return mdGood;
-    if (value >= fair)
-        return mdFair;
-    return mdPoor;
+    return _ui_levelColor((uint16_t)value, (uint16_t)good, (uint16_t)fair);
 }
+#endif
 
 /**
  * Width of a text in pixels, measured a few letters at a time:
@@ -113,7 +107,10 @@ static uint16_t _ui_mdTextWidth(fontSize_t font, const char *text)
 }
 
 #if defined(CONFIG_UI_FM_SCREEN) || defined(CONFIG_DMR_RX) \
-    || defined(CONFIG_P25) || defined(CONFIG_YSF) || defined(CONFIG_DSTAR)
+    || defined(CONFIG_NXDN_RX) || defined(CONFIG_P25) || defined(CONFIG_YSF) \
+    || defined(CONFIG_DSTAR) || defined(CONFIG_APRS) \
+    || defined(CONFIG_FAST_COPY) || defined(CONFIG_BCAST_FM) \
+    || defined(CONFIG_SCAN)
 /** Shorten a text, in place, until it fits in width pixels */
 static void _ui_mdFit(char *text, fontSize_t font, uint16_t width)
 {
@@ -122,11 +119,16 @@ static void _ui_mdFit(char *text, fontSize_t font, uint16_t width)
     while (n > 0 && _ui_mdTextWidth(font, text) > width)
         text[--n] = '\0';
 }
+#endif
 
+#if defined(CONFIG_UI_FM_SCREEN) || defined(CONFIG_DMR_RX) \
+    || defined(CONFIG_NXDN_RX) || defined(CONFIG_P25) || defined(CONFIG_YSF) \
+    || defined(CONFIG_DSTAR) || defined(CONFIG_FAST_COPY) \
+    || defined(CONFIG_BCAST_FM)
 /**
  * A large line, centred: an optional prefix in its colour, then the text,
  * in the largest font up to the given one that fits the screen, less a
- * margin on each side (for a symbol).
+ * margin on each side.
  */
 /* Columns a shrunken large line is drawn in, to look bold (_ui_mdBigLine) */
 #define BIG_BOLD_WIDTH 2
@@ -137,7 +139,7 @@ static void _ui_mdBigLine(point_t pos, fontSize_t largest, uint16_t margin,
 {
     static const fontSize_t fonts[] = { FONT_SIZE_16PT, FONT_SIZE_12PT,
                                         FONT_SIZE_10PT, FONT_SIZE_8PT };
-    uint16_t room = CONFIG_SCREEN_WIDTH - 2 * (layout.horizontal_pad + margin);
+    uint16_t room = (uint16_t)(UI_SCREEN_W - 2 * (UI_MARGIN + margin));
     fontSize_t font = FONT_SIZE_8PT;
     uint16_t wp = 0, wt = 0;
     char fitted[40];
@@ -160,15 +162,15 @@ static void _ui_mdBigLine(point_t pos, fontSize_t largest, uint16_t margin,
             break;
     }
     if (wp + wt > room) {
-        _ui_mdFit(fitted, font, room - wp - bold);
+        _ui_mdFit(fitted, font, (room > wp + bold) ? room - wp - bold : 0);
         wt = _ui_mdTextWidth(font, fitted) + bold;
     }
 
-    int x = ((int)CONFIG_SCREEN_WIDTH - wp - wt) / 2;
-    pos.x = (uint16_t)(x < 0 ? 0 : x);
+    int x = ((int)UI_SCREEN_W - wp - wt) / 2;
+    pos.x = (int16_t)(x < 0 ? 0 : x);
     if (prefix != NULL)
         gfx_print(pos, font, TEXT_ALIGN_LEFT, cp, "%s", prefix);
-    pos.x += wp;
+    pos.x += (int16_t)wp;
     gfx_print(pos, font, TEXT_ALIGN_LEFT, ct, "%s", fitted);
     if (bold) {
         /* Two columns, two rows: strokes about as thick as the largest font's */
@@ -177,14 +179,127 @@ static void _ui_mdBigLine(point_t pos, fontSize_t largest, uint16_t margin,
             for (uint16_t dx = 0; dx < BIG_BOLD_WIDTH; dx++) {
                 if (dx == 0 && dy == 0)
                     continue;
-                at.x = (uint16_t)(pos.x + dx);
-                at.y = (uint16_t)(pos.y + dy);
+                at.x = (int16_t)(pos.x + dx);
+                at.y = (int16_t)(pos.y + dy);
                 gfx_print(at, font, TEXT_ALIGN_LEFT, ct, "%s", fitted);
             }
         }
     }
 }
+#endif
 
+#if defined(CONFIG_UI_FM_SCREEN) || defined(CONFIG_DMR_RX) \
+    || defined(CONFIG_NXDN_RX) || defined(CONFIG_P25) || defined(CONFIG_YSF) \
+    || defined(CONFIG_DSTAR) || defined(CONFIG_FAST_COPY) \
+    || defined(CONFIG_BCAST_FM) || defined(CONFIG_SCAN)
+/** One badge in a horizontal badge strip */
+struct mdBadge {
+    char text[28];
+    uint8_t kind;
+};
+
+/**
+ * Draw a centred row of badges at top y, auto-fitting to UI_SCREEN_W -
+ * 2 * UI_MARGIN so pills never overflow or collide.
+ */
+static void _ui_mdBadgeRow(int16_t top, struct mdBadge *b, size_t n)
+{
+#if CONFIG_SCREEN_HEIGHT > 127
+    const fontSize_t font = FONT_SIZE_6PT;
+#else
+    const fontSize_t font = FONT_SIZE_5PT;
+#endif
+    const uint16_t maxW = (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN);
+
+    if (n == 0)
+        return;
+
+    /* Pass 1: strip " ago" if row is too wide */
+    for (;;) {
+        uint16_t total = 0;
+        for (size_t i = 0; i < n; i++)
+            total += _ui_pillWidth(font, b[i].text) + ((i > 0) ? UI_GAP : 0);
+        if (total <= maxW)
+            break;
+
+        bool trimmed = false;
+        for (size_t i = 0; i < n; i++) {
+            char *ago = strstr(b[i].text, " ago");
+            if (ago != NULL) {
+                *ago = '\0';
+                trimmed = true;
+            }
+        }
+        if (trimmed)
+            continue;
+
+        if (n <= 1) {
+            uint16_t pad = (uint16_t)(_ui_pillHeight(font) / 3 + 1);
+            uint16_t textRoom = (maxW > 2 * pad) ? (uint16_t)(maxW - 2 * pad) : 0;
+            _ui_mdFit(b[0].text, font, textRoom);
+            break;
+        }
+        /* Prefer keeping badge 0 (mode) and any WARN/TX badge at the tail */
+        if (n > 2 && (b[n - 1].kind == UI_BADGE_WARN
+                      || b[n - 1].kind == UI_BADGE_TX)) {
+            memmove(&b[n - 2], &b[n - 1], sizeof(b[0]));
+        }
+        n--;
+    }
+
+    uint16_t total = 0;
+    for (size_t i = 0; i < n; i++)
+        total += _ui_pillWidth(font, b[i].text) + ((i > 0) ? UI_GAP : 0);
+
+    int x = ((int)UI_SCREEN_W - (int)total) / 2;
+    if (x < UI_MARGIN)
+        x = UI_MARGIN;
+    for (size_t i = 0; i < n; i++) {
+        point_t p = { (int16_t)x, top };
+        uint16_t w = _ui_drawBadge(p, b[i].text, b[i].kind);
+        x += (int)(w + UI_GAP);
+    }
+}
+#endif
+
+#if defined(CONFIG_UI_FM_SCREEN) || defined(CONFIG_DMR_RX)
+/**
+ * Draw a compact badge inside the main top bar's free zone, advancing x.
+ * Skips the badge if it would cross right.
+ */
+static uint16_t _ui_mdTopBadge(uint16_t x, uint16_t right, const char *text,
+                               uint8_t kind)
+{
+#if CONFIG_SCREEN_HEIGHT > 127
+    const fontSize_t font = FONT_SIZE_6PT;
+    const int16_t top = 2;
+#else
+    const fontSize_t font = FONT_SIZE_5PT;
+    const int16_t top = 1;
+#endif
+    uint16_t w = _ui_pillWidth(font, text);
+    if (x + w > right)
+        return x;
+    point_t p = { (int16_t)x, top };
+    _ui_drawBadge(p, text, kind);
+    return (uint16_t)(x + w + UI_GAP);
+}
+#endif
+
+#if defined(CONFIG_UI_FM_SCREEN)
+/** Format S-level as amateur-radio S0..S9, S9+10, S9+20 */
+static void _ui_mdSlevelStr(char *buf, size_t len, unsigned slevel)
+{
+    if (slevel <= 9u)
+        snprintf(buf, len, "S%u", slevel);
+    else if (slevel == 10u)
+        snprintf(buf, len, "S9+10");
+    else
+        snprintf(buf, len, "S9+20");
+}
+#endif
+
+#if defined(CONFIG_DMR_RX)
 /** Pieces of a line of text, each in its colour */
 struct mdPiece {
     char text[24];
@@ -201,59 +316,20 @@ static void _ui_mdPieces(point_t pos, fontSize_t font, const struct mdPiece *p,
     for (size_t i = 0; i < n; i++)
         total += _ui_mdTextWidth(font, p[i].text) + ((i > 0) ? gap : 0);
 
-    int x = ((int)CONFIG_SCREEN_WIDTH - total) / 2;
-    pos.x = (uint16_t)(x < 0 ? 0 : x);
+    int x = ((int)UI_SCREEN_W - total) / 2;
+    pos.x = (int16_t)(x < 0 ? 0 : x);
     for (size_t i = 0; i < n; i++) {
         if (i > 0)
-            pos.x += gap;
+            pos.x += (int16_t)gap;
         gfx_print(pos, font, TEXT_ALIGN_LEFT, p[i].color, "%s", p[i].text);
-        pos.x += _ui_mdTextWidth(font, p[i].text);
+        pos.x += (int16_t)_ui_mdTextWidth(font, p[i].text);
     }
-}
-#endif
-
-#if defined(CONFIG_DMR_RX) || defined(CONFIG_NXDN_RX) \
-    || defined(CONFIG_P25) || defined(CONFIG_YSF) || defined(CONFIG_DSTAR)
-/**
- * The DMR, NXDN, P25 and YSF "last heard" line, too wide for the screen
- * (a long name): "ago" goes first, then the mode, then the colour code,
- * RAN, NAC or DG-ID; the caller stays.
- *
- * @return the pieces left.
- */
-static size_t _ui_mdFitHeard(struct mdPiece *p, size_t n)
-{
-    for (int step = 0; step < 3; step++) {
-        uint16_t gap = _ui_mdTextWidth(FONT_SIZE_6PT, "  ");
-        uint16_t total = 0;
-        for (size_t i = 0; i < n; i++)
-            total += _ui_mdTextWidth(FONT_SIZE_6PT, p[i].text)
-                   + ((i > 0) ? gap : 0);
-        if (total <= CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad)
-            break;
-        if (step == 0) {
-            for (size_t i = 0; i < n; i++) {
-                char *ago = strstr(p[i].text, " ago");
-                if (ago != NULL)
-                    *ago = '\0';
-            }
-        } else if (step == 1 && n > 1) {
-            memmove(&p[0], &p[1], (n - 1) * sizeof(p[0]));
-            n--;
-        } else if (step == 2 && n > 1
-                   && (strncmp(p[n - 1].text, "CC", 2) == 0
-                       || strncmp(p[n - 1].text, "RAN", 3) == 0
-                       || strncmp(p[n - 1].text, "NAC", 3) == 0
-                       || strncmp(p[n - 1].text, "DG", 2) == 0)) {
-            n--;
-        }
-    }
-    return n;
 }
 #endif
 
 #if defined(CONFIG_UI_FM_SCREEN) || defined(CONFIG_DMR_RX) \
-    || defined(CONFIG_P25) || defined(CONFIG_YSF) || defined(CONFIG_DSTAR)
+    || defined(CONFIG_NXDN_RX) || defined(CONFIG_P25) || defined(CONFIG_YSF) \
+    || defined(CONFIG_DSTAR)
 /** Format compact power string ("5W" / "2.5W" / "RX only") */
 static void _ui_mdPowerStr(char *buf, size_t len, const channel_t *ch)
 {
@@ -269,36 +345,6 @@ static void _ui_mdPowerStr(char *buf, size_t len, const channel_t *ch)
                  (unsigned long)(mw % 1000u / 100u));
 }
 #endif
-
-/**
- * One labelled bar of the meter: the label on the left, then a track
- * filled to value / max.
- */
-static void _ui_mdBar(point_t pos, uint16_t width, uint16_t height,
-                      uint16_t labelWidth, const char *label, unsigned value,
-                      unsigned max, color_t color)
-{
-    point_t text = { pos.x, (uint16_t)(pos.y + height) };
-    point_t bar = { (uint16_t)(pos.x + labelWidth), pos.y };
-    uint16_t barWidth = width - labelWidth;
-
-    gfx_print(text, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, mdMuted, "%s", label);
-    gfx_drawRect(bar, barWidth, height, mdTrack, true);
-    if (value > max)
-        value = max;
-    if (value != 0)
-        gfx_drawRect(bar, (uint16_t)(barWidth * value / max), height, color,
-                     true);
-}
-
-/** Where the meter goes: as the S-meter of the other modes */
-static void _ui_mdMeterArea(point_t *pos, uint16_t *width, uint16_t *height)
-{
-    *width = CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad;
-    *height = layout.bottom_h;
-    pos->x = layout.horizontal_pad;
-    pos->y = CONFIG_SCREEN_HEIGHT - *height - layout.bottom_pad;
-}
 
 /*
  * The microphone's level for its bar, in decibels as a recording meter:
@@ -326,44 +372,36 @@ static unsigned _ui_micBar(void)
 #endif
 
 #if defined(CONFIG_UI_FM_SCREEN) || defined(CONFIG_DMR_RX) \
-    || defined(CONFIG_P25) || defined(CONFIG_YSF) || defined(CONFIG_DSTAR)
+    || defined(CONFIG_NXDN_RX) || defined(CONFIG_P25) || defined(CONFIG_YSF) \
+    || defined(CONFIG_DSTAR) || defined(CONFIG_BCAST_FM)
 /**
- * The meter: a thin volume bar, then two readings.
+ * Bottom meter block matching the TETRA meter in ui_main.c:
+ * bottom-anchored 10 px labelled segmented rows with a hairline above.
  *
- * @param mark: on the first reading, a tick at this value (0: none).
+ * @param mark: on the first reading, a squelch tick at this value (0: none).
  */
 static void _ui_mdMeter(const char *l1, unsigned v1, unsigned max1, color_t c1,
                         unsigned mark, const char *l2, unsigned v2,
                         unsigned max2, color_t c2)
 {
-    point_t pos;
-    uint16_t width, height;
-    const uint16_t gap = 3;
-
-    _ui_mdMeterArea(&pos, &width, &height);
-    uint16_t label = gfx_getTextWidth(FONT_SIZE_5PT, "VOL") + 4;
+    int16_t row2 = (int16_t)(UI_SCREEN_H - 12);
+    int16_t row1 = (int16_t)(row2 - 10);
 #ifdef CONFIG_VOLUME_NOT_READ
-    /* The knob sets the volume in hardware: nothing to show */
-    uint16_t bar = (height - gap) / 2;
+    _ui_drawDivider((int16_t)(row1 - 3), UI_MARGIN,
+                    (int16_t)(UI_SCREEN_W - UI_MARGIN - 1));
 #else
-    uint16_t vol = height / 8;
-    uint16_t bar = (height - vol - 2 * gap) / 2;
-
-    _ui_mdBar(pos, width, vol, label, "VOL", last_state.volume, 255, mdMuted);
-    pos.y += vol + gap;
+    int16_t row0 = (int16_t)(row1 - 10);
+    _ui_drawDivider((int16_t)(row0 - 3), UI_MARGIN,
+                    (int16_t)(UI_SCREEN_W - UI_MARGIN - 1));
+    _ui_drawLabeledMeter(row0, "VOL", last_state.volume, 255, UI_COLOR_TEXT_3);
 #endif
-    _ui_mdBar(pos, width, bar, label, l1, v1, max1, c1);
+    _ui_drawLabeledMeter(row1, l1, (uint16_t)v1, (uint16_t)max1, c1);
     if (mark > 0 && mark <= max1) {
-        uint16_t x = pos.x + label + (width - label - 1) * mark / max1;
-        point_t top = { x, (uint16_t)(pos.y - 1) };
-        point_t bottom = { x, (uint16_t)(pos.y + bar) };
-        gfx_drawLine(top, bottom, yellow_fab413);
-        top.x++;
-        bottom.x++;
-        gfx_drawLine(top, bottom, yellow_fab413);
+        point_t mp = { 24, (int16_t)(row1 + 2) };
+        _ui_drawMeterTick(mp, (uint16_t)(UI_SCREEN_W - UI_MARGIN - 24), 5,
+                          (uint16_t)mark, (uint16_t)max1, UI_COLOR_WARN);
     }
-    pos.y += bar + gap;
-    _ui_mdBar(pos, width, bar, label, l2, v2, max2, c2);
+    _ui_drawLabeledMeter(row2, l2, (uint16_t)v2, (uint16_t)max2, c2);
 }
 #endif
 
@@ -374,11 +412,15 @@ static void _ui_mdFreq(char *buf, size_t len, uint32_t hz)
              (unsigned long)(hz % 1000000 / 10));
 }
 
+#if defined(CONFIG_UI_FM_SCREEN) || defined(CONFIG_DMR_RX) \
+    || defined(CONFIG_NXDN_RX) || defined(CONFIG_P25) || defined(CONFIG_YSF) \
+    || defined(CONFIG_DSTAR) || defined(CONFIG_SCAN)
 /**
- * A frequency on the big line as on a Motorola: MHz with 3 decimals in the
- * big font, the last 2 (10 Hz) smaller after them, all centred.
+ * A frequency on the big line: MHz with 3 decimals in the big font, the last
+ * 2 digits (10 Hz) smaller in a softer ink, all centred.
  */
-static void _ui_mdBigFreq(point_t pos, uint32_t hz, color_t color)
+static void _ui_mdBigFreq(point_t pos, uint32_t hz, color_t mainCol,
+                          color_t tailCol)
 {
     char big[12], small[4];
     snprintf(big, sizeof(big), "%lu.%03lu", (unsigned long)(hz / 1000000),
@@ -387,19 +429,20 @@ static void _ui_mdBigFreq(point_t pos, uint32_t hz, color_t color)
 
     uint16_t wb = _ui_mdTextWidth(FONT_SIZE_16PT, big);
     uint16_t ws = _ui_mdTextWidth(FONT_SIZE_10PT, small);
-    int x = ((int)CONFIG_SCREEN_WIDTH - wb - ws - 2) / 2;
-    pos.x = (uint16_t)(x < 0 ? 0 : x);
-    gfx_print(pos, FONT_SIZE_16PT, TEXT_ALIGN_LEFT, color, "%s", big);
-    pos.x += wb + 2;
-    gfx_print(pos, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, color, "%s", small);
+    int x = ((int)UI_SCREEN_W - wb - ws - 2) / 2;
+    pos.x = (int16_t)(x < 0 ? 0 : x);
+    gfx_print(pos, FONT_SIZE_16PT, TEXT_ALIGN_LEFT, mainCol, "%s", big);
+    pos.x += (int16_t)(wb + 2);
+    gfx_print(pos, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, tailCol, "%s", small);
 }
+#endif
 
 #if defined(CONFIG_UI_FM_SCREEN) || defined(CONFIG_DMR_RX) \
-    || defined(CONFIG_P25) || defined(CONFIG_YSF) || defined(CONFIG_DSTAR)
+    || defined(CONFIG_NXDN_RX) || defined(CONFIG_P25) || defined(CONFIG_YSF) \
+    || defined(CONFIG_DSTAR)
 /**
  * The line below the big one, centred. When it ends with a frequency (MHz
- * with 5 decimals, "Ch 3  146.52000"), its last 2 digits are smaller, as on
- * the big line in VFO mode.
+ * with 5 decimals, "Ch 3  146.52000"), its last 2 digits are smaller.
  */
 static void _ui_mdSmallLine(point_t pos, color_t color, const char *text)
 {
@@ -410,7 +453,10 @@ static void _ui_mdSmallLine(point_t pos, color_t color, const char *text)
     for (size_t i = n - 5; freq && i < n; i++)
         freq = (text[i] >= '0') && (text[i] <= '9');
     if (!freq) {
-        gfx_print(pos, font, TEXT_ALIGN_CENTER, color, "%s", text);
+        char fitted[64];
+        snprintf(fitted, sizeof(fitted), "%s", text);
+        _ui_mdFit(fitted, font, (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN));
+        gfx_print(pos, font, TEXT_ALIGN_CENTER, color, "%s", fitted);
         return;
     }
 
@@ -418,16 +464,62 @@ static void _ui_mdSmallLine(point_t pos, color_t color, const char *text)
     snprintf(head, sizeof(head), "%.*s", (int)(n - 2), text);
     uint16_t wh = _ui_mdTextWidth(font, head);
     uint16_t wt = _ui_mdTextWidth(tail, text + n - 2);
-    int x = ((int)CONFIG_SCREEN_WIDTH - wh - wt - 1) / 2;
-    pos.x = (uint16_t)(x < 0 ? 0 : x);
+    int x = ((int)UI_SCREEN_W - wh - wt - 1) / 2;
+    pos.x = (int16_t)(x < 0 ? 0 : x);
     gfx_print(pos, font, TEXT_ALIGN_LEFT, color, "%s", head);
-    pos.x += wh + 1;
-    gfx_print(pos, tail, TEXT_ALIGN_LEFT, color, "%s", text + n - 2);
+    pos.x += (int16_t)(wh + 1);
+    gfx_print(pos, tail, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_3, "%s", text + n - 2);
 }
 
 /**
- * While scanning: "Scan up  Ch 3" (memory mode) for the line below the big
- * one, in yellow.
+ * Centred status sub-line: a compact pill badge followed by text.
+ * Falls back to _ui_mdSmallLine() when badge is NULL.
+ */
+static void _ui_mdStatusLine(point_t pos, const char *badge, uint8_t badgeKind,
+                             const char *text, color_t textCol)
+{
+    if (badge == NULL || badge[0] == '\0') {
+        _ui_mdSmallLine(pos, textCol, text);
+        return;
+    }
+#if CONFIG_SCREEN_HEIGHT > 127
+    const fontSize_t bFont = FONT_SIZE_6PT;
+    fontSize_t tFont = FONT_SIZE_8PT;
+    int16_t bTop = (int16_t)(pos.y - 11);
+#else
+    const fontSize_t bFont = FONT_SIZE_5PT;
+    fontSize_t tFont = FONT_SIZE_6PT;
+    int16_t bTop = (int16_t)(pos.y - 8);
+#endif
+    uint16_t maxW = (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN);
+    uint16_t bw = _ui_pillWidth(bFont, badge);
+    char fitted[48];
+    snprintf(fitted, sizeof(fitted), "%s", (text != NULL) ? text : "");
+    uint16_t tw = (fitted[0] != '\0') ? _ui_mdTextWidth(tFont, fitted) : 0;
+    if (tw > 0 && bw + UI_GAP + tw > maxW && tFont > FONT_SIZE_6PT) {
+        tFont = FONT_SIZE_6PT;
+        tw = _ui_mdTextWidth(tFont, fitted);
+    }
+    if (tw > 0 && bw + UI_GAP + tw > maxW) {
+        uint16_t room = (maxW > bw + UI_GAP) ? (uint16_t)(maxW - bw - UI_GAP) : 0;
+        _ui_mdFit(fitted, tFont, room);
+        tw = _ui_mdTextWidth(tFont, fitted);
+    }
+    uint16_t total = (tw > 0) ? (uint16_t)(bw + UI_GAP + tw) : bw;
+    int x = ((int)UI_SCREEN_W - (int)total) / 2;
+    if (x < UI_MARGIN)
+        x = UI_MARGIN;
+    point_t bp = { (int16_t)x, bTop };
+    _ui_drawBadge(bp, badge, badgeKind);
+    if (tw > 0) {
+        point_t tp = { (int16_t)(x + bw + UI_GAP), pos.y };
+        gfx_print(tp, tFont, TEXT_ALIGN_LEFT, textCol, "%s", fitted);
+    }
+}
+
+/**
+ * While scanning: "Up  Ch 3" (memory mode) or "Up"/"Down"/"Paused" for the
+ * sub-line badge strip.
  *
  * @return false when not scanning.
  */
@@ -438,8 +530,8 @@ static bool _ui_mdScanText(const ui_state_t *ui_state, bool memory, char *text,
     if (!ui_state->scan_on)
         return false;
     const char *what = ui_state->scan_stopped   ? "Paused" :
-                       (ui_state->scan_dir > 0) ? "Scan up" :
-                                                  "Scan down";
+                       (ui_state->scan_dir > 0) ? "Up" :
+                                                  "Down";
     if (memory)
         snprintf(text, len, "%s  Ch %u", what, last_state.channel_number);
     else
@@ -455,29 +547,135 @@ static bool _ui_mdScanText(const ui_state_t *ui_state, bool memory, char *text,
 }
 #endif
 
-/** Big and small line positions, a little apart on a 128-line screen */
+#if defined(CONFIG_DMR_RX) || defined(CONFIG_NXDN_RX) \
+    || defined(CONFIG_P25) || defined(CONFIG_YSF) || defined(CONFIG_DSTAR)
+/**
+ * Unified digital active-call card (RX & TX) for DMR, NXDN, P25, YSF, D-STAR.
+ * Occupies y = 20..89 cleanly between the top bar (0..16) and meters (93..125).
+ */
+static void _ui_mdCallCard(const char *statusBadge, uint8_t statusKind,
+                           const char *rightText, color_t rightCol,
+                           color_t railCol, const char *hero, color_t heroCol,
+                           const char *subPrefix, const char *subText,
+                           color_t subCol, const char *metaText,
+                           color_t metaCol)
+{
+#if CONFIG_SCREEN_HEIGHT > 127
+    const int16_t cx = UI_MARGIN - 1;
+    const uint16_t cw = (uint16_t)(UI_SCREEN_W - 2 * cx);
+    const int16_t cy = UI_CONTENT_Y + 3; /* 20 */
+    const uint16_t ch = 70;              /* 20..89 */
+    const int16_t innerL = (int16_t)(cx + 6);
+    const int16_t innerR = (int16_t)(cx + cw - 5);
+    const uint16_t innerW = (uint16_t)(innerR - innerL);
+
+    point_t cpos = { cx, cy };
+    _ui_drawCard(cpos, cw, ch);
+#ifdef CONFIG_PIX_FMT_RGB565
+    point_t rail = { (int16_t)(cx + 1), (int16_t)(cy + 3) };
+    gfx_drawRect(rail, UI_RAIL_W, (uint16_t)(ch - 6), railCol, true);
+#else
+    (void)railCol;
+#endif
+
+    /* Row 1: status badge left, duration / tag right */
+    point_t bpos = { innerL, (int16_t)(cy + 3) };
+    uint16_t bw = _ui_drawBadge(bpos, statusBadge, statusKind);
+    if (rightText != NULL && rightText[0] != '\0') {
+        uint16_t rw = _ui_mdTextWidth(FONT_SIZE_6PT, rightText);
+        if (innerL + bw + UI_GAP + rw <= innerR) {
+            point_t rp = { (int16_t)(innerR - rw), (int16_t)(cy + 12) };
+            gfx_print(rp, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, rightCol, "%s",
+                      rightText);
+        }
+    }
+
+    /* Row 2: hero TG / callsign */
+    point_t hpos = { 0, (int16_t)(cy + 33) }; /* baseline 53 */
+    _ui_mdBigLine(hpos, FONT_SIZE_12PT, 6, NULL, heroCol, hero, heroCol);
+
+    /* Row 3: source / target with optional muted prefix */
+    if (subText != NULL && subText[0] != '\0') {
+        fontSize_t sfont = FONT_SIZE_8PT;
+        uint16_t pw = (subPrefix != NULL) ? _ui_mdTextWidth(sfont, subPrefix) : 0;
+        char fitted[40];
+        snprintf(fitted, sizeof(fitted), "%s", subText);
+        uint16_t sw = _ui_mdTextWidth(sfont, fitted);
+        if (pw + sw > innerW) {
+            sfont = FONT_SIZE_6PT;
+            pw = (subPrefix != NULL) ? _ui_mdTextWidth(sfont, subPrefix) : 0;
+            sw = _ui_mdTextWidth(sfont, fitted);
+        }
+        if (pw + sw > innerW) {
+            _ui_mdFit(fitted, sfont, (innerW > pw) ? (uint16_t)(innerW - pw) : 0);
+            sw = _ui_mdTextWidth(sfont, fitted);
+        }
+        int sx = ((int)UI_SCREEN_W - (int)(pw + sw)) / 2;
+        if (sx < innerL)
+            sx = innerL;
+        point_t sp = { (int16_t)sx, (int16_t)(cy + 48) }; /* baseline 68 */
+        if (subPrefix != NULL && subPrefix[0] != '\0') {
+            gfx_print(sp, sfont, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_3, "%s",
+                      subPrefix);
+            sp.x += (int16_t)pw;
+        }
+        gfx_print(sp, sfont, TEXT_ALIGN_LEFT, subCol, "%s", fitted);
+    }
+
+    /* Row 4: hairline + technical metadata footer */
+    _ui_drawDivider((int16_t)(cy + 53), innerL, (int16_t)(innerR - 1));
+    if (metaText != NULL && metaText[0] != '\0') {
+        char mfit[48];
+        snprintf(mfit, sizeof(mfit), "%s", metaText);
+        _ui_mdFit(mfit, FONT_SIZE_6PT, innerW);
+        point_t mp = { 0, (int16_t)(cy + 65) }; /* baseline 85 */
+        gfx_print(mp, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, metaCol, "%s", mfit);
+    }
+#else
+    (void)statusBadge;
+    (void)statusKind;
+    (void)rightText;
+    (void)rightCol;
+    (void)railCol;
+    gfx_print(layout.line1_pos, layout.line1_font, TEXT_ALIGN_CENTER, heroCol,
+              "%s", hero);
+    if (subText != NULL)
+        gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
+                  subCol, "%s%s", subPrefix ? subPrefix : "", subText);
+    if (metaText != NULL)
+        gfx_print(layout.line3_pos, layout.line3_font, TEXT_ALIGN_CENTER,
+                  metaCol, "%s", metaText);
+#endif
+}
+#endif
+
+/** Big and small line positions, aligned with _ui_drawFreqEntry() on 128px */
 static void _ui_mdLines(point_t *big, point_t *small)
 {
     *big = layout.line3_pos;
     *small = layout.line4_pos;
 #if CONFIG_SCREEN_HEIGHT > 127
-    big->y -= 6;
-    small->y -= 3;
+    big->y -= 6;  /* baseline 71: exact match for _ui_drawFreqEntry() */
+    small->y = 88;
 #endif
 }
 
 #if defined(CONFIG_DMR_RX) || defined(CONFIG_APRS) || defined(CONFIG_P25) \
-    || defined(CONFIG_YSF) || defined(CONFIG_DSTAR) || defined(CONFIG_PAGER)
+    || defined(CONFIG_YSF) || defined(CONFIG_DSTAR) || defined(CONFIG_PAGER) \
+    || defined(CONFIG_NXDN_RX)
 /** How long ago, short: 12s, 4m, 2h */
 static void _ui_mdAge(char *buf, size_t len, long long ms)
 {
-    long long s = ms / 1000;
-    if (s < 60)
-        snprintf(buf, len, "%llds", s);
-    else if (s < 3600)
-        snprintf(buf, len, "%lldm", s / 60);
+    if (ms < 0)
+        ms = 0;
+    unsigned long s = (ms > 359999000LL) ? 359999UL
+                                         : (unsigned long)(ms / 1000);
+    if (s < 60u)
+        snprintf(buf, len, "%lus", s);
+    else if (s < 3600u)
+        snprintf(buf, len, "%lum", s / 60u);
     else
-        snprintf(buf, len, "%lldh", s / 3600);
+        snprintf(buf, len, "%luh", s / 3600u);
 }
 #endif
 
@@ -495,48 +693,41 @@ extern void _ui_drawMenuListValueMax(
 
 #ifdef CONFIG_UI_FM_SCREEN
 
-/** Tone index as text, e.g. 67.0 */
-static void _ui_mdTone(char *buf, size_t len, uint8_t index)
-{
-    uint16_t tone = ctcss_tone[(index < CTCSS_FREQ_NUM) ? index : 0];
-    snprintf(buf, len, "%u.%u", tone / 10, tone % 10);
-}
-
 /**
- * The FM settings in effect, small, on line 1: channel width, tones,
- * repeater shift and power.
+ * The FM settings in effect as a centred badge strip: mode, tone, shift,
+ * power/callsign warning, and channel width.
  */
-static void _ui_drawFmInfo(void)
+static void _ui_drawFmInfo(bool rx, bool tx)
 {
     const channel_t *ch = &last_state.channel;
-    struct mdPiece p[5];
+    struct mdBadge b[5];
     size_t n = 0;
     char t[10], r[10];
 
-    snprintf(p[n].text, sizeof(p[n].text), "FM");
-    p[n++].color = color_white;
+    snprintf(b[n].text, sizeof(b[n].text), "FM");
+    b[n++].kind = tx ? UI_BADGE_TX : (rx ? UI_BADGE_RX : UI_BADGE_ACCENT);
 
-    snprintf(p[n].text, sizeof(p[n].text), "%s",
+    snprintf(b[n].text, sizeof(b[n].text), "%s",
              (ch->bandwidth == BW_12_5) ? "12.5k" : "25k");
-    p[n++].color = mdMuted;
+    b[n++].kind = UI_BADGE_NEUTRAL;
 
     _ui_toneName(t, sizeof(t), ch->fm.txTone, ch->txDcs, ch->txDcsInv);
     _ui_toneName(r, sizeof(r), ch->fm.rxTone, ch->rxDcs, ch->rxDcsInv);
     bool same = (ch->fm.txTone == ch->fm.rxTone) && (ch->txDcs == ch->rxDcs)
              && (!ch->txDcs || ch->txDcsInv == ch->rxDcsInv);
     if (ch->fm.txToneEn && ch->fm.rxToneEn && same)
-        snprintf(p[n].text, sizeof(p[n].text), "%s%s", ch->txDcs ? "" : "TSQ ",
+        snprintf(b[n].text, sizeof(b[n].text), "%s%s", ch->txDcs ? "" : "TSQ ",
                  t);
     else if (ch->fm.txToneEn && ch->fm.rxToneEn)
-        snprintf(p[n].text, sizeof(p[n].text), "T%s R%s", t, r);
+        snprintf(b[n].text, sizeof(b[n].text), "T%s R%s", t, r);
     else if (ch->fm.txToneEn)
-        snprintf(p[n].text, sizeof(p[n].text), "T %s", t);
+        snprintf(b[n].text, sizeof(b[n].text), "T %s", t);
     else if (ch->fm.rxToneEn)
-        snprintf(p[n].text, sizeof(p[n].text), "R %s", r);
+        snprintf(b[n].text, sizeof(b[n].text), "R %s", r);
     else
-        p[n].text[0] = '\0';
-    if (p[n].text[0] != '\0')
-        p[n++].color = mdGroup;
+        b[n].text[0] = '\0';
+    if (b[n].text[0] != '\0')
+        b[n++].kind = UI_BADGE_ACCENT;
 
     /* Repeater shift, in MHz, or kHz under 1 MHz */
     int32_t shift = (int32_t)(ch->tx_frequency - ch->rx_frequency);
@@ -544,43 +735,31 @@ static void _ui_drawFmInfo(void)
         int32_t a = (shift < 0) ? -shift : shift;
         char sign = (shift < 0) ? '-' : '+';
         if (a >= 1000000)
-            snprintf(p[n].text, sizeof(p[n].text), "%c%ld.%ldM", sign,
+            snprintf(b[n].text, sizeof(b[n].text), "%c%ld.%ldM", sign,
                      (long)(a / 1000000), (long)(a % 1000000 / 100000));
         else
-            snprintf(p[n].text, sizeof(p[n].text), "%c%ldk", sign,
+            snprintf(b[n].text, sizeof(b[n].text), "%c%ldk", sign,
                      (long)(a / 1000));
-        p[n++].color = yellow_fab413;
+        b[n++].kind = UI_BADGE_WARN;
     }
 
-    uint32_t mw = ch->power;
     if (ch->rx_only) {
-        snprintf(p[n].text, sizeof(p[n].text), "RX only");
-        p[n++].color = mdMuted;
+        snprintf(b[n].text, sizeof(b[n].text), "RX");
+        b[n++].kind = UI_BADGE_NEUTRAL;
     } else if (!callsign_isSet(last_state.settings.callsign)) {
-        snprintf(p[n].text, sizeof(p[n].text), "Set call");
-        p[n++].color = mdWarn;
-    } else if (mw % 1000 == 0) {
-        snprintf(p[n].text, sizeof(p[n].text), "%luW",
-                 (unsigned long)(mw / 1000));
-        p[n++].color = mdMuted;
+        snprintf(b[n].text, sizeof(b[n].text), "Set call");
+        b[n++].kind = UI_BADGE_WARN;
     } else {
-        snprintf(p[n].text, sizeof(p[n].text), "%lu.%luW",
-                 (unsigned long)(mw / 1000), (unsigned long)(mw % 1000 / 100));
-        p[n++].color = mdMuted;
+        _ui_mdPowerStr(b[n].text, sizeof(b[n].text), ch);
+        b[n++].kind = UI_BADGE_NEUTRAL;
     }
 
-    point_t pos = layout.line1_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-    pos.y += 2;
-#endif
-    _ui_mdPieces(pos, FONT_SIZE_6PT, p, n);
+    _ui_mdBadgeRow((int16_t)(UI_CONTENT_Y + 6), b, n);
 }
 
 /**
- * FM main screen: the settings in effect, then the channel name (memory
- * mode) or the frequency (VFO) large, green while receiving and red while
- * transmitting, and below it the frequency or channel; the meter shows the
- * signal against the squelch level, and the microphone when transmitting.
+ * FM main screen: badge strip, hero frequency or channel name, status
+ * sub-line, and segmented SIG / SQL (or MIC) meters.
  */
 void _ui_drawFmMain(ui_state_t *ui_state, bool memory)
 {
@@ -589,43 +768,30 @@ void _ui_drawFmMain(ui_state_t *ui_state, bool memory)
     /* PTT, or VOX */
     bool tx = (rtx.opStatus == TX);
     bool rx = !tx && rtx_rxSquelchOpen();
-    color_t color = tx ? mdTx : (rx ? mdVoice : color_white);
+    color_t color = tx ? UI_COLOR_TX : (rx ? UI_COLOR_RX : UI_COLOR_TEXT);
+    color_t tail = (tx || rx) ? _ui_tint(color, 185) : UI_COLOR_TEXT_2;
     point_t big, small;
     char text[40], freq[16];
 
     _ui_mdLines(&big, &small);
-    _ui_drawFmInfo();
-    /* VOX / Dual-Watch / Reverse badges: top left, right of lock & torch */
-    uint16_t leftPad = layout.horizontal_pad
-                     + (ui_state->input_locked ? 12 : 0)
-#ifdef CONFIG_TORCH
-                     + (ui_state->torch_on ? 10 : 0)
-#endif
-                     ;
-    point_t flag = { leftPad, layout.top_pos.y };
-    (void)flag;
-    if (last_state.reverse && (ch->tx_frequency != ch->rx_frequency)) {
-        gfx_print(flag, layout.top_font, TEXT_ALIGN_LEFT, yellow_fab413, "R ");
-        flag.x += _ui_mdTextWidth(layout.top_font, "R ");
-    }
+    _ui_drawFmInfo(rx, tx);
+
+    /* Reverse / VOX / Dual-Watch badges in the top bar's free zone */
+    uint16_t fx = _ui_mainTopFreeLeft();
+    uint16_t fr = _ui_mainTopFreeRight();
+    if (last_state.reverse && (ch->tx_frequency != ch->rx_frequency))
+        fx = _ui_mdTopBadge(fx, fr, "REV", UI_BADGE_WARN);
 #ifdef CONFIG_VOX
-    if (last_state.settings.voxLevel != 0) {
-        gfx_print(flag, layout.top_font, TEXT_ALIGN_LEFT, yellow_fab413,
-                  "VOX ");
-        flag.x += _ui_mdTextWidth(layout.top_font, "VOX ");
-    }
+    if (last_state.settings.voxLevel != 0)
+        fx = _ui_mdTopBadge(fx, fr, "VOX", UI_BADGE_WARN);
 #endif
     if (last_state.settings.dwEnabled && last_state.settings.dwFreq > 0) {
-        if (ui_state->dw_holding) {
-            gfx_print(flag, layout.top_font, TEXT_ALIGN_LEFT, mdVoice,
-                      "DW RX ");
-            flag.x += _ui_mdTextWidth(layout.top_font, "DW RX ");
-        } else {
-            gfx_print(flag, layout.top_font, TEXT_ALIGN_LEFT, yellow_fab413,
-                      "DW ");
-            flag.x += _ui_mdTextWidth(layout.top_font, "DW ");
-        }
+        if (ui_state->dw_holding)
+            fx = _ui_mdTopBadge(fx, fr, "DW RX", UI_BADGE_RX);
+        else
+            fx = _ui_mdTopBadge(fx, fr, "DW", UI_BADGE_WARN);
     }
+    (void)fx;
 
     bool rev = last_state.reverse && (ch->tx_frequency != ch->rx_frequency);
     freq_t rxShow = ui_state->dw_holding ? last_state.settings.dwFreq
@@ -638,7 +804,7 @@ void _ui_drawFmMain(ui_state_t *ui_state, bool memory)
         snprintf(text, sizeof(text), "Ch %u  %s", last_state.channel_number,
                  freq);
     } else {
-        _ui_mdBigFreq(big, tx ? txShow : rxShow, color);
+        _ui_mdBigFreq(big, tx ? txShow : rxShow, color, tail);
         if (ch->tx_frequency != ch->rx_frequency) {
             char other[16];
             _ui_mdFreq(other, sizeof(other), tx ? rxShow : txShow);
@@ -654,59 +820,57 @@ void _ui_drawFmMain(ui_state_t *ui_state, bool memory)
                          (unsigned long)(step % 1000 / 10));
         }
     }
-    /* What the radio is doing, in place of the line below the station */
-    if (tx && memory)
-        snprintf(text, sizeof(text), "TX %s", freq);
-    else if (tx)
-        snprintf(text, sizeof(text), "Transmitting");
-#ifdef CONFIG_DTMF
-    /* DTMF keys sent in this transmission, the last ones that fit */
-    if (tx && dtmf_sent()[0] != '\0') {
-        const char *keys = dtmf_sent();
-        size_t n = strlen(keys);
-        snprintf(text, sizeof(text), "DTMF %s",
-                 (n > 10) ? keys + n - 10 : keys);
-    }
-#endif
-    else if (rx)
-        snprintf(text, sizeof(text), "Receiving  S%u",
-                 rssiToSlevel(last_state.rssi));
-    color_t smallColor = tx ? mdTx : (rx ? mdVoice : mdMuted);
-#ifdef CONFIG_SCAN
-    if (!tx && !rx && ui_state->scan_on) {
-        const char *what = ui_state->scan_stopped   ? "Paused" :
-                           (ui_state->scan_dir > 0) ? "Scan up" :
-                                                      "Scan down";
-        if (memory)
-            snprintf(text, sizeof(text), "%s  Ch %u", what,
-                     last_state.channel_number);
-        else
-            snprintf(text, sizeof(text), "%s", what);
-        smallColor = yellow_fab413;
-    }
-#endif
-    _ui_mdSmallLine(small, smallColor, text);
 
-    /* Signal, with the squelch level as a tick */
+    /* Status sub-line */
+    const char *badge = NULL;
+    uint8_t badgeKind = UI_BADGE_NEUTRAL;
+    color_t smallColor = UI_COLOR_TEXT_2;
+    if (tx) {
+        badge = "TX";
+        badgeKind = UI_BADGE_TX;
+        smallColor = UI_COLOR_TX;
+        if (memory)
+            snprintf(text, sizeof(text), "%s", freq);
+        else
+            snprintf(text, sizeof(text), "Transmitting");
+#ifdef CONFIG_DTMF
+        if (dtmf_sent()[0] != '\0') {
+            const char *keys = dtmf_sent();
+            size_t n = strlen(keys);
+            badge = "DTMF";
+            snprintf(text, sizeof(text), "%s",
+                     (n > 10) ? keys + n - 10 : keys);
+        }
+#endif
+    } else if (rx) {
+        badge = "RX";
+        badgeKind = UI_BADGE_RX;
+        smallColor = UI_COLOR_RX;
+        _ui_mdSlevelStr(text, sizeof(text), rssiToSlevel(last_state.rssi));
+    } else if (_ui_mdScanText(ui_state, memory, text, sizeof(text))) {
+        badge = "SCAN";
+        badgeKind = UI_BADGE_WARN;
+        smallColor = UI_COLOR_WARN;
+    }
+    _ui_mdStatusLine(small, badge, badgeKind, text, smallColor);
+
+    /* Signal with squelch tick, and SQL or MIC */
     uint8_t sql = last_state.settings.sqlLevel;
     unsigned slevel = rssiToSlevel(last_state.rssi);
     unsigned mark = (sql == 0) ? 0 : rssiToSlevel(sql_levelToDbm(sql));
     if (tx)
         _ui_mdMeter("SIG", slevel, 11, _ui_mdTraffic(slevel, 7, 4), mark, "MIC",
-                    _ui_micBar(), 255, mdTx);
+                    _ui_micBar(), 255, UI_COLOR_TX);
     else
         _ui_mdMeter("SIG", slevel, 11,
-                    rx ? mdVoice : _ui_mdTraffic(slevel, 7, 4), mark, "SQL",
-                    sql, 15, yellow_fab413);
+                    rx ? UI_COLOR_RX : _ui_mdTraffic(slevel, 7, 4), mark, "SQL",
+                    sql, 15, UI_COLOR_WARN);
 }
 
 #ifdef CONFIG_M17
 /**
- * M17 main screen, laid out as the FM one: the settings in effect (CAN,
- * destination, power), then large the frequency or channel name, or while
- * receiving the caller's callsign in green, red while transmitting; below
- * it who the call is to, the relay or reflector and the text sent with it.
- * The meter shows the signal, and the microphone when transmitting.
+ * M17 main screen: badge strip (M17, CAN, destination, power), hero frequency
+ * or active caller callsign, status/metatext sub-line, and SIG + DEC/MIC.
  */
 void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
 {
@@ -722,54 +886,56 @@ void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
 
     _ui_mdLines(&big, &small);
 
-    /* Line 1: the mode, CAN, destination, power */
-    struct mdPiece p[4];
+    /* Badge strip: mode, CAN, destination, power */
+    struct mdBadge b[4];
     size_t n = 0;
-    snprintf(p[n].text, sizeof(p[n].text), "M17");
-    p[n++].color = color_white;
-    snprintf(p[n].text, sizeof(p[n].text), "CAN %u",
+    snprintf(b[n].text, sizeof(b[n].text), "M17");
+    b[n++].kind = tx ? UI_BADGE_TX : (call ? UI_BADGE_RX : UI_BADGE_ACCENT);
+    snprintf(b[n].text, sizeof(b[n].text), "CAN %u",
              last_state.channel.m17.rxCan);
-    p[n++].color = mdMuted;
-    snprintf(p[n].text, sizeof(p[n].text), "to %s", dst);
-    p[n++].color = mdGroup;
-    uint32_t mw = ch->power;
+    b[n++].kind = UI_BADGE_NEUTRAL;
+    snprintf(b[n].text, sizeof(b[n].text), "to %s", dst);
+    b[n++].kind = UI_BADGE_ACCENT;
     if (ch->rx_only) {
-        snprintf(p[n].text, sizeof(p[n].text), "RX only");
-        p[n++].color = mdMuted;
+        snprintf(b[n].text, sizeof(b[n].text), "RX");
+        b[n++].kind = UI_BADGE_NEUTRAL;
     } else if (!callsign_isSet(last_state.settings.callsign)) {
-        snprintf(p[n].text, sizeof(p[n].text), "Set call");
-        p[n++].color = mdWarn;
-    } else if (mw % 1000 == 0) {
-        snprintf(p[n].text, sizeof(p[n].text), "%luW",
-                 (unsigned long)(mw / 1000));
-        p[n++].color = mdMuted;
+        snprintf(b[n].text, sizeof(b[n].text), "Set call");
+        b[n++].kind = UI_BADGE_WARN;
     } else {
-        snprintf(p[n].text, sizeof(p[n].text), "%lu.%luW",
-                 (unsigned long)(mw / 1000), (unsigned long)(mw % 1000 / 100));
-        p[n++].color = mdMuted;
+        _ui_mdPowerStr(b[n].text, sizeof(b[n].text), ch);
+        b[n++].kind = UI_BADGE_NEUTRAL;
     }
-    point_t l1 = layout.line1_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-    l1.y += 2;
-#endif
-    _ui_mdPieces(l1, FONT_SIZE_6PT, p, n);
+    _ui_mdBadgeRow((int16_t)(UI_CONTENT_Y + 6), b, n);
 
     _ui_mdFreq(freq, sizeof(freq), tx ? ch->tx_frequency : ch->rx_frequency);
-    color_t smallColor = mdMuted;
+    const char *badge = NULL;
+    uint8_t badgeKind = UI_BADGE_NEUTRAL;
+    color_t smallColor = UI_COLOR_TEXT_2;
 
     if (ui_state->edit_mode) {
-        /* # : the destination being typed */
+        /* # : the destination being typed inside an amber focus pill */
+#if CONFIG_SCREEN_HEIGHT > 127
+        point_t box = { UI_MARGIN, 46 };
+        uint16_t bw = (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN);
+        gfx_drawRoundRect(box, bw, 30, UI_RADIUS,
+                          _ui_tint(UI_COLOR_WARN, 24), true);
+        gfx_drawRoundRect(box, bw, 30, UI_RADIUS, UI_COLOR_WARN, false);
+#endif
         snprintf(text, sizeof(text), "%s_", ui_state->new_callsign);
-        _ui_mdBigLine(big, FONT_SIZE_16PT, 0, "To ", mdMuted, text,
-                      yellow_fab413);
-        snprintf(text, sizeof(text), "green sets, red cancels");
+        _ui_mdBigLine(big, FONT_SIZE_12PT, 4, "To ", UI_COLOR_TEXT_3, text,
+                      UI_COLOR_WARN);
+        snprintf(text, sizeof(text), "OK:Set  ESC:Cancel");
+        smallColor = UI_COLOR_TEXT_3;
     } else if (call) {
         bool enc = (rtx.opStatus == RX) && (rtx.m17Enc != 0);
-        color_t callCol = enc ? mdWarn : mdVoice;
+        color_t callCol = enc ? UI_COLOR_WARN : UI_COLOR_RX;
         _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, callCol, rtx.M17_src,
                       callCol);
         smallColor = callCol;
         if (enc) {
+            badge = "ENC";
+            badgeKind = UI_BADGE_WARN;
             snprintf(text, sizeof(text), "Encrypted");
         } else if (rtx.M17_meta_text[0] != '\0') {
             /* The text sent with the call, scrolling */
@@ -783,7 +949,7 @@ void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
                 ui_state->m17_meta_text_last_scroll_tick = now;
             }
             snprintf(text, sizeof(text), "%s", msg);
-            smallColor = mdGroup;
+            smallColor = UI_COLOR_ACCENT;
         } else if (rtx.M17_link[0] != '\0') {
             snprintf(text, sizeof(text), "to %s via %s", rtx.M17_dst,
                      rtx.M17_link);
@@ -791,19 +957,24 @@ void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
             snprintf(text, sizeof(text), "to %s  %s", rtx.M17_dst,
                      rtx.M17_refl);
         } else {
-            snprintf(text, sizeof(text), "to %s  S%u", rtx.M17_dst,
-                     rssiToSlevel(last_state.rssi));
+            char sbuf[8];
+            _ui_mdSlevelStr(sbuf, sizeof(sbuf), rssiToSlevel(last_state.rssi));
+            badge = "RX";
+            badgeKind = UI_BADGE_RX;
+            snprintf(text, sizeof(text), "to %s  %s", rtx.M17_dst, sbuf);
         }
     } else {
         if (rtx.M17_meta_text[0] == '\0')
             ui_state->m17_meta_text_scroll_position = 0;
-        color_t color = tx ? mdTx : color_white;
+        color_t color = tx ? UI_COLOR_TX : UI_COLOR_TEXT;
+        color_t tail = tx ? _ui_tint(color, 185) : UI_COLOR_TEXT_2;
         if (memory) {
             _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, color, ch->name, color);
             snprintf(text, sizeof(text), "Ch %u  %s", last_state.channel_number,
                      freq);
         } else {
-            _ui_mdBigFreq(big, tx ? ch->tx_frequency : ch->rx_frequency, color);
+            _ui_mdBigFreq(big, tx ? ch->tx_frequency : ch->rx_frequency, color,
+                          tail);
             uint32_t step = freq_steps[last_state.step_index];
             if (step % 1000 == 0)
                 snprintf(text, sizeof(text), "VFO  step %luk",
@@ -814,29 +985,30 @@ void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
                          (unsigned long)(step % 1000 / 10));
         }
         if (tx) {
-            snprintf(text, sizeof(text), "TX to %s", dst);
-            smallColor = mdTx;
+            badge = "TX";
+            badgeKind = UI_BADGE_TX;
+            snprintf(text, sizeof(text), "to %s", dst);
+            smallColor = UI_COLOR_TX;
         }
     }
-    if (!tx && !call && _ui_mdScanText(ui_state, memory, text, sizeof(text)))
-        smallColor = yellow_fab413;
-    char fitted[64];
-    snprintf(fitted, sizeof(fitted), "%s", text);
-    _ui_mdFit(fitted, layout.line4_font,
-              CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad);
-    _ui_mdSmallLine(small, smallColor, fitted);
+    if (!tx && !call && _ui_mdScanText(ui_state, memory, text, sizeof(text))) {
+        badge = "SCAN";
+        badgeKind = UI_BADGE_WARN;
+        smallColor = UI_COLOR_WARN;
+    }
+    _ui_mdStatusLine(small, badge, badgeKind, text, smallColor);
 
     unsigned slevel = rssiToSlevel(last_state.rssi);
     if (tx) {
         _ui_mdMeter("SIG", slevel, 11, _ui_mdTraffic(slevel, 7, 4), 0, "MIC",
-                    _ui_micBar(), 255, mdTx);
+                    _ui_micBar(), 255, UI_COLOR_TX);
     } else {
         unsigned dec = 0;
         if (call)
             dec = (rtx.m17BitErr >= 64u) ? 0u
                                          : (255u - (unsigned)rtx.m17BitErr * 4u);
         _ui_mdMeter("SIG", slevel, 11,
-                    call ? mdVoice : _ui_mdTraffic(slevel, 7, 4), 0, "DEC",
+                    call ? UI_COLOR_RX : _ui_mdTraffic(slevel, 7, 4), 0, "DEC",
                     dec, 255, _ui_mdTraffic(dec, 170, 90));
     }
 }
@@ -853,57 +1025,71 @@ void _ui_drawFastCopy(ui_state_t *ui_state)
 {
     (void)ui_state;
     struct fastCopyResult r;
-    point_t big, small;
-    char text[24], freq[16];
+    char freq[16];
 
     fastCopy_get(&r);
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
-              "Fast copy");
-    _ui_mdLines(&big, &small);
-    point_t l1 = layout.line1_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-    l1.y += 2;
-#endif
+    _ui_drawHeader("Fast Copy", 0, 0);
+
+    point_t cpos = { UI_MARGIN, (int16_t)(UI_CONTENT_Y + 6) };
+    uint16_t cw = (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN);
+    uint16_t ch = (uint16_t)(UI_HINTBAR_Y - cpos.y - 6);
+    _ui_drawCard(cpos, cw, ch);
+
+    point_t big = { 0, (int16_t)(cpos.y + 52) };
+    point_t sub = { 0, (int16_t)(cpos.y + 72) };
 
     if (r.state == FAST_COPY_FREQ || r.state == FAST_COPY_OFF) {
-        gfx_print(l1, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdMuted,
-                  "key the other radio nearby");
-        _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, mdMuted, "listening",
-                      mdMuted);
-        if (r.timedOut)
-            gfx_print(small, layout.line4_font, TEXT_ALIGN_CENTER, mdTx,
-                      "nothing heard yet");
-        else
-            gfx_print(small, layout.line4_font, TEXT_ALIGN_CENTER, mdMuted,
-                      "red to stop");
+        struct mdBadge b[1];
+        snprintf(b[0].text, sizeof(b[0].text), "LISTENING");
+        b[0].kind = r.timedOut ? UI_BADGE_TX : UI_BADGE_ACCENT;
+        _ui_mdBadgeRow((int16_t)(cpos.y + 10), b, 1);
+
+        _ui_mdBigLine(big, FONT_SIZE_12PT, 6, NULL, UI_COLOR_TEXT_2,
+                      "Key nearby TX", UI_COLOR_TEXT_2);
+        gfx_print(sub, FONT_SIZE_6PT, TEXT_ALIGN_CENTER,
+                  r.timedOut ? UI_COLOR_TX : UI_COLOR_TEXT_3, "%s",
+                  r.timedOut ? "Nothing heard yet" : "Hold PTT near antenna");
+        _ui_drawHintBar(NULL, NULL, "ESC Stop");
         return;
     }
 
     _ui_mdFreq(freq, sizeof(freq), fastCopy_channel(r.hz));
 
     if (r.state == FAST_COPY_TONE) {
-        gfx_print(l1, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdMuted,
-                  "frequency found");
-        _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, color_white, freq,
-                      color_white);
-        gfx_print(small, layout.line4_font, TEXT_ALIGN_CENTER, mdMuted,
-                  "reading the tone...");
+        struct mdBadge b[1];
+        snprintf(b[0].text, sizeof(b[0].text), "FREQ LOCK");
+        b[0].kind = UI_BADGE_RX;
+        _ui_mdBadgeRow((int16_t)(cpos.y + 10), b, 1);
+
+        _ui_mdBigLine(big, FONT_SIZE_16PT, 6, NULL, UI_COLOR_TEXT, freq,
+                      UI_COLOR_TEXT);
+        gfx_print(sub, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_ACCENT,
+                  "Reading tone...");
+        _ui_drawHintBar(NULL, NULL, "ESC Stop");
         return;
     }
 
-    if (!r.toneFound)
-        snprintf(text, sizeof(text), "no tone");
-    else if (r.tone & RTX_TONE_DCS)
-        snprintf(text, sizeof(text), "DCS D%03o%c", r.tone & 0x1ff,
+    struct mdBadge b[2];
+    snprintf(b[0].text, sizeof(b[0].text), "COPIED");
+    b[0].kind = UI_BADGE_RX;
+    if (!r.toneFound) {
+        snprintf(b[1].text, sizeof(b[1].text), "No tone");
+        b[1].kind = UI_BADGE_NEUTRAL;
+    } else if (r.tone & RTX_TONE_DCS) {
+        snprintf(b[1].text, sizeof(b[1].text), "D%03o%c", r.tone & 0x1ff,
                  (r.tone & RTX_TONE_DCS_INV) ? 'I' : 'N');
-    else
-        snprintf(text, sizeof(text), "CTCSS %u.%u", r.tone / 10, r.tone % 10);
-    gfx_print(l1, FONT_SIZE_8PT, TEXT_ALIGN_CENTER,
-              r.toneFound ? mdGroup : mdMuted, "%s", text);
-    _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, mdVoice, freq, mdVoice);
-    gfx_print(small, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdMuted,
-              "OK:VFO  #:Save  ESC:Exit");
+        b[1].kind = UI_BADGE_ACCENT;
+    } else {
+        snprintf(b[1].text, sizeof(b[1].text), "CTCSS %u.%u", r.tone / 10,
+                 r.tone % 10);
+        b[1].kind = UI_BADGE_ACCENT;
+    }
+    _ui_mdBadgeRow((int16_t)(cpos.y + 10), b, 2);
+
+    _ui_mdBigLine(big, FONT_SIZE_16PT, 6, NULL, UI_COLOR_RX, freq, UI_COLOR_RX);
+    gfx_print(sub, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_3,
+              "Ready to tune or save");
+    _ui_drawHintBar("OK VFO", "# Save", "ESC Exit");
 }
 
 #endif
@@ -1084,9 +1270,10 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
     bool silent = (sql <= SPECTRUM_SQL_FLOOR_DBM);
 
     /* The graph, two pixels a point */
-    const uint16_t top = 10, bottom = 50, wfTop = 56;
-    const uint16_t barW = CONFIG_SCREEN_WIDTH / SPECTRUM_BINS;
-    const uint16_t left = (CONFIG_SCREEN_WIDTH - barW * SPECTRUM_BINS) / 2;
+    const uint16_t topBarH = 14;
+    const uint16_t top = 16, bottom = 52, wfTop = 56;
+    const uint16_t barW = UI_SCREEN_W / SPECTRUM_BINS;
+    const uint16_t left = (UI_SCREEN_W - barW * SPECTRUM_BINS) / 2;
     bool current = (s.count > 0) && (s.center == ui_state->spec_center)
                 && (s.step == step);
 
@@ -1125,30 +1312,59 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
     bool bars = have && (seenStep == step) && (moved % (int32_t)step == 0);
     int32_t shift = moved / (int32_t)step; /* Bins, old to new */
 
-    /* The cursor, and what the radio hears there (or bin RSSI when silent) */
+    /* Compact instrument header bar (y = 0..13, hairline at y = 14) */
+    point_t hdrBg = { 0, 0 };
+    gfx_drawRect(hdrBg, UI_SCREEN_W, topBarH, UI_COLOR_SURFACE, true);
+    _ui_drawDivider((int16_t)topBarH, 0, (int16_t)(UI_SCREEN_W - 1));
+
     _ui_mdFreq(freq, sizeof(freq), ui_state->spec_cursor);
-    point_t pos = { 1, 8 };
-    gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, color_white, "%s", freq);
-    pos.x = 0;
+    point_t pos = { 4, 10 };
+    gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT, "%s", freq);
+
     int dispDbm = (int)last_state.rssi;
     if (silent && bars && current && (s.rssi[cur] != SPECTRUM_NONE))
         dispDbm = (int)s.rssi[cur];
-    gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT, mdMuted, "%d dBm", dispDbm);
-    /* The sweep waits: something heard at the cursor, else squelch state */
-    if (spectrum_listening())
-        gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdVoice, "RX");
-    else if (ui_state->spec_peak_hold)
-        gfx_print(pos, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, yellow_fab413, "PK");
-    else if (silent)
-        gfx_print(pos, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, mdWarn, "SQ%u MUTE",
-                  last_state.settings.sqlLevel);
-    else
-        gfx_print(pos, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, mdMuted, "SQ%u",
-                  last_state.settings.sqlLevel);
+    char dbmStr[12];
+    snprintf(dbmStr, sizeof(dbmStr), "%ddBm", dispDbm);
+    uint16_t dbmW = _ui_mdTextWidth(FONT_SIZE_6PT, dbmStr);
+    point_t rpos = { (int16_t)(UI_SCREEN_W - 4 - dbmW), 10 };
+    gfx_print(rpos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2, "%s",
+              dbmStr);
+
+    /* Centre status pill (RX / PK / SQ) */
+    char stTag[12];
+    color_t stInk = UI_COLOR_TEXT_2;
+    color_t stFill = UI_COLOR_SURFACE_2;
+    if (spectrum_listening()) {
+        snprintf(stTag, sizeof(stTag), "RX");
+        stInk = UI_COLOR_RX;
+        stFill = _ui_tint(UI_COLOR_RX, 56);
+    } else if (ui_state->spec_peak_hold) {
+        snprintf(stTag, sizeof(stTag), "PK");
+        stInk = UI_COLOR_WARN;
+        stFill = _ui_tint(UI_COLOR_WARN, 56);
+    } else if (silent) {
+        snprintf(stTag, sizeof(stTag), "SQ%u", last_state.settings.sqlLevel);
+        stInk = UI_COLOR_WARN;
+        stFill = _ui_tint(UI_COLOR_WARN, 48);
+    } else {
+        snprintf(stTag, sizeof(stTag), "SQ%u", last_state.settings.sqlLevel);
+    }
+    uint16_t fEnd = (uint16_t)(4 + _ui_mdTextWidth(FONT_SIZE_6PT, freq) + 3);
+    uint16_t stW = _ui_pillWidth(FONT_SIZE_5PT, stTag);
+    if (fEnd + stW + 3 <= (uint16_t)rpos.x) {
+        point_t sp = { (int16_t)((fEnd + rpos.x - stW) / 2), 2 };
+        _ui_drawPill(sp, FONT_SIZE_5PT, stTag, stInk, stFill, false);
+    }
+
+    /* Subtle mid-gridline in the spectrum plot */
+    point_t mid = { (int16_t)left, (int16_t)((top + bottom) / 2) };
+    gfx_drawRect(mid, (uint16_t)(barW * SPECTRUM_BINS), 1, UI_COLOR_TRACK,
+                 true);
 
     if (!bars) {
-        point_t wait = { 0, (uint16_t)((top + bottom) / 2 + 3) };
-        gfx_print(wait, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, mdMuted,
+        point_t wait = { 0, (int16_t)((top + bottom) / 2 + 3) };
+        gfx_print(wait, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_3,
                   "Scanning...");
     }
 
@@ -1166,9 +1382,10 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
                 d = span4;
             uint16_t h = (uint16_t)(d * (bottom - top) / span4);
             if (h > 0) {
-                color_t c = (specBar[i] / 4 > barSql) ? mdVoice : mdGroup;
-                point_t bar = { (uint16_t)(left + barW * x),
-                                (uint16_t)(bottom - h) };
+                color_t c = (specBar[i] / 4 > barSql) ? UI_COLOR_RX
+                                                      : UI_COLOR_ACCENT;
+                point_t bar = { (int16_t)(left + barW * x),
+                                (int16_t)(bottom - h) };
                 gfx_drawRect(bar, barW, h, c, true);
             }
         }
@@ -1178,34 +1395,35 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
                 if (dp > span4)
                     dp = span4;
                 uint16_t hp = (uint16_t)(dp * (bottom - top) / span4);
-                point_t pk = { (uint16_t)(left + barW * x),
-                               (uint16_t)(bottom - hp) };
-                gfx_drawRect(pk, barW, 1, color_white, true);
+                point_t pk = { (int16_t)(left + barW * x),
+                               (int16_t)(bottom - hp) };
+                gfx_drawRect(pk, barW, 1, UI_COLOR_TEXT, true);
             }
         }
     }
     if (bars) {
-        point_t stPos = { 1, (uint16_t)(top + 6) };
-        gfx_print(stPos, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, mdMuted, "%ld",
-                  (long)(specTop / 16));
-        point_t sfPos = { 1, (uint16_t)(bottom - 1) };
-        gfx_print(sfPos, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, mdMuted, "%ld",
-                  (long)(specFloor / 16));
+        point_t stPos = { 2, (int16_t)(top + 6) };
+        gfx_print(stPos, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_3,
+                  "%ld", (long)(specTop / 16));
+        point_t sfPos = { 2, (int16_t)(bottom - 3) };
+        gfx_print(sfPos, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_3,
+                  "%ld", (long)(specFloor / 16));
     }
 
     /* The axis, a tick at each quarter */
-    point_t base = { left, bottom };
-    gfx_drawRect(base, (uint16_t)(barW * SPECTRUM_BINS), 1, mdMuted, true);
+    point_t base = { (int16_t)left, (int16_t)bottom };
+    gfx_drawRect(base, (uint16_t)(barW * SPECTRUM_BINS), 1, UI_COLOR_HAIRLINE,
+                 true);
     for (int i = 0; i <= SPECTRUM_BINS; i += SPECTRUM_BINS / 4) {
-        uint16_t x = left + barW * ((i < SPECTRUM_BINS) ? i : i - 1);
-        point_t t = { x, (uint16_t)(bottom + 1) };
-        gfx_drawRect(t, 1, (i == SPECTRUM_BINS / 2) ? 4 : 2, mdMuted, true);
+        uint16_t x = (uint16_t)(left + barW * ((i < SPECTRUM_BINS) ? i : i - 1));
+        point_t t = { (int16_t)x, (int16_t)(bottom + 1) };
+        gfx_drawRect(t, 1, (i == SPECTRUM_BINS / 2) ? 3 : 2, UI_COLOR_TEXT_3,
+                     true);
     }
 
     /* The waterfall, a pixel a sweep, on the graph's scale; each row with
      * the sweeps either side of it to tell noise spikes from signals, and a
-     * rectangle for each run of a colour (black is the background) to keep
-     * the display list short */
+     * rectangle for each run of a colour to keep the display list short */
     static int16_t rows[3][SPECTRUM_BINS];
     int16_t *newer = NULL, *row = rows[0], *older = rows[1];
     uint8_t colour[SPECTRUM_BINS];
@@ -1220,8 +1438,8 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
             if (c == runC)
                 continue;
             if (runC != 0) {
-                point_t r = { (uint16_t)(left + barW * run),
-                              (uint16_t)(wfTop + age) };
+                point_t r = { (int16_t)(left + barW * run),
+                              (int16_t)(wfTop + age) };
                 gfx_drawRect(r, (uint16_t)(barW * (i - run)), 1,
                              wfColours[runC], true);
             }
@@ -1235,25 +1453,35 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
     }
 
     /* The cursor, through the graph and the waterfall */
-    point_t ca = { (uint16_t)(left + barW * cur), top };
-    point_t cb = { ca.x, (uint16_t)(wfTop + SPECTRUM_WF_ROWS - 1) };
-    gfx_drawLine(ca, cb, yellow_fab413);
+    point_t ca = { (int16_t)(left + barW * cur), (int16_t)top };
+    point_t cb = { ca.x, (int16_t)(wfTop + SPECTRUM_WF_ROWS - 1) };
+    gfx_drawLine(ca, cb, UI_COLOR_WARN);
 
-    /* The first and last points, and the total span in the center */
+    /* Footer bar: fLo, Span, fHi */
+    point_t fbar = { 0, UI_HINTBAR_Y };
+    gfx_drawRect(fbar, UI_SCREEN_W, UI_HINTBAR_H, UI_COLOR_SURFACE, true);
+    _ui_drawDivider(UI_HINTBAR_Y, 0, (int16_t)(UI_SCREEN_W - 1));
+
     uint32_t fLo = spectrum_binHz(ui_state->spec_center, step, 0);
     uint32_t fHi = spectrum_binHz(ui_state->spec_center, step,
                                   SPECTRUM_BINS - 1);
-    pos.y = 126;
-    pos.x = 1;
-    gfx_print(pos, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, mdMuted, "%lu.%03lu",
-              (unsigned long)(fLo / 1000000),
-              (unsigned long)(fLo % 1000000 / 1000));
-    pos.x = 0;
-    gfx_print(pos, FONT_SIZE_5PT, TEXT_ALIGN_RIGHT, mdMuted, "%lu.%03lu",
-              (unsigned long)(fHi / 1000000),
-              (unsigned long)(fHi % 1000000 / 1000));
+    char loStr[12], hiStr[12];
+    snprintf(loStr, sizeof(loStr), "%lu.%03lu",
+             (unsigned long)(fLo / 1000000),
+             (unsigned long)(fLo % 1000000 / 1000));
+    snprintf(hiStr, sizeof(hiStr), "%lu.%03lu",
+             (unsigned long)(fHi / 1000000),
+             (unsigned long)(fHi % 1000000 / 1000));
     _ui_specHz(text, sizeof(text), step * SPECTRUM_BINS);
-    gfx_print(pos, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, mdMuted, "%s", text);
+
+    point_t fl = { 4, (int16_t)(UI_SCREEN_H - 3) };
+    gfx_print(fl, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2, "%s", loStr);
+    uint16_t hiW = _ui_mdTextWidth(FONT_SIZE_5PT, hiStr);
+    point_t fh = { (int16_t)(UI_SCREEN_W - 4 - hiW), (int16_t)(UI_SCREEN_H - 3) };
+    gfx_print(fh, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2, "%s", hiStr);
+    point_t fc = { 0, (int16_t)(UI_SCREEN_H - 3) };
+    gfx_print(fc, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, UI_COLOR_ACCENT, "%s",
+              text);
 }
 
 /* Menu > Band scope: what the spectrum view shows, then Start */
@@ -1300,15 +1528,51 @@ static int _ui_specValue(char *buf, uint8_t len, uint8_t index)
 void _ui_drawSpectrumMenu(ui_state_t *ui_state)
 {
     specUi = ui_state;
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
-              "Band scope");
+    _ui_drawHeader("Band Scope", ui_state->menu_selected, 4);
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected, _ui_specItem,
                           _ui_specValue);
 }
 #endif
 
 #ifdef CONFIG_APRS
+/** Sleek amber-focused inline editor card for APRS text/coord fields */
+static void _ui_aprsEditCard(const char *label, const char *value, bool cursor,
+                             const char *hintL, const char *hintC,
+                             const char *hintR)
+{
+    _ui_drawHeader("APRS", 0, 0);
+
+    point_t lp = { UI_MARGIN, (int16_t)(UI_CONTENT_Y + 18) };
+    gfx_print(lp, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2, "%s", label);
+
+    point_t bp = { UI_MARGIN, (int16_t)(UI_CONTENT_Y + 26) };
+    uint16_t bw = (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN);
+    uint16_t bh = 36;
+#ifdef CONFIG_PIX_FMT_RGB565
+    gfx_drawRoundRect(bp, bw, bh, UI_RADIUS, _ui_tint(UI_COLOR_WARN, 24), true);
+    gfx_drawRoundRect(bp, bw, bh, UI_RADIUS, UI_COLOR_WARN, false);
+#else
+    gfx_drawRect(bp, bw, bh, color_white, false);
+#endif
+
+    char disp[60];
+    snprintf(disp, sizeof(disp), "%s%s", value, cursor ? "_" : "");
+    fontSize_t font = FONT_SIZE_12PT;
+    uint16_t room = (uint16_t)(bw - 12);
+    if (_ui_mdTextWidth(font, disp) > room)
+        font = FONT_SIZE_8PT;
+    if (_ui_mdTextWidth(font, disp) > room)
+        font = FONT_SIZE_6PT;
+    if (_ui_mdTextWidth(font, disp) > room)
+        _ui_mdFit(disp, font, room);
+
+    uint8_t cap = gfx_getCapHeight(font);
+    point_t vp = { 0, (int16_t)(bp.y + (bh + cap) / 2 - 1) };
+    gfx_print(vp, font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT, "%s", disp);
+
+    _ui_drawHintBar(hintL, hintC, hintR);
+}
+
 /* Menu > APRS: Start first, then radio & beacon settings (enum aprsMenuItems) */
 static const char *aprsItems[APRS_M_NUM] = {
     "Start", "Preset", "Custom", "Call", "SSID", "Position",
@@ -1449,58 +1713,25 @@ static int _ui_aprsValue(char *buf, uint8_t len, uint8_t index)
 void _ui_drawAprsMenu(ui_state_t *ui_state)
 {
     aprsUi = ui_state;
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
-              "APRS");
     if (ui_state->edit_mode && (ui_state->menu_selected == APRS_M_CALL)) {
-        uint16_t rw = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
-        uint16_t rh = (CONFIG_SCREEN_HEIGHT - (layout.top_h + layout.bottom_h)) / 2;
-        point_t ro = { (CONFIG_SCREEN_WIDTH - rw) / 2,
-                       (CONFIG_SCREEN_HEIGHT - rh) / 2 };
-        gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.menu_font, TEXT_ALIGN_LEFT,
-                      color_white, "Callsign");
-        gfx_drawRect(ro, rw, rh, color_white, false);
-        gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.input_font,
-                      TEXT_ALIGN_CENTER, color_white, ui_state->new_callsign);
+        _ui_aprsEditCard("Callsign", ui_state->new_callsign, true, "OK Save",
+                         NULL, "ESC Back");
         return;
     }
     if (ui_state->edit_mode && (ui_state->menu_selected == APRS_M_POS)) {
-        uint16_t rw = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
-        uint16_t rh = (CONFIG_SCREEN_HEIGHT - (layout.top_h + layout.bottom_h)) / 2;
-        point_t ro = { (CONFIG_SCREEN_WIDTH - rw) / 2,
-                       (CONFIG_SCREEN_HEIGHT - rh) / 2 };
-        gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.menu_font, TEXT_ALIGN_LEFT,
-                      color_white,
-                      ui_state->aprs_pos_field == 0 ? "Latitude (deg)"
-                                                    : "Longitude (deg)");
-        gfx_drawRect(ro, rw, rh, color_white, false);
-        gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.input_font,
-                      TEXT_ALIGN_CENTER, color_white, "%s_",
-                      ui_state->aprs_pos_buf);
-        point_t hint = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 3) };
-        gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdMuted,
-                  "*:sign #:. ^v:del OK");
+        _ui_aprsEditCard(ui_state->aprs_pos_field == 0 ? "Latitude (deg)"
+                                                       : "Longitude (deg)",
+                         ui_state->aprs_pos_buf, true, "* Sign", "# .",
+                         "OK Next");
         return;
     }
     if (ui_state->edit_mode && ui_state->edit_meta_text
         && (ui_state->menu_selected == APRS_M_MSG)) {
-        uint16_t rw = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
-        uint16_t rh = (CONFIG_SCREEN_HEIGHT - (layout.top_h + layout.bottom_h)) / 2;
-        point_t ro = { (CONFIG_SCREEN_WIDTH - rw) / 2,
-                       (CONFIG_SCREEN_HEIGHT - rh) / 2 };
-        gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.menu_font, TEXT_ALIGN_LEFT,
-                      color_white, "Beacon comment");
-        gfx_drawRect(ro, rw, rh, color_white, false);
-        gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.menu_font,
-                      TEXT_ALIGN_CENTER, color_white, ui_state->new_meta_text);
+        _ui_aprsEditCard("Beacon comment", ui_state->new_meta_text, false,
+                         "OK Save", NULL, "ESC Back");
         return;
     }
+    _ui_drawHeader("APRS", ui_state->menu_selected, APRS_M_NUM);
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected, _ui_aprsItem,
                           _ui_aprsValue);
 }
@@ -1530,60 +1761,78 @@ static int _ui_aprsAgeType(char *buf, uint8_t len, uint8_t index)
 /* Redrawn with every status event (10 a second): new frames and the ages */
 void _ui_drawAprsList(ui_state_t *ui_state)
 {
-    char freq[16];
+    char freq[16], title[44];
     uint32_t txTotal = aprs_txTotal();
     uint8_t unread = aprs_msgUnread();
+    uint8_t heard = aprs_heardCount();
 
     _ui_mdFreq(freq, sizeof(freq), aprs_frequency());
-    gfx_clearScreen();
+    if (aprs_txActive())
+        snprintf(title, sizeof(title), "%s", freq);
+    else if (txTotal > 0)
+        snprintf(title, sizeof(title), "%s r%lu t%lu", freq,
+                 (unsigned long)aprs_rxTotal(), (unsigned long)txTotal);
+    else
+        snprintf(title, sizeof(title), "%s rx %lu", freq,
+                 (unsigned long)aprs_rxTotal());
+
+    _ui_drawHeader(title, 0, 0);
+    int16_t rxRight = (int16_t)(UI_SCREEN_W - UI_MARGIN);
     if (aprs_txActive()) {
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, mdTx,
-                  "%s  TX", freq);
-    } else if (txTotal > 0) {
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "%s r%lu t%lu", freq,
-                  (unsigned long)aprs_rxTotal(), (unsigned long)txTotal);
-    } else {
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "%s  rx %lu", freq,
-                  (unsigned long)aprs_rxTotal());
+        rxRight = (int16_t)(_ui_drawBadgeRight(rxRight, 2, "TX", UI_BADGE_TX)
+                            - UI_GAP);
     }
     if (unread > 0) {
-        point_t up = { layout.horizontal_pad, (uint16_t)(layout.top_pos.y - 1) };
-        gfx_print(up, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT, mdVoice, "M%u",
-                  (unsigned)unread);
+        char ub[8];
+        snprintf(ub, sizeof(ub), "M%u", (unsigned)unread);
+        _ui_drawBadgeRight(rxRight, 2, ub, UI_BADGE_RX);
     }
-    if (aprs_heardCount() == 0) {
+
+    if (heard == 0) {
         uint8_t peak, rms;
         aprs_getAfLevel(&peak, &rms);
-        gfx_print(layout.line2_pos, layout.menu_font, TEXT_ALIGN_CENTER,
-                  color_white, "Listening...");
-        gfx_print(layout.line3_pos, layout.menu_font, TEXT_ALIGN_CENTER,
-                  color_white, "AF %u%% pk %u%%", rms, peak);
+        point_t cpos = { UI_MARGIN, (int16_t)(UI_CONTENT_Y + 8) };
+        uint16_t cw = (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN);
+        uint16_t ch = (uint16_t)(UI_HINTBAR_Y - cpos.y - 8);
+        _ui_drawCard(cpos, cw, ch);
+
+        point_t bp = { (int16_t)((UI_SCREEN_W
+                                  - _ui_pillWidth(FONT_SIZE_6PT, "LISTENING"))
+                                 / 2),
+                       (int16_t)(cpos.y + 10) };
+        _ui_drawBadge(bp, "LISTENING", UI_BADGE_ACCENT);
+
+        point_t sub = { 0, (int16_t)(cpos.y + 38) };
+        gfx_print(sub, FONT_SIZE_8PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_2,
+                  "Waiting for packets");
+
+        point_t af = { (int16_t)(cpos.x + 10), (int16_t)(cpos.y + 56) };
+        gfx_print(af, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_3, "AF");
+        point_t m1 = { (int16_t)(cpos.x + 26), (int16_t)(cpos.y + 51) };
+        _ui_drawMeter(m1, (uint16_t)(cw - 36), 5, rms, 100, UI_COLOR_ACCENT, 3);
+
+        point_t pk = { (int16_t)(cpos.x + 10), (int16_t)(cpos.y + 69) };
+        gfx_print(pk, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_3, "PK");
+        point_t m2 = { (int16_t)(cpos.x + 26), (int16_t)(cpos.y + 64) };
+        _ui_drawMeter(m2, (uint16_t)(cw - 36), 5, peak, 100,
+                      _ui_levelColor(peak, 75, 25), 3);
     } else {
-        uint8_t rows = (CONFIG_SCREEN_HEIGHT > 12 + layout.line1_pos.y)
-                           ? (uint8_t)((CONFIG_SCREEN_HEIGHT - 12
-                                        - layout.line1_pos.y)
-                                           / layout.menu_h)
-                           : 1;
+        uint8_t rows = (uint8_t)UI_LIST_ROWS(UI_HINTBAR_Y);
         _ui_drawMenuListValueMax(ui_state, ui_state->menu_selected,
                                  (rows > 0) ? rows : 1, _ui_aprsCall,
                                  _ui_aprsAgeType);
     }
 
     if (!aprs_txActive()) {
-        point_t bar = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 12) };
-        gfx_drawRect(bar, CONFIG_SCREEN_WIDTH, 12, color_black, true);
-        gfx_drawHLine(bar.y, 1, mdTrack);
-        point_t btxt = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 2) };
-        if (last_state.settings.aprsBeaconInt > 0) {
-            gfx_print(btxt, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, mdMuted,
-                      "# Bcn * Msg  %s",
-                      aprs_beaconIntervalName(last_state.settings.aprsBeaconInt));
-        } else {
-            gfx_print(btxt, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, mdMuted,
-                      "# Bcn   * Msg (%u)", (unsigned)aprs_msgCount());
-        }
+        char msgHint[16];
+        snprintf(msgHint, sizeof(msgHint), "* Msg(%u)",
+                 (unsigned)aprs_msgCount());
+        if (last_state.settings.aprsBeaconInt > 0)
+            _ui_drawHintBar("# Bcn", msgHint,
+                            aprs_beaconIntervalName(
+                                last_state.settings.aprsBeaconInt));
+        else
+            _ui_drawHintBar("# Bcn", NULL, msgHint);
     }
 }
 
@@ -1609,21 +1858,24 @@ static size_t _ui_aprsAdvance(size_t n, int r, size_t cap)
 /** One station: path, position, dist/bearing, symbol, Mic-E, text, raw frame */
 void _ui_drawAprsDetail(ui_state_t *ui_state)
 {
-    aprs_station_t st;
+    static aprs_station_t st;
+    static char text[512];
     bool found = false;
-    char text[512], lat[16], lon[16];
+    char lat[16], lon[16];
     size_t n = 0;
 
     for (uint8_t i = 0; !found && aprs_heardGet(i, &st); i++)
         found = (strcmp(st.call, ui_state->aprs_call) == 0);
 
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              (found && st.info.emergency) ? mdTx : color_white,
-              "%s", ui_state->aprs_call);
+    _ui_drawHeader(ui_state->aprs_call, 0, 0);
+    if (found && st.info.emergency)
+        _ui_drawBadgeRight((int16_t)(UI_SCREEN_W - UI_MARGIN), 2, "EMERG",
+                           UI_BADGE_TX);
+
     if (!found) {
         gfx_print(layout.line3_pos, layout.line3_font, TEXT_ALIGN_CENTER,
-                  mdMuted, "No longer in list");
+                  UI_COLOR_TEXT_3, "No longer in list");
+        _ui_drawHintBar(NULL, NULL, "ESC Back");
         return;
     }
 
@@ -1703,101 +1955,120 @@ void _ui_drawAprsDetail(ui_state_t *ui_state)
 
     /* Scrolled by whole lines, no further than the last one */
     fontSize_t font = layout.message_font;
-    uint16_t maxX = CONFIG_SCREEN_WIDTH - layout.horizontal_pad;
-    int16_t clipTop = layout.top_h + 2;
-    int16_t lineH = gfx_measureText(font, "", 0, maxX, SIZE_MAX);
-    int16_t over = gfx_measureText(font, text, layout.horizontal_pad, maxX,
-                                   SIZE_MAX)
-                 - (CONFIG_SCREEN_HEIGHT - clipTop);
-    int16_t maxScroll = (over > 0) ? (over + lineH - 1) / lineH : 0;
+    uint16_t maxX = (uint16_t)(UI_SCREEN_W - UI_MARGIN - UI_SCROLLBAR_W);
+    int16_t clipTop = (int16_t)(UI_CONTENT_Y + 3);
+    int16_t clipBot = (int16_t)(UI_HINTBAR_Y - 2);
+    int16_t lineH = (int16_t)gfx_measureText(font, "", 0, maxX, SIZE_MAX);
+    int16_t textH = (int16_t)gfx_measureText(font, text, UI_MARGIN, maxX,
+                                             SIZE_MAX);
+    int16_t visH = (int16_t)(clipBot - clipTop + 1);
+    int16_t over = (int16_t)(textH - visH);
+    int16_t maxScroll = (over > 0 && lineH > 0) ? (int16_t)((over + lineH - 1) / lineH)
+                                                : 0;
     if (ui_state->aprs_scroll > maxScroll)
-        ui_state->aprs_scroll = maxScroll;
+        ui_state->aprs_scroll = (uint8_t)maxScroll;
 
-    point_t pos = { layout.horizontal_pad,
-                    clipTop + gfx_getFontHeight(font)
-                        - ui_state->aprs_scroll * lineH };
-    gfx_printBufferClipped(pos, font, TEXT_ALIGN_LEFT, color_white, text, maxX,
-                           clipTop, CONFIG_SCREEN_HEIGHT - 1);
+    point_t pos = { UI_MARGIN,
+                    (int16_t)(clipTop + gfx_getFontHeight(font)
+                              - ui_state->aprs_scroll * lineH) };
+    gfx_printBufferClipped(pos, font, TEXT_ALIGN_LEFT, UI_COLOR_TEXT, text,
+                           maxX, clipTop, clipBot);
+    if (maxScroll > 0 && lineH > 0) {
+        uint16_t visLines = (uint16_t)(visH / lineH);
+        uint16_t totLines = (uint16_t)((textH + lineH - 1) / lineH);
+        _ui_drawScrollbar(ui_state->aprs_scroll, visLines > 0 ? visLines : 1,
+                          totLines, UI_HINTBAR_Y);
+    }
+    _ui_drawHintBar("UP/DN Scroll", NULL, "ESC Back");
 }
 
 /** APRS Messages inbox/outbox + canned reply picker */
 void _ui_drawAprsMsgs(ui_state_t *ui_state)
 {
     uint8_t count = aprs_msgCount();
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
-              "APRS Msgs (%u)", (unsigned)count);
 
     if (ui_state->aprs_reply_open) {
         static const char *const replies[4] = {
             "QSL", "73", "On my way", "QRV (VFO MHz)"
         };
-        point_t pos = layout.line1_pos;
+        _ui_drawHeader("Quick Reply", ui_state->aprs_reply_sel, 4);
         for (uint8_t i = 0; i < 4; i++) {
-            bool sel = (i == ui_state->aprs_reply_sel);
-            if (sel) {
-                point_t r = { 0, (uint16_t)(pos.y - layout.menu_h + 3) };
-                gfx_drawRect(r, CONFIG_SCREEN_WIDTH, layout.menu_h,
-                             color_white, true);
-            }
-            gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT,
-                      sel ? color_black : color_white, "%s", replies[i]);
-            pos.y += layout.menu_h;
+            char label[24];
+            snprintf(label, sizeof(label), "%s", replies[i]);
+            _ui_drawListItem((int16_t)(UI_LIST_Y + i * UI_ROW_H), label, NULL,
+                             i == ui_state->aprs_reply_sel, false, false);
         }
-        point_t hint = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 3) };
-        gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdMuted,
-                  "OK:send   ESC:cancel");
+        _ui_drawHintBar("OK Send", NULL, "ESC Cancel");
         return;
     }
 
     if (count == 0) {
+        _ui_drawHeader("APRS Msgs", 0, 0);
         gfx_print(layout.line3_pos, layout.line3_font, TEXT_ALIGN_CENTER,
-                  mdMuted, "No messages");
+                  UI_COLOR_TEXT_3, "No messages");
+        _ui_drawHintBar(NULL, NULL, "ESC Back");
         return;
     }
 
-    uint16_t h = gfx_getFontHeight(FONT_SIZE_8PT);
-    uint16_t hs = gfx_getFontHeight(FONT_SIZE_6PT);
-    uint16_t rowH = h + hs + 5;
-    uint16_t rows = (CONFIG_SCREEN_HEIGHT - layout.top_h - 14) / rowH;
-    if (rows == 0)
-        rows = 1;
     if (ui_state->aprs_msg_sel >= count)
         ui_state->aprs_msg_sel = (uint8_t)(count - 1u);
+
+    _ui_drawHeader("APRS Msgs", ui_state->aprs_msg_sel, count);
+
+    const uint16_t rowH = 32;
+    uint16_t rows = (uint16_t)((UI_HINTBAR_Y - UI_LIST_Y) / rowH);
+    if (rows == 0)
+        rows = 1;
+    bool hasScroll = (count > rows);
     uint16_t first = _ui_listFirst(ui_state->aprs_msg_sel, rows, count);
-    point_t pos = { layout.horizontal_pad, (uint16_t)(layout.top_h + h + 2) };
+    int16_t left = (int16_t)(UI_MARGIN + 2);
+    int16_t right = (int16_t)(UI_SCREEN_W - UI_MARGIN
+                              - (hasScroll ? UI_SCROLLBAR_W : 0));
 
     for (uint8_t i = (uint8_t)first; i < count && i < first + rows; i++) {
         aprs_msg_t m;
         if (!aprs_msgGet(i, &m))
             break;
+        int16_t top = (int16_t)(UI_LIST_Y + (i - first) * rowH);
         bool sel = (i == ui_state->aprs_msg_sel);
-        if (sel) {
-            point_t r = { 0, (uint16_t)(pos.y - h + 2) };
-            gfx_drawRect(r, CONFIG_SCREEN_WIDTH, rowH, color_white, true);
-        }
-        char head[24], body[36];
+        color_t ink = _ui_drawListRowH(top, rowH, sel, false, hasScroll);
+
+        char head[24], body[72];
         snprintf(head, sizeof(head), "%s%s", m.outgoing ? ">" : "<",
                  m.outgoing ? m.to : m.from);
-        gfx_print(pos, FONT_SIZE_8PT, TEXT_ALIGN_LEFT,
-                  sel ? color_black : (m.outgoing ? mdGroup : mdVoice),
-                  "%s", head);
+#ifdef CONFIG_PIX_FMT_RGB565
+        color_t headCol = m.outgoing ? UI_COLOR_ACCENT : UI_COLOR_RX;
+#else
+        color_t headCol = ink;
+#endif
+        point_t p1 = { left, (int16_t)(top + 13) };
+        gfx_print(p1, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, headCol, "%s", head);
         if (m.outgoing) {
-            gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT,
-                      sel ? color_black : (m.acked ? mdVoice : mdMuted),
-                      "%s", m.acked ? "ACK" : "...");
+            const char *ack = m.acked ? "ACK" : "...";
+            uint16_t aw = _ui_mdTextWidth(FONT_SIZE_6PT, ack);
+            point_t pa = { (int16_t)(right - aw), (int16_t)(top + 12) };
+#ifdef CONFIG_PIX_FMT_RGB565
+            color_t ackCol = m.acked ? UI_COLOR_RX : UI_COLOR_TEXT_3;
+#else
+            color_t ackCol = ink;
+#endif
+            gfx_print(pa, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, ackCol, "%s", ack);
         }
-        point_t sub = { pos.x, (uint16_t)(pos.y + hs + 2) };
+
         snprintf(body, sizeof(body), "%s", m.text);
-        _ui_mdFit(body, FONT_SIZE_6PT,
-                  CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad);
-        gfx_print(sub, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
-                  sel ? color_black : mdMuted, "%s", body);
-        pos.y += rowH;
+        _ui_mdFit(body, FONT_SIZE_6PT, (uint16_t)(right - left));
+        point_t p2 = { left, (int16_t)(top + 26) };
+#ifdef CONFIG_PIX_FMT_RGB565
+        color_t subCol = sel ? UI_COLOR_TEXT_2 : UI_COLOR_TEXT_3;
+#else
+        color_t subCol = ink;
+#endif
+        gfx_print(p2, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, subCol, "%s", body);
+        (void)ink;
     }
-    point_t hint = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 3) };
-    gfx_print(hint, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, mdMuted,
-              "OK:reply   ESC:back");
+    if (hasScroll)
+        _ui_drawScrollbar(first, rows, count, UI_HINTBAR_Y);
+    _ui_drawHintBar("OK Reply", NULL, "ESC Back");
 }
 #endif
 
@@ -1813,20 +2084,21 @@ void _ui_drawBcast(ui_state_t *ui_state)
     char text[32];
 
     bcast_get(&st);
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
-              "FM radio");
+    _ui_drawHeader("FM Radio", 0, 0);
     _ui_mdLines(&big, &small);
-    point_t l1 = layout.line1_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-    l1.y += 2;
-#endif
 
     if (last_state.channel.mode != OPMODE_FM) {
-        _ui_mdBigLine(big, FONT_SIZE_12PT, 0, NULL, mdMuted, "FM mode only",
-                      mdMuted);
-        gfx_print(small, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdMuted,
-                  "side key + 5 changes mode");
+        point_t cpos = { UI_MARGIN, (int16_t)(UI_CONTENT_Y + 12) };
+        uint16_t cw = (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN);
+        _ui_drawCard(cpos, cw, 74);
+        struct mdBadge b[1];
+        snprintf(b[0].text, sizeof(b[0].text), "FM ONLY");
+        b[0].kind = UI_BADGE_WARN;
+        _ui_mdBadgeRow((int16_t)(cpos.y + 10), b, 1);
+        _ui_mdBigLine(big, FONT_SIZE_12PT, 8, NULL, UI_COLOR_TEXT_2,
+                      "Switch to FM", UI_COLOR_TEXT_2);
+        gfx_print(small, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_3,
+                  "Side + 5 changes mode");
         return;
     }
 
@@ -1835,49 +2107,60 @@ void _ui_drawBcast(ui_state_t *ui_state)
                       (uint32_t)last_state.settings.bcastFreq * 100000u;
     uint16_t unit = (uint16_t)(hz / 100000u);
 
-    /* The saved station this is, top left */
+    /* Preset badge in top bar right if matched */
     for (int i = 0; i < BCAST_PRESETS; i++) {
         if (last_state.settings.bcastPreset[i] == unit) {
-            point_t p = { layout.horizontal_pad, layout.top_pos.y };
-            gfx_print(p, layout.top_font, TEXT_ALIGN_LEFT, yellow_fab413, "%d",
-                      i + 1);
+            char pb[8];
+            snprintf(pb, sizeof(pb), "P%d", i + 1);
+            _ui_drawBadgeRight((int16_t)(UI_SCREEN_W - UI_MARGIN), 2, pb,
+                               UI_BADGE_BRAND);
             break;
         }
     }
 
-    snprintf(text, sizeof(text), "%u.%u MHz", unit / 10, unit % 10);
-    color_t c = (st.state == BCAST_SEEKING || st.channelBusy) ? mdMuted :
-                                                                color_white;
-    _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, c, text, c);
-
-    /* Line 1: typing, a message, or the state */
+    /* Badge strip: typing / note / seeking / WFM */
+    struct mdBadge b[2];
+    size_t n = 0;
     long long now = getTick();
     if (ui_state->bcast_digits[0] != '\0') {
-        gfx_print(l1, FONT_SIZE_8PT, TEXT_ALIGN_CENTER, yellow_fab413,
-                  "Go to %s_", ui_state->bcast_digits);
+        snprintf(b[n].text, sizeof(b[n].text), "Go to %s_",
+                 ui_state->bcast_digits);
+        b[n++].kind = UI_BADGE_WARN;
     } else if (ui_state->bcast_note != NULL
                && now - ui_state->bcast_note_tick < 1500) {
-        gfx_print(l1, FONT_SIZE_8PT, TEXT_ALIGN_CENTER, yellow_fab413, "%s",
-                  ui_state->bcast_note);
+        snprintf(b[n].text, sizeof(b[n].text), "%s", ui_state->bcast_note);
+        b[n++].kind = UI_BADGE_BRAND;
     } else if (st.state == BCAST_SEEKING) {
-        gfx_print(l1, FONT_SIZE_8PT, TEXT_ALIGN_CENTER, yellow_fab413,
-                  "seeking...");
+        snprintf(b[n].text, sizeof(b[n].text), "SEEKING...");
+        b[n++].kind = UI_BADGE_WARN;
+    } else {
+        snprintf(b[n].text, sizeof(b[n].text), "WFM");
+        b[n++].kind = UI_BADGE_ACCENT;
+        snprintf(b[n].text, sizeof(b[n].text), "87.5-108");
+        b[n++].kind = UI_BADGE_NEUTRAL;
     }
+    _ui_mdBadgeRow((int16_t)(UI_CONTENT_Y + 6), b, n);
 
-    /* Below: the channel, when it is heard instead */
+    snprintf(text, sizeof(text), "%u.%u MHz", unit / 10, unit % 10);
+    color_t c = (st.state == BCAST_SEEKING || st.channelBusy) ? UI_COLOR_TEXT_2
+                                                              : UI_COLOR_TEXT;
+    _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, c, text, c);
+
+    /* Below: the channel when heard instead, else key hint */
     if (st.channelBusy) {
         bool tx = rtx_getCurrentStatus().opStatus == TX;
-        gfx_print(small, layout.line4_font, TEXT_ALIGN_CENTER,
-                  tx ? mdTx : mdVoice, "%s %s", tx ? "TX" : "RX",
-                  last_state.channel.name);
+        _ui_mdStatusLine(small, tx ? "TX" : "RX",
+                         tx ? UI_BADGE_TX : UI_BADGE_RX,
+                         last_state.channel.name,
+                         tx ? UI_COLOR_TX : UI_COLOR_RX);
     } else {
-        gfx_print(small, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdMuted,
-                  "hold ^v: seek   hold 1-9: save");
+        gfx_print(small, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_3,
+                  "Hold ^v:Seek   1-9:Save");
     }
 
     unsigned rssi = st.rssi;
     _ui_mdMeter("SIG", rssi, 80, _ui_mdTraffic(rssi, 40, 20), 0, "SNR", st.snr,
-                15, mdGroup);
+                15, UI_COLOR_ACCENT);
 }
 #endif
 
@@ -1898,8 +2181,8 @@ static const char *_ui_replayModeTag(uint8_t mode)
 }
 
 /**
- * Instant replay playing: an amber banner over the top bar with clip index,
- * elapsed/total seconds, and mode/TG/age from replay_info().
+ * Instant replay playing: a gold transport banner over the top bar with a
+ * play icon, clip index, elapsed/total seconds, and mode/TG info.
  */
 void _ui_drawReplay(void)
 {
@@ -1909,28 +2192,35 @@ void _ui_drawReplay(void)
     if (!r.playing)
         return;
 
-    uint16_t h = layout.top_h;
     point_t origin = { 0, 0 };
-    gfx_drawRect(origin, CONFIG_SCREEN_WIDTH, h, yellow_fab413, true);
-    point_t pos = { 0, (uint16_t)(layout.top_pos.y - 1) };
+    gfx_drawRect(origin, UI_SCREEN_W, UI_TOPBAR_H, UI_COLOR_BRAND, true);
+    _ui_drawDivider(UI_TOPBAR_H, 0, (int16_t)(UI_SCREEN_W - 1));
+
+    /* Small vector play triangle on the left */
+    for (int i = 0; i < 4; i++) {
+        point_t t = { (int16_t)(5 + i), (int16_t)(4 + i) };
+        gfx_drawRect(t, 1, (uint16_t)(8 - 2 * i), UI_COLOR_BG, true);
+    }
+
+    point_t pos = { 0, UI_TOPBAR_BASE_S };
     struct replayInfo ri;
     if (replay_info(r.index, &ri)) {
         const char *m = _ui_replayModeTag(ri.tag.mode);
         if (ri.tag.ids && ri.tag.dst != 0)
-            gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, color_black,
+            gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_BG,
                       "%s TG%lu %u/%u %u/%us", m, (unsigned long)ri.tag.dst,
                       (unsigned)r.index, (unsigned)r.count,
                       (unsigned)r.played, (unsigned)r.length);
         else if (m[0] != '\0')
-            gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, color_black,
+            gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_BG,
                       "Rpl %s %u/%u %u/%us", m, (unsigned)r.index,
                       (unsigned)r.count, (unsigned)r.played, (unsigned)r.length);
         else
-            gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, color_black,
+            gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_BG,
                       "Replay %u/%u %us/%us", (unsigned)r.index,
                       (unsigned)r.count, (unsigned)r.played, (unsigned)r.length);
     } else {
-        gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, color_black,
+        gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_BG,
                   "Replay %u/%u %us/%us", (unsigned)r.index, (unsigned)r.count,
                   (unsigned)r.played, (unsigned)r.length);
     }
@@ -1998,100 +2288,97 @@ static int _ui_rscanMenuValue(char *buf, uint8_t len, uint8_t index)
 void _ui_drawRangeScanMenu(ui_state_t *ui_state)
 {
     rscanUi = ui_state;
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
-              "Range scan");
+    _ui_drawHeader("Range Scan", ui_state->menu_selected, 4);
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected, _ui_rscanMenuItem,
                           _ui_rscanMenuValue);
 }
 
 void _ui_drawRangeScan(ui_state_t *ui_state)
 {
-    point_t big, small;
-    char stepStr[12], footer[48];
+    char stepStr[12], sqTag[8];
 
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
-              "Range Scan");
-    point_t sqp = { layout.horizontal_pad, (uint16_t)(layout.top_pos.y - 1) };
-    gfx_print(sqp, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT, mdMuted, "SQ%u",
-              (unsigned)last_state.settings.sqlLevel);
+    _ui_drawHeader("Range Scan", 0, 0);
+    snprintf(sqTag, sizeof(sqTag), "SQ%u",
+             (unsigned)last_state.settings.sqlLevel);
+    _ui_drawBadgeRight((int16_t)(UI_SCREEN_W - UI_MARGIN), 2, sqTag,
+                       UI_BADGE_NEUTRAL);
 
-    /* Status line */
-    point_t l1 = layout.line1_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-    l1.y += 2;
-#endif
-    gfx_print(l1, FONT_SIZE_8PT, TEXT_ALIGN_CENTER,
-              ui_state->rscan_busy ? mdVoice : yellow_fab413, "%s",
-              ui_state->rscan_busy
-                  ? "BUSY"
-                  : ((ui_state->rscan_dir < 0) ? "SCAN DOWN" : "SCAN UP"));
-
-    /* Large current frequency */
-    _ui_mdLines(&big, &small);
-    _ui_mdBigFreq(big, last_state.channel.rx_frequency,
-                  ui_state->rscan_busy ? mdVoice : color_white);
-
-    /* Detected CTCSS/DCS tone line */
-    if (ui_state->rscan_tone != 0) {
-        char toneStr[24];
-        if (ui_state->rscan_tone & RTX_TONE_DCS)
-            snprintf(toneStr, sizeof(toneStr), "DCS %03o%c",
-                     (unsigned)(ui_state->rscan_tone & 0x1ffu),
-                     (ui_state->rscan_tone & RTX_TONE_DCS_INV) ? 'I' : 'N');
-        else
-            snprintf(toneStr, sizeof(toneStr), "CTCSS %u.%u",
-                     (unsigned)(ui_state->rscan_tone / 10u),
-                     (unsigned)(ui_state->rscan_tone % 10u));
-        gfx_print(small, layout.line4_font, TEXT_ALIGN_CENTER, mdGroup, "%s",
-                  toneStr);
-    } else if (ui_state->rscan_busy) {
-        gfx_print(small, layout.line4_font, TEXT_ALIGN_CENTER, mdMuted,
-                  "No tone");
-    }
-
-    /* RSSI bar + dBm readout */
-    point_t mpos;
-    uint16_t mw, mh;
-    _ui_mdMeterArea(&mpos, &mw, &mh);
-    char dbm[16];
-    snprintf(dbm, sizeof(dbm), "%lddBm", (long)last_state.rssi);
-    uint16_t dbmW = _ui_mdTextWidth(FONT_SIZE_5PT, dbm) + 4;
-    uint16_t barW = (mw > dbmW + 24) ? (uint16_t)(mw - dbmW) : mw;
-    uint16_t labelW = gfx_getTextWidth(FONT_SIZE_5PT, "SIG") + 4;
-    unsigned slevel = rssiToSlevel(last_state.rssi);
-    uint8_t sql = last_state.settings.sqlLevel;
-    unsigned mark = (sql == 0) ? 0 : rssiToSlevel(sql_levelToDbm(sql));
-    uint16_t barH = 7;
-    _ui_mdBar(mpos, barW, barH, labelW, "SIG", slevel, 11,
-              ui_state->rscan_busy ? mdVoice : _ui_mdTraffic(slevel, 7, 4));
-    if (mark > 0 && mark <= 11) {
-        uint16_t x = mpos.x + labelW + (barW - labelW - 1) * mark / 11;
-        point_t top = { x, (uint16_t)(mpos.y - 1) };
-        point_t bot = { x, (uint16_t)(mpos.y + barH) };
-        gfx_drawLine(top, bot, yellow_fab413);
-    }
-    point_t dbPos = { layout.horizontal_pad, (uint16_t)(mpos.y + barH) };
-    gfx_print(dbPos, FONT_SIZE_5PT, TEXT_ALIGN_RIGHT, mdMuted, "%s", dbm);
-
-    /* Footer: Lo-Hi, Step, and key hints */
+    /* Status & range badge strip */
     uint32_t lo = last_state.settings.scanRangeLo;
     uint32_t hi = last_state.settings.scanRangeHi;
     uint8_t si = (last_state.settings.scanRangeStep < n_freq_steps)
                      ? last_state.settings.scanRangeStep
                      : 4;
     _ui_rscanStepStr(stepStr, sizeof(stepStr), freq_steps[si]);
-    snprintf(footer, sizeof(footer), "%lu.%lu-%lu.%lu %s",
+
+    struct mdBadge b[2];
+    snprintf(b[0].text, sizeof(b[0].text), "%s",
+             ui_state->rscan_busy
+                 ? "BUSY"
+                 : ((ui_state->rscan_dir < 0) ? "SCAN DN" : "SCAN UP"));
+    b[0].kind = ui_state->rscan_busy ? UI_BADGE_RX : UI_BADGE_WARN;
+    snprintf(b[1].text, sizeof(b[1].text), "%lu.%lu-%lu.%lu %s",
              (unsigned long)(lo / 1000000U),
              (unsigned long)(lo % 1000000U / 100000U),
              (unsigned long)(hi / 1000000U),
              (unsigned long)(hi % 1000000U / 100000U), stepStr);
-    point_t f1 = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 10) };
-    gfx_print(f1, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, mdMuted, "%s", footer);
-    point_t f2 = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 2) };
-    gfx_print(f2, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, mdMuted,
-              "UP/DN:Skip  ENT:Use");
+    b[1].kind = UI_BADGE_NEUTRAL;
+    _ui_mdBadgeRow((int16_t)(UI_CONTENT_Y + 5), b, 2);
+
+    /* Hero current frequency */
+    point_t big = { 0, 66 };
+    color_t fCol = ui_state->rscan_busy ? UI_COLOR_RX : UI_COLOR_TEXT;
+    color_t fTail = ui_state->rscan_busy ? _ui_tint(UI_COLOR_RX, 185)
+                                         : UI_COLOR_TEXT_2;
+    _ui_mdBigFreq(big, last_state.channel.rx_frequency, fCol, fTail);
+
+    /* Detected CTCSS/DCS tone badge */
+    if (ui_state->rscan_tone != 0) {
+        struct mdBadge tb[1];
+        if (ui_state->rscan_tone & RTX_TONE_DCS)
+            snprintf(tb[0].text, sizeof(tb[0].text), "DCS %03o%c",
+                     (unsigned)(ui_state->rscan_tone & 0x1ffu),
+                     (ui_state->rscan_tone & RTX_TONE_DCS_INV) ? 'I' : 'N');
+        else
+            snprintf(tb[0].text, sizeof(tb[0].text), "CTCSS %u.%u",
+                     (unsigned)(ui_state->rscan_tone / 10u),
+                     (unsigned)(ui_state->rscan_tone % 10u));
+        tb[0].kind = UI_BADGE_ACCENT;
+        _ui_mdBadgeRow(75, tb, 1);
+    } else if (ui_state->rscan_busy) {
+        point_t nt = { 0, 84 };
+        gfx_print(nt, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_3,
+                  "No tone");
+    }
+
+    /* Segmented RSSI bar + squelch tick + dBm readout above hint bar */
+    _ui_drawDivider(94, UI_MARGIN, (int16_t)(UI_SCREEN_W - UI_MARGIN - 1));
+    char dbm[16];
+    snprintf(dbm, sizeof(dbm), "%lddBm", (long)last_state.rssi);
+    uint16_t dbmW = _ui_mdTextWidth(FONT_SIZE_5PT, dbm);
+    int16_t dbmX = (int16_t)(UI_SCREEN_W - UI_MARGIN - dbmW);
+    point_t lbl = { UI_MARGIN, 107 };
+    gfx_print(lbl, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_3, "SIG");
+
+    point_t mp = { 24, 102 };
+    uint16_t barW = (dbmX > 24 + UI_GAP + 16)
+                        ? (uint16_t)(dbmX - 24 - UI_GAP)
+                        : 40;
+    unsigned slevel = rssiToSlevel(last_state.rssi);
+    uint8_t sql = last_state.settings.sqlLevel;
+    unsigned mark = (sql == 0) ? 0 : rssiToSlevel(sql_levelToDbm(sql));
+    _ui_drawMeter(mp, barW, 5, (uint16_t)slevel, 11,
+                  ui_state->rscan_busy ? UI_COLOR_RX
+                                       : _ui_mdTraffic(slevel, 7, 4),
+                  3);
+    if (mark > 0 && mark <= 11)
+        _ui_drawMeterTick(mp, barW, 5, (uint16_t)mark, 11, UI_COLOR_WARN);
+
+    point_t dbPos = { dbmX, 107 };
+    gfx_print(dbPos, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2, "%s",
+              dbm);
+
+    _ui_drawHintBar("UP/DN Skip", NULL, "OK Use");
 }
 #endif /* CONFIG_SCAN */
 
@@ -2100,8 +2387,11 @@ void _ui_drawRangeScan(ui_state_t *ui_state)
 /** Length of a time as m:ss */
 static void _ui_mdDuration(char *buf, size_t len, long long ms)
 {
-    long long s = ms / 1000;
-    snprintf(buf, len, "%lld:%02lld", s / 60, s % 60);
+    if (ms < 0)
+        ms = 0;
+    unsigned long s = (ms > 359999000LL) ? 359999UL
+                                         : (unsigned long)(ms / 1000);
+    snprintf(buf, len, "%lu:%02lu", s / 60u, s % 60u);
 }
 #endif
 
@@ -2149,10 +2439,11 @@ static const char *_ui_mdSlotName(uint8_t slot)
     }
 }
 
-/** The DMR filters & held TG, in the top bar, yellow while active */
+/** The DMR filters & held TG in the main top bar's free zone */
 static void _ui_drawDmrTop(const ui_state_t *ui_state)
 {
-    char text[28] = "";
+    (void)ui_state;
+    char text[24] = "";
     uint32_t held = dmrStatus_heldTg();
     uint8_t slots = dmr_chSlot(&last_state.channel);
     uint8_t cc = dmr_chRxCc(&last_state.channel);
@@ -2160,7 +2451,7 @@ static void _ui_drawDmrTop(const ui_state_t *ui_state)
     if (held != 0) {
         char id[16];
         _ui_mdId(id, sizeof(id), held);
-        snprintf(text, sizeof(text), "Hold %.10s", id);
+        snprintf(text, sizeof(text), "Hold %.8s", id);
     } else {
         if (slots == 0 && cc == 0)
             return;
@@ -2172,14 +2463,8 @@ static void _ui_drawDmrTop(const ui_state_t *ui_state)
                      cc - 1);
         }
     }
-    uint16_t xOff = (ui_state->input_locked ? 12 : 0)
-#ifdef CONFIG_TORCH
-                  + (ui_state->torch_on ? 10 : 0)
-#endif
-                  ;
-    point_t pos = { (uint16_t)(layout.horizontal_pad + xOff),
-                    (uint16_t)(layout.top_pos.y - 2) };
-    gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, yellow_fab413, "%s", text);
+    _ui_mdTopBadge(_ui_mainTopFreeLeft(), _ui_mainTopFreeRight(), text,
+                   UI_BADGE_WARN);
 }
 
 /** The DMR meter: volume, signal and decoding quality */
@@ -2223,32 +2508,15 @@ static void _ui_drawDmrMeter(const struct dmrStatus *ds)
                 quality, 255, _ui_mdTraffic(quality, 170, 90));
 }
 
-/**
- * DMR main screen. During a call: the talkgroup or radio called large, the
- * talking radio, the timeslot and colour code, and how long it has been
- * talking. Else: what each timeslot is doing, the channel or frequency
- * large, and below it the frequency and the colour code.
- */
 #ifdef CONFIG_DMR_TX
 /**
- * While transmitting: who is called, as whom, on what, encrypted or not,
- * and for how long; the power and the microphone below.
- *
- * @param memory: memory mode (the channel's name and key), else VFO.
- * @param since: tick the transmission began.
+ * While transmitting DMR: unified call card with TG/PC, source ID,
+ * channel/freq + CC, encryption status, and duration; PWR + MIC meters.
  */
 static void _ui_drawDmrTx(bool memory, long long since)
 {
     const channel_t *ch = &last_state.channel;
-    char text[40], freq[16];
-    point_t l1 = layout.line1_pos, l2 = layout.line2_pos;
-    point_t l3 = layout.line3_pos, l4 = layout.line4_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-    l1.y += 3;
-    l2.y += 1;
-    l3.y -= 1;
-    l4.y -= 3;
-#endif
+    char hero[32], src[24], meta[40], freq[16], dur[16];
 
     bool encrypted = false;
 #ifdef CONFIG_CHLIST
@@ -2256,72 +2524,39 @@ static void _ui_drawDmrTx(bool memory, long long since)
     encrypted = memory && chlist_dmrKey(last_state.channel_index, key, &keyId);
 #endif
 
-    /* Line 1: the talkgroup called, large */
-    point_t sym = l1;
-    sym.y -= (gfx_getFontHeight(FONT_SIZE_12PT)
-              - gfx_getFontHeight(layout.line1_font))
-           / 2;
-    gfx_drawSymbol(sym, layout.line1_symbol_size, TEXT_ALIGN_LEFT, mdTx,
-                   SYMBOL_CALL_MADE);
     char id[24];
     _ui_mdId(id, sizeof(id), dmrTx_chTalkgroup(ch));
-    snprintf(text, sizeof(text), "%s %s", dmrTx_chPrivate(ch) ? "PC" : "TG",
+    snprintf(hero, sizeof(hero), "%s %s", dmrTx_chPrivate(ch) ? "PC" : "TG",
              id);
-    _ui_mdBigLine(l1, FONT_SIZE_12PT, gfx_getFontHeight(layout.line1_font) + 2,
-                  NULL, mdTx, text, mdTx);
 
-    /* Line 2: as whom */
-    _ui_mdId(id, sizeof(id), dmrTx_radioId(last_state.settings.dmrTxId));
-    gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, color_white, "from %s",
-              id);
+    _ui_mdId(src, sizeof(src), dmrTx_radioId(last_state.settings.dmrTxId));
 
-    /* Line 3: where: the channel, or the frequency, and the colour code */
     _ui_mdFreq(freq, sizeof(freq), ch->tx_frequency);
-    char name[sizeof(ch->name) + 1];
-    snprintf(name, sizeof(name), "%s", memory ? ch->name : freq);
     struct dmrStatus ds;
     dmr_getStatus(&ds);
     uint8_t txCc = dmrTx_chColourCode(ch, last_state.settings.dmrTxCcFollowRx,
                                       ds.ccKnown ? ds.colourCode : -1);
-    /* A long name is cut so that the colour code stays on the line */
-    for (size_t len = strlen(name);; len--) {
-        name[len] = '\0';
-        snprintf(text, sizeof(text), "%s  CC %u", name, txCc);
-        if (len <= 1
-            || _ui_mdTextWidth(layout.line3_font, text)
-                   <= CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad)
-            break;
-    }
-    gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER, mdPlace, "%s", text);
+    snprintf(meta, sizeof(meta), "%s  CC %u", memory ? ch->name : freq, txCc);
 
-    /* Line 4: transmitting, for how long, and the privacy */
-    char d[24];
-    _ui_mdDuration(d, sizeof(d), getTick() - since);
-    if (encrypted) {
-        gfx_drawSymbol(l4, layout.line4_symbol_size, TEXT_ALIGN_LEFT, mdWarn,
-                       SYMBOL_LOCK);
-        gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdWarn,
-                  "Encrypted TX %s", d);
-    } else {
-        gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdTx,
-                  "Transmitting %s", d);
-    }
+    _ui_mdDuration(dur, sizeof(dur), getTick() - since);
+    _ui_mdCallCard(encrypted ? "ENC TX" : "DMR TX",
+                   encrypted ? UI_BADGE_WARN : UI_BADGE_TX, dur,
+                   encrypted ? UI_COLOR_WARN : UI_COLOR_TX,
+                   encrypted ? UI_COLOR_WARN : UI_COLOR_TX, hero, UI_COLOR_TX,
+                   "from ", src, UI_COLOR_TEXT, meta, UI_COLOR_TEXT_2);
 
-    /* The power set, of 5 W, and the microphone */
-    _ui_mdMeter("PWR", ch->power / 100, 50, mdTx, 0, "MIC", _ui_micBar(), 255,
-                mdTx);
+    _ui_mdMeter("PWR", ch->power / 100, 50, UI_COLOR_TX, 0, "MIC",
+                _ui_micBar(), 255, UI_COLOR_TX);
 }
 #endif
 
 void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
 {
-    (void)ui_state;
     struct dmrStatus ds;
     long long now = getTick();
     char text[40], freq[16];
 
 #ifdef CONFIG_DMR_TX
-    /* Transmitting (PTT or VOX): what goes out, not what was heard */
     static bool wasTx;
     static long long txSince;
     bool tx = (rtx_getCurrentStatus().opStatus == TX);
@@ -2340,128 +2575,112 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
     const struct dmrStatusCall *sc = dmr_shownCall(&ds, now);
     if (sc != NULL) {
         const struct dmrCall *c = &sc->call;
-        point_t l1 = layout.line1_pos, l2 = layout.line2_pos;
-        point_t l3 = layout.line3_pos, l4 = layout.line4_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-        l1.y += 3;
-        l2.y += 1;
-        l3.y -= 1;
-        l4.y -= 3;
-#endif
+        char hero[32], src[32], meta[40], dur[16] = "";
         bool emergency = c->ids && (c->options & DMR_OPT_EMERGENCY);
-        color_t dstColor = emergency ? mdTx : mdGroup;
+        bool privToMe = c->ids && !c->group
+                     && (last_state.settings.dmrTxId != 0)
+                     && (c->dst == last_state.settings.dmrTxId);
 
-        point_t sym = l1;
-        sym.y -= (gfx_getFontHeight(FONT_SIZE_12PT)
-                  - gfx_getFontHeight(layout.line1_font))
-               / 2;
-        gfx_drawSymbol(sym, layout.line1_symbol_size, TEXT_ALIGN_LEFT, dstColor,
-                       SYMBOL_CALL_RECEIVED);
-        _ui_mdCallDst(text, sizeof(text), c);
-        _ui_mdBigLine(l1, FONT_SIZE_12PT,
-                      gfx_getFontHeight(layout.line1_font) + 2, NULL, dstColor,
-                      text, dstColor);
+        _ui_mdCallDst(hero, sizeof(hero), c);
 
-        gfx_drawSymbol(l2, layout.line2_symbol_size, TEXT_ALIGN_LEFT,
-                       color_white, SYMBOL_CALL_MADE);
         char alias[32] = "";
-        if (dmr_getAlias(c->slot, alias, sizeof(alias))) {
-            _ui_mdFit(alias, layout.line2_font,
-                      CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad - 14);
-            gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, color_white,
-                      "%s", alias);
-        } else if (c->ids) {
-            _ui_mdId(text, sizeof(text), c->src);
-            gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, color_white,
-                      "%s", text);
-        } else
-            gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, mdMuted,
-                      "unknown");
+        if (dmr_getAlias(c->slot, alias, sizeof(alias)))
+            snprintf(src, sizeof(src), "%s", alias);
+        else if (c->ids)
+            _ui_mdId(src, sizeof(src), c->src);
+        else
+            snprintf(src, sizeof(src), "unknown");
 
         uint8_t other = (c->slot == 1) ? 2 : (c->slot == 2) ? 1 : 0;
         bool otherAct = (other != 0) && ds.slot[other].active;
         if (otherAct)
-            snprintf(text, sizeof(text), "%s CC%u [TS%u]",
+            snprintf(meta, sizeof(meta), "%s  CC %u  [TS%u]",
                      _ui_mdSlotName(c->slot), c->colourCode, (unsigned)other);
         else
-            snprintf(text, sizeof(text), "%s  CC %u%s", _ui_mdSlotName(c->slot),
+            snprintf(meta, sizeof(meta), "%s  CC %u%s", _ui_mdSlotName(c->slot),
                      c->colourCode, c->lateEntry ? "  late" : "");
-        gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER, mdPlace, "%s",
-                  text);
 
-        bool privToMe = c->ids && !c->group
-                     && (last_state.settings.dmrTxId != 0)
-                     && (c->dst == last_state.settings.dmrTxId);
+        const char *stBadge = "ENDED";
+        uint8_t stKind = UI_BADGE_NEUTRAL;
+        color_t railCol = UI_COLOR_TEXT_3;
+        color_t rightCol = UI_COLOR_TEXT_2;
         if (emergency) {
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdTx,
-                      "Emergency");
+            stBadge = "EMERG";
+            stKind = UI_BADGE_TX;
+            railCol = UI_COLOR_TX;
+            rightCol = UI_COLOR_TX;
         } else if (c->encrypted && sc->decrypted) {
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdVoice,
-                      "Decrypted");
+            stBadge = "DECRYPT";
+            stKind = UI_BADGE_RX;
+            railCol = UI_COLOR_RX;
+            rightCol = UI_COLOR_RX;
         } else if (c->encrypted) {
-            gfx_drawSymbol(l4, layout.line4_symbol_size, TEXT_ALIGN_LEFT,
-                           mdWarn, SYMBOL_LOCK);
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdWarn,
-                      "Encrypted");
+            stBadge = "ENC";
+            stKind = UI_BADGE_WARN;
+            railCol = UI_COLOR_WARN;
+            rightCol = UI_COLOR_WARN;
         } else if (privToMe) {
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdVoice,
-                      sc->active ? "Private call" : "Reply (PTT)");
+            stBadge = sc->active ? "PRIV RX" : "REPLY PTT";
+            stKind = UI_BADGE_RX;
+            railCol = UI_COLOR_RX;
+            rightCol = UI_COLOR_RX;
         } else if (sc->active) {
-            char d[24];
-            _ui_mdDuration(d, sizeof(d), now - sc->start);
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdTalk,
-                      "Voice %s", d);
-        } else {
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdMuted,
-                      "Ended");
+            stBadge = "RX VOICE";
+            stKind = UI_BADGE_RX;
+            railCol = UI_COLOR_RX;
+            rightCol = UI_COLOR_WARN;
         }
+        if (sc->active)
+            _ui_mdDuration(dur, sizeof(dur), now - sc->start);
+
+        _ui_mdCallCard(stBadge, stKind, dur, rightCol, railCol, hero,
+                       emergency ? UI_COLOR_TX : UI_COLOR_ACCENT,
+                       (c->ids || alias[0] != '\0') ? "from " : NULL, src,
+                       (c->ids || alias[0] != '\0') ? UI_COLOR_TEXT
+                                                    : UI_COLOR_TEXT_3,
+                       meta, UI_COLOR_RX);
         _ui_drawDmrMeter(&ds);
         return;
     }
 
-    /*
-     * No call. Line 1: mode, last heard / CSBK / Data / BS indicators, CC.
-     */
+    /* Idle view: badge strip, hero freq/channel, status/slot sub-line, meter */
     point_t big, small;
-    point_t l1 = layout.line1_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-    l1.y += 2;
-#endif
     _ui_mdLines(&big, &small);
 
-    struct mdPiece p[5];
+    struct mdBadge b[5];
     size_t n = 0;
-    snprintf(p[n].text, sizeof(p[n].text), "DMR");
-    p[n++].color = mdMuted;
+    snprintf(b[n].text, sizeof(b[n].text), "DMR");
+    b[n++].kind = UI_BADGE_ACCENT;
+
     bool recentData = (ds.lastData != 0) && ((now - ds.lastData) < 1500)
                    && (ds.lastDataType != DMR_DT_IDLE);
     if (recentData) {
         if (ds.lastDataType == DMR_DT_CSBK)
-            snprintf(p[n].text, sizeof(p[n].text), "CSBK");
+            snprintf(b[n].text, sizeof(b[n].text), "CSBK");
         else
-            snprintf(p[n].text, sizeof(p[n].text), "Data TS%u",
+            snprintf(b[n].text, sizeof(b[n].text), "Data TS%u",
                      (unsigned)(ds.lastDataSlot ? ds.lastDataSlot : 1));
-        p[n++].color = mdGroup;
+        b[n++].kind = UI_BADGE_ACCENT;
     } else if (ds.nRecent > 0) {
         char age[16];
         if (ds.recent[0].call.ids)
-            _ui_mdId(p[n].text, sizeof(p[n].text), ds.recent[0].call.src);
+            _ui_mdId(b[n].text, sizeof(b[n].text), ds.recent[0].call.src);
         else
-            _ui_mdCallDst(p[n].text, sizeof(p[n].text), &ds.recent[0].call);
-        p[n++].color = mdGroup;
+            _ui_mdCallDst(b[n].text, sizeof(b[n].text), &ds.recent[0].call);
+        b[n++].kind = UI_BADGE_NEUTRAL;
         _ui_mdAge(age, sizeof(age), now - ds.recent[0].last);
-        snprintf(p[n].text, sizeof(p[n].text), "%s ago", age);
-        p[n++].color = mdMuted;
+        snprintf(b[n].text, sizeof(b[n].text), "%s ago", age);
+        b[n++].kind = UI_BADGE_NEUTRAL;
     } else if (ds.locked) {
         if (ds.sync == DMR_SYNC_BS) {
-            snprintf(p[n].text, sizeof(p[n].text), "T1* T2*");
-            p[n++].color = mdPlace;
+            snprintf(b[n].text, sizeof(b[n].text), "T1* T2*");
+            b[n++].kind = UI_BADGE_RX;
         } else {
-            snprintf(p[n].text, sizeof(p[n].text), "Simplex");
-            p[n++].color = mdMuted;
+            snprintf(b[n].text, sizeof(b[n].text), "Simplex");
+            b[n++].kind = UI_BADGE_NEUTRAL;
         }
     }
-    if (ds.locked && ds.ccKnown) {
+    if (ds.locked && ds.ccKnown && n < 5) {
         bool ccDiff = false;
 #ifdef CONFIG_DMR_TX
         uint8_t txCc = dmrTx_chColourCode(&last_state.channel,
@@ -2470,49 +2689,51 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
         ccDiff = !last_state.channel.rx_only && (ds.colourCode != txCc);
 #endif
         if (ccDiff) {
-            snprintf(p[n].text, sizeof(p[n].text), "CC%u!=", ds.colourCode);
-            p[n++].color = mdWarn;
+            snprintf(b[n].text, sizeof(b[n].text), "CC%u!=", ds.colourCode);
+            b[n++].kind = UI_BADGE_WARN;
         } else {
-            snprintf(p[n].text, sizeof(p[n].text), "CC %u", ds.colourCode);
-            p[n++].color = mdPlace;
+            snprintf(b[n].text, sizeof(b[n].text), "CC %u", ds.colourCode);
+            b[n++].kind = UI_BADGE_RX;
         }
     }
-    n = _ui_mdFitHeard(p, n);
-    _ui_mdPieces(l1, FONT_SIZE_6PT, p, n);
+    _ui_mdBadgeRow((int16_t)(UI_CONTENT_Y + 6), b, n);
 
     uint32_t hz = (ds.tunedHz != 0) ? ds.tunedHz :
                                       last_state.channel.rx_frequency;
     _ui_mdFreq(freq, sizeof(freq), hz);
 
     if (memory)
-        _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, color_white,
-                      last_state.channel.name, color_white);
+        _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, UI_COLOR_TEXT,
+                      last_state.channel.name, UI_COLOR_TEXT);
     else
-        _ui_mdBigFreq(big, hz, color_white);
+        _ui_mdBigFreq(big, hz, UI_COLOR_TEXT, UI_COLOR_TEXT_2);
 
     if (_ui_mdScanText(ui_state, memory, text, sizeof(text))) {
-        _ui_mdSmallLine(small, yellow_fab413, text);
+        _ui_mdStatusLine(small, "SCAN", UI_BADGE_WARN, text, UI_COLOR_WARN);
     } else if (ds.locked && ds.sync == DMR_SYNC_BS) {
-        n = 0;
+        struct mdPiece p[2];
+        size_t pn = 0;
         for (uint8_t t = 1; t <= 2; t++) {
-            snprintf(p[n].text, sizeof(p[n].text), "TS%u %s", t,
+            snprintf(p[pn].text, sizeof(p[pn].text), "TS%u %s", t,
                      ds.slot[t].active ? "call" : "idle");
-            p[n++].color = ds.slot[t].active ? mdTalk : mdMuted;
+            p[pn++].color = ds.slot[t].active ? UI_COLOR_WARN : UI_COLOR_TEXT_3;
         }
-        _ui_mdPieces(small, layout.line4_font, p, n);
+        _ui_mdPieces(small, layout.line4_font, p, pn);
     } else {
-        color_t sCol = mdMuted;
+        color_t sCol = UI_COLOR_TEXT_2;
+        const char *badge = NULL;
+        uint8_t bKind = UI_BADGE_NEUTRAL;
 #ifdef CONFIG_DMR_TX
         if (last_state.channel.rx_only) {
             snprintf(text, sizeof(text), memory ? "Ch%u RX only" : "RX only",
                      last_state.channel_number);
         } else if (last_state.settings.dmrTxId == 0) {
             snprintf(text, sizeof(text), "Set ID");
-            sCol = mdWarn;
+            sCol = UI_COLOR_WARN;
         } else {
             char pwr[10];
             _ui_mdPowerStr(pwr, sizeof(pwr), &last_state.channel);
-            snprintf(text, sizeof(text), "%s%lu %s",
+            snprintf(text, sizeof(text), "%s%lu  %s",
                      dmrTx_chPrivate(&last_state.channel) ? "PC" : "TG",
                      (unsigned long)dmrTx_chTalkgroup(&last_state.channel),
                      pwr);
@@ -2524,17 +2745,20 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
         else
             snprintf(text, sizeof(text), "RX only");
 #endif
-        _ui_mdSmallLine(small, sCol, text);
 #ifdef CONFIG_CHLIST
         uint8_t key[5], keyId;
-        if (memory && chlist_dmrKey(last_state.channel_index, key, &keyId))
-            gfx_drawSymbol(small, layout.line4_symbol_size, TEXT_ALIGN_LEFT,
-                           mdWarn, SYMBOL_LOCK);
+        if (memory && chlist_dmrKey(last_state.channel_index, key, &keyId)) {
+            badge = "KEY";
+            bKind = UI_BADGE_WARN;
+        }
 #endif
+        _ui_mdStatusLine(small, badge, bKind, text, sCol);
     }
 
     _ui_drawDmrMeter(&ds);
 }
+
+#endif /* CONFIG_DMR_RX */
 
 #ifdef CONFIG_NXDN_RX
 /** Who an NXDN call is to: TG 100, or the unit called */
@@ -2570,13 +2794,13 @@ static const char *_ui_nxdnCipher(uint8_t cipher)
 {
     switch (cipher) {
         case NXDN_CIPHER_SCRAMBLER:
-            return "Scrambled";
+            return "SCRAM";
         case NXDN_CIPHER_DES:
             return "DES";
         case NXDN_CIPHER_AES:
             return "AES";
         default:
-            return "Encrypted";
+            return "ENC";
     }
 }
 
@@ -2593,87 +2817,39 @@ static void _ui_drawNxdnMeter(const struct nxdnStatus *ns)
                 quality, 255, _ui_mdTraffic(quality, 170, 90));
 }
 
-/**
- * NXDN main screen, as DMR's. During a call: the group or unit called
- * large, the talking unit, the RAN (and the traffic channel of a call
- * followed from a control channel), and how long it has been talking.
- * Else: the last call heard ("NXDN CC" on a control channel), the channel
- * or frequency large, and below it the frequency.
- */
 #ifdef CONFIG_NXDN_TX
-/**
- * While transmitting: who is called, as whom, on what, for how long; the
- * power and the microphone below.
- *
- * @param memory: memory mode (the channel's name), else VFO.
- * @param since: tick the transmission began.
- */
 static void _ui_drawNxdnTx(bool memory, long long since)
 {
     const channel_t *ch = &last_state.channel;
-    char text[40], freq[16], id[24];
-    point_t l1 = layout.line1_pos, l2 = layout.line2_pos;
-    point_t l3 = layout.line3_pos, l4 = layout.line4_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-    l1.y += 3;
-    l2.y += 1;
-    l3.y -= 1;
-    l4.y -= 3;
-#endif
+    char hero[32], src[24], meta[40], freq[16], dur[16];
 
-    /* Line 1: the talkgroup called, large, by name if the list has it */
-    point_t sym = l1;
-    sym.y -= (gfx_getFontHeight(FONT_SIZE_12PT)
-              - gfx_getFontHeight(layout.line1_font))
-           / 2;
-    gfx_drawSymbol(sym, layout.line1_symbol_size, TEXT_ALIGN_LEFT, mdTx,
-                   SYMBOL_CALL_MADE);
     uint16_t tg = nxdnTx_chTalkgroup(ch);
     const char *name = NULL;
 #ifdef CONFIG_CHLIST
     name = chlist_nxdnName(tg);
 #endif
     if (name != NULL)
-        snprintf(text, sizeof(text), "%s", name);
+        snprintf(hero, sizeof(hero), "%s", name);
     else
-        snprintf(text, sizeof(text), "TG %u", tg);
-    _ui_mdBigLine(l1, FONT_SIZE_12PT, gfx_getFontHeight(layout.line1_font) + 2,
-                  NULL, mdTx, text, mdTx);
+        snprintf(hero, sizeof(hero), "TG %u", tg);
 
-    /* Line 2: as whom */
-    _ui_nxdnUnit(id, sizeof(id), nxdnTx_unitId(last_state.settings.nxdnTxId));
-    gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, color_white, "from %s",
-              id);
-
-    /* Line 3: the channel, or the frequency, and the RAN; a long name cut */
+    _ui_nxdnUnit(src, sizeof(src), nxdnTx_unitId(last_state.settings.nxdnTxId));
     _ui_mdFreq(freq, sizeof(freq), ch->tx_frequency);
-    char where[sizeof(ch->name) + 1];
-    snprintf(where, sizeof(where), "%s", memory ? ch->name : freq);
-    for (size_t len = strlen(where);; len--) {
-        where[len] = '\0';
-        snprintf(text, sizeof(text), "%s  RAN %u", where,
-                 nxdnTx_chRan(ch));
-        if (len <= 1
-            || _ui_mdTextWidth(layout.line3_font, text)
-                   <= CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad)
-            break;
-    }
-    gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER, mdPlace, "%s", text);
+    snprintf(meta, sizeof(meta), "%s  RAN %u", memory ? ch->name : freq,
+             nxdnTx_chRan(ch));
+    _ui_mdDuration(dur, sizeof(dur), getTick() - since);
 
-    /* Line 4: transmitting, for how long */
-    char d[24];
-    _ui_mdDuration(d, sizeof(d), getTick() - since);
-    gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdTx, "Transmitting %s",
-              d);
+    _ui_mdCallCard("NXDN TX", UI_BADGE_TX, dur, UI_COLOR_TX, UI_COLOR_TX, hero,
+                   UI_COLOR_TX, "from ", src, UI_COLOR_TEXT, meta,
+                   UI_COLOR_TEXT_2);
 
-    _ui_mdMeter("PWR", ch->power / 100, 50, mdTx, 0, "MIC", _ui_micBar(), 255,
-                mdTx);
+    _ui_mdMeter("PWR", ch->power / 100, 50, UI_COLOR_TX, 0, "MIC",
+                _ui_micBar(), 255, UI_COLOR_TX);
 }
 #endif
 
 void _ui_drawNxdnMain(ui_state_t *ui_state, bool memory)
 {
-    (void)ui_state;
     struct nxdnStatus ns;
     long long now = getTick();
     char text[40], freq[16];
@@ -2696,131 +2872,112 @@ void _ui_drawNxdnMain(ui_state_t *ui_state, bool memory)
     const struct nxdnStatusCall *sc = nxdn_shownCall(&ns, now);
     if (sc != NULL) {
         const struct nxdnCall *c = &sc->call;
-        point_t l1 = layout.line1_pos, l2 = layout.line2_pos;
-        point_t l3 = layout.line3_pos, l4 = layout.line4_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-        l1.y += 3;
-        l2.y += 1;
-        l3.y -= 1;
-        l4.y -= 3;
-#endif
+        char hero[32], src[24], meta[40], dur[16] = "";
         bool emergency = c->ids && c->emergency;
-        color_t dstColor = emergency ? mdTx : mdGroup;
 
-        point_t sym = l1;
-        sym.y -= (gfx_getFontHeight(FONT_SIZE_12PT)
-                  - gfx_getFontHeight(layout.line1_font))
-               / 2;
-        gfx_drawSymbol(sym, layout.line1_symbol_size, TEXT_ALIGN_LEFT, dstColor,
-                       SYMBOL_CALL_RECEIVED);
-        _ui_nxdnCallDst(text, sizeof(text), c);
-        _ui_mdBigLine(l1, FONT_SIZE_12PT,
-                      gfx_getFontHeight(layout.line1_font) + 2, NULL, dstColor,
-                      text, dstColor);
-
-        gfx_drawSymbol(l2, layout.line2_symbol_size, TEXT_ALIGN_LEFT,
-                       color_white, SYMBOL_CALL_MADE);
-        if (c->ids) {
-            _ui_nxdnUnit(text, sizeof(text), c->src);
-            gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, color_white,
-                      "%s", text);
-        } else
-            gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, mdMuted,
-                      "unknown");
+        _ui_nxdnCallDst(hero, sizeof(hero), c);
+        if (c->ids)
+            _ui_nxdnUnit(src, sizeof(src), c->src);
+        else
+            snprintf(src, sizeof(src), "unknown");
 
         if (ns.followHz != 0) {
-            /* Followed from a control channel: the traffic channel */
             _ui_mdFreq(freq, sizeof(freq), ns.followHz);
-            snprintf(text, sizeof(text), "RAN %u  %s", c->ran, freq);
-        } else if (c->ranKnown)
-            snprintf(text, sizeof(text), "NXDN  RAN %u%s", c->ran,
+            snprintf(meta, sizeof(meta), "RAN %u  %s", c->ran, freq);
+        } else if (c->ranKnown) {
+            snprintf(meta, sizeof(meta), "NXDN  RAN %u%s", c->ran,
                      c->lateEntry ? "  late" : "");
-        else
-            snprintf(text, sizeof(text), "NXDN%s",
-                     c->lateEntry ? "  late" : "");
-        gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER, mdPlace, "%s",
-                  text);
-
-        if (emergency) {
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdTx,
-                      "Emergency");
-        } else if (c->ids && c->cipher != NXDN_CIPHER_NONE) {
-            gfx_drawSymbol(l4, layout.line4_symbol_size, TEXT_ALIGN_LEFT,
-                           mdWarn, SYMBOL_LOCK);
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdWarn, "%s",
-                      _ui_nxdnCipher(c->cipher));
-        } else if (sc->active) {
-            char d[24];
-            _ui_mdDuration(d, sizeof(d), now - sc->start);
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdTalk,
-                      "Voice %s", d);
         } else {
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdMuted,
-                      "Ended");
+            snprintf(meta, sizeof(meta), "NXDN%s",
+                     c->lateEntry ? "  late" : "");
         }
+
+        const char *stBadge = "ENDED";
+        uint8_t stKind = UI_BADGE_NEUTRAL;
+        color_t railCol = UI_COLOR_TEXT_3;
+        color_t rightCol = UI_COLOR_TEXT_2;
+        if (emergency) {
+            stBadge = "EMERG";
+            stKind = UI_BADGE_TX;
+            railCol = UI_COLOR_TX;
+            rightCol = UI_COLOR_TX;
+        } else if (c->ids && c->cipher != NXDN_CIPHER_NONE) {
+            stBadge = _ui_nxdnCipher(c->cipher);
+            stKind = UI_BADGE_WARN;
+            railCol = UI_COLOR_WARN;
+            rightCol = UI_COLOR_WARN;
+        } else if (sc->active) {
+            stBadge = "RX VOICE";
+            stKind = UI_BADGE_RX;
+            railCol = UI_COLOR_RX;
+            rightCol = UI_COLOR_WARN;
+        }
+        if (sc->active)
+            _ui_mdDuration(dur, sizeof(dur), now - sc->start);
+
+        _ui_mdCallCard(stBadge, stKind, dur, rightCol, railCol, hero,
+                       emergency ? UI_COLOR_TX : UI_COLOR_ACCENT,
+                       c->ids ? "from " : NULL, src,
+                       c->ids ? UI_COLOR_TEXT : UI_COLOR_TEXT_3, meta,
+                       UI_COLOR_RX);
         _ui_drawNxdnMeter(&ns);
         return;
     }
 
-    /* No call: line 1 the mode, the last call heard and the RAN */
+    /* Idle view */
     point_t big, small;
-    point_t l1 = layout.line1_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-    l1.y += 2;
-#endif
     _ui_mdLines(&big, &small);
 
-    struct mdPiece p[4];
+    struct mdBadge b[4];
     size_t n = 0;
-    snprintf(p[n].text, sizeof(p[n].text), ns.control ? "NXDN CC" : "NXDN");
-    p[n++].color = mdMuted;
+    snprintf(b[n].text, sizeof(b[n].text), ns.control ? "NXDN CC" : "NXDN");
+    b[n++].kind = ns.control ? UI_BADGE_RX : UI_BADGE_ACCENT;
     if (ns.nRecent > 0) {
         char age[16];
         if (ns.recent[0].call.ids)
-            _ui_nxdnUnit(p[n].text, sizeof(p[n].text), ns.recent[0].call.src);
+            _ui_nxdnUnit(b[n].text, sizeof(b[n].text), ns.recent[0].call.src);
         else
-            snprintf(p[n].text, sizeof(p[n].text), "Voice");
-        p[n++].color = mdGroup;
+            snprintf(b[n].text, sizeof(b[n].text), "Voice");
+        b[n++].kind = UI_BADGE_NEUTRAL;
         _ui_mdAge(age, sizeof(age), now - ns.recent[0].last);
-        snprintf(p[n].text, sizeof(p[n].text), "%s ago", age);
-        p[n++].color = mdMuted;
+        snprintf(b[n].text, sizeof(b[n].text), "%s ago", age);
+        b[n++].kind = UI_BADGE_NEUTRAL;
     } else if (ns.locked) {
-        snprintf(p[n].text, sizeof(p[n].text), "Carrier");
-        p[n++].color = mdMuted;
+        snprintf(b[n].text, sizeof(b[n].text), "Carrier");
+        b[n++].kind = UI_BADGE_NEUTRAL;
     }
-    if (ns.locked && ns.ranKnown) {
-        snprintf(p[n].text, sizeof(p[n].text), "RAN %u", ns.ran);
-        p[n++].color = mdPlace;
+    if (ns.locked && ns.ranKnown && n < 4) {
+        snprintf(b[n].text, sizeof(b[n].text), "RAN %u", ns.ran);
+        b[n++].kind = UI_BADGE_RX;
     }
-    n = _ui_mdFitHeard(p, n);
-    _ui_mdPieces(l1, FONT_SIZE_6PT, p, n);
+    _ui_mdBadgeRow((int16_t)(UI_CONTENT_Y + 6), b, n);
 
     uint32_t hz = (ns.tunedHz != 0) ? ns.tunedHz :
                                       last_state.channel.rx_frequency;
     _ui_mdFreq(freq, sizeof(freq), hz);
 
     if (memory)
-        _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, color_white,
-                      last_state.channel.name, color_white);
+        _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, UI_COLOR_TEXT,
+                      last_state.channel.name, UI_COLOR_TEXT);
     else
-        _ui_mdBigFreq(big, hz, color_white);
+        _ui_mdBigFreq(big, hz, UI_COLOR_TEXT, UI_COLOR_TEXT_2);
 
     if (_ui_mdScanText(ui_state, memory, text, sizeof(text))) {
-        _ui_mdSmallLine(small, yellow_fab413, text);
+        _ui_mdStatusLine(small, "SCAN", UI_BADGE_WARN, text, UI_COLOR_WARN);
     } else {
-        color_t sCol = mdMuted;
+        color_t sCol = UI_COLOR_TEXT_2;
 #ifdef CONFIG_NXDN_TX
         if (last_state.channel.rx_only) {
             snprintf(text, sizeof(text), memory ? "Ch%u RX only" : "RX only",
                      last_state.channel_number);
         } else if (last_state.settings.nxdnTxId == 0) {
             snprintf(text, sizeof(text), "Set ID");
-            sCol = mdWarn;
+            sCol = UI_COLOR_WARN;
         } else {
             char pwr[10];
             _ui_mdPowerStr(pwr, sizeof(pwr), &last_state.channel);
             uint16_t tg = nxdnTx_chTalkgroup(&last_state.channel);
-            snprintf(text, sizeof(text), "TG%u %s", (unsigned)tg, pwr);
+            snprintf(text, sizeof(text), "TG%u  %s", (unsigned)tg, pwr);
         }
 #else
         if (memory)
@@ -2835,8 +2992,6 @@ void _ui_drawNxdnMain(ui_state_t *ui_state, bool memory)
     _ui_drawNxdnMeter(&ns);
 }
 #endif /* CONFIG_NXDN_RX */
-
-#endif /* CONFIG_DMR_RX */
 
 #ifdef CONFIG_P25
 
@@ -2895,70 +3050,33 @@ static void _ui_drawP25Meter(const struct p25Status *ps)
                 quality, 255, _ui_mdTraffic(quality, 170, 90));
 }
 
-/**
- * P25 Phase 1 main screen (160x128 RGB565).
- * During a call: TGID/alias large, Source RID/alias, VC freq / NAC, and
- * ENC <ALG> / Voice m:ss / Emergency badge.
- * When idle or on CC: mode badge (P25 / P25T CC / VC), CC quality %, NAC,
- * frequency/channel name large, and SYS XXX SXX or Ch/freq below.
- */
 #ifdef CONFIG_P25_TX
 static void _ui_drawP25Tx(bool memory, long long since)
 {
     const channel_t *ch = &last_state.channel;
-    char text[48], freq[16];
-    point_t l1 = layout.line1_pos, l2 = layout.line2_pos;
-    point_t l3 = layout.line3_pos, l4 = layout.line4_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-    l1.y += 3;
-    l2.y += 1;
-    l3.y -= 1;
-    l4.y -= 3;
-#endif
+    char hero[24], src[24], meta[44], freq[16], dur[16];
 
-    point_t sym = l1;
-    sym.y -= (gfx_getFontHeight(FONT_SIZE_12PT)
-              - gfx_getFontHeight(layout.line1_font))
-           / 2;
-    gfx_drawSymbol(sym, layout.line1_symbol_size, TEXT_ALIGN_LEFT, mdTx,
-                   SYMBOL_CALL_MADE);
-    snprintf(text, sizeof(text), "TG %u",
-             (unsigned)p25Tx_chTalkgroup(ch));
-    _ui_mdBigLine(l1, FONT_SIZE_12PT, gfx_getFontHeight(layout.line1_font) + 2,
-                  NULL, mdTx, text, mdTx);
-
+    snprintf(hero, sizeof(hero), "TG %u", (unsigned)p25Tx_chTalkgroup(ch));
     uint32_t rid = p25Tx_radioId(last_state.settings.p25TxId,
                                  last_state.settings.dmrTxId);
-    gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, color_white,
-              "ID %lu", (unsigned long)rid);
-
+    snprintf(src, sizeof(src), "ID %lu", (unsigned long)rid);
     _ui_mdFreq(freq, sizeof(freq), ch->tx_frequency);
-    char name[sizeof(ch->name) + 1];
-    snprintf(name, sizeof(name), "%s", memory ? ch->name : freq);
-    for (size_t len = strlen(name);; len--) {
-        name[len] = '\0';
-        snprintf(text, sizeof(text), "%s  NAC %03X", name,
-                 (unsigned)p25Tx_effectiveNac(ch));
-        if (len <= 1
-            || _ui_mdTextWidth(layout.line3_font, text)
-                   <= CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad)
-            break;
-    }
-    gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER, mdPlace, "%s", text);
+    snprintf(meta, sizeof(meta), "%s  NAC %03X", memory ? ch->name : freq,
+             (unsigned)p25Tx_effectiveNac(ch));
+    _ui_mdDuration(dur, sizeof(dur), getTick() - since);
 
-    char d[24];
-    _ui_mdDuration(d, sizeof(d), getTick() - since);
-    gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdTx,
-              "P25 TX %s", d);
+    _ui_mdCallCard("P25 TX", UI_BADGE_TX, dur, UI_COLOR_TX, UI_COLOR_TX, hero,
+                   UI_COLOR_TX, "from ", src, UI_COLOR_TEXT, meta,
+                   UI_COLOR_TEXT_2);
 
-    _ui_mdMeter("PWR", ch->power / 100, 50, mdTx, 0, "MIC", _ui_micBar(), 255,
-                mdTx);
+    _ui_mdMeter("PWR", ch->power / 100, 50, UI_COLOR_TX, 0, "MIC",
+                _ui_micBar(), 255, UI_COLOR_TX);
 }
 #endif
 
 void _ui_drawP25Main(ui_state_t *ui_state, bool memory)
 {
-    struct p25Status ps;
+    static struct p25Status ps;
     long long now = getTick();
     char text[40], freq[16];
 
@@ -2981,49 +3099,27 @@ void _ui_drawP25Main(ui_state_t *ui_state, bool memory)
     const struct p25StatusCall *sc = p25_shownCall(&ps, now);
     if (sc != NULL) {
         const struct p25Call *c = &sc->call;
-        point_t l1 = layout.line1_pos, l2 = layout.line2_pos;
-        point_t l3 = layout.line3_pos, l4 = layout.line4_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-        l1.y += 3;
-        l2.y += 1;
-        l3.y -= 1;
-        l4.y -= 3;
-#endif
-        color_t dstColor = c->emergency ? mdTx : mdGroup;
+        char hero[32], src[28], meta[40], stTag[24], dur[16] = "";
 
-        point_t sym = l1;
-        sym.y -= (gfx_getFontHeight(FONT_SIZE_12PT)
-                  - gfx_getFontHeight(layout.line1_font))
-               / 2;
-        gfx_drawSymbol(sym, layout.line1_symbol_size, TEXT_ALIGN_LEFT, dstColor,
-                       SYMBOL_CALL_RECEIVED);
         if (c->group && ps.patchMember != 0) {
             const char *mname = NULL;
 #ifdef CONFIG_CHLIST
             mname = chlist_p25TgName(ps.patchMember, NULL);
 #endif
             if (mname != NULL)
-                snprintf(text, sizeof(text), "%s (P)", mname);
+                snprintf(hero, sizeof(hero), "%s (P)", mname);
             else
-                snprintf(text, sizeof(text), "TG %u (P)",
+                snprintf(hero, sizeof(hero), "TG %u (P)",
                          (unsigned)ps.patchMember);
         } else {
-            _ui_p25CallDst(text, sizeof(text), c);
+            _ui_p25CallDst(hero, sizeof(hero), c);
         }
-        _ui_mdBigLine(l1, FONT_SIZE_12PT,
-                      gfx_getFontHeight(layout.line1_font) + 2, NULL, dstColor,
-                      text, dstColor);
 
-        gfx_drawSymbol(l2, layout.line2_symbol_size, TEXT_ALIGN_LEFT,
-                       color_white, SYMBOL_CALL_MADE);
-        if (c->ids && c->src != 0) {
-            _ui_p25Src(text, sizeof(text), c->src);
-            gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, color_white,
-                      "%s", text);
-        } else {
-            gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, mdMuted,
-                      "unknown");
-        }
+        bool hasSrc = c->ids && c->src != 0;
+        if (hasSrc)
+            _ui_p25Src(src, sizeof(src), c->src);
+        else
+            snprintf(src, sizeof(src), "unknown");
 
         uint16_t nacVal = c->nacKnown ? c->nac : ps.nac;
         bool hasNac = c->nacKnown || ps.nacKnown;
@@ -3032,117 +3128,123 @@ void _ui_drawP25Main(ui_state_t *ui_state, bool memory)
                      (unsigned long)(ps.vcHz / 1000000u),
                      (unsigned long)(ps.vcHz % 1000000u / 100u));
             if (hasNac)
-                snprintf(text, sizeof(text), "VC %s NAC %03X", freq,
+                snprintf(meta, sizeof(meta), "VC %s  NAC %03X", freq,
                          (unsigned)(nacVal & 0x0FFFu));
             else
-                snprintf(text, sizeof(text), "VC %s", freq);
-            if (_ui_mdTextWidth(layout.line3_font, text)
-                > CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad)
-                snprintf(text, sizeof(text), "VC %s", freq);
+                snprintf(meta, sizeof(meta), "VC %s", freq);
         } else if (hasNac) {
-            snprintf(text, sizeof(text), "P25  NAC %03X",
+            snprintf(meta, sizeof(meta), "P25  NAC %03X",
                      (unsigned)(nacVal & 0x0FFFu));
         } else {
-            snprintf(text, sizeof(text), "P25");
+            snprintf(meta, sizeof(meta), "P25");
         }
-        gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER, mdPlace, "%s",
-                  text);
 
+        uint8_t stKind = UI_BADGE_NEUTRAL;
+        color_t railCol = UI_COLOR_TEXT_3;
+        color_t rightCol = UI_COLOR_TEXT_2;
         if (c->emergency && c->encrypted) {
-            const char *alg = p25Status_algName(c->algId);
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdTx,
-                      "EMERG ENC %s", alg);
+            snprintf(stTag, sizeof(stTag), "EMERG %s",
+                     p25Status_algName(c->algId));
+            stKind = UI_BADGE_TX;
+            railCol = UI_COLOR_TX;
+            rightCol = UI_COLOR_TX;
         } else if (c->emergency) {
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdTx,
-                      "Emergency");
+            snprintf(stTag, sizeof(stTag), "EMERG");
+            stKind = UI_BADGE_TX;
+            railCol = UI_COLOR_TX;
+            rightCol = UI_COLOR_TX;
         } else if (c->encrypted) {
             const char *alg = p25Status_algName(c->algId);
-            gfx_drawSymbol(l4, layout.line4_symbol_size, TEXT_ALIGN_LEFT,
-                           mdWarn, SYMBOL_LOCK);
             if (c->keyId != 0)
-                gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdWarn,
-                          "ENC %s k%04X", alg, (unsigned)c->keyId);
+                snprintf(stTag, sizeof(stTag), "ENC %s", alg);
             else if (strcmp(alg, "ENC") == 0 || strcmp(alg, "CLR") == 0)
-                gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdWarn,
-                          "ENC");
+                snprintf(stTag, sizeof(stTag), "ENC");
             else
-                gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdWarn,
-                          "ENC %s", alg);
+                snprintf(stTag, sizeof(stTag), "ENC %s", alg);
+            stKind = UI_BADGE_WARN;
+            railCol = UI_COLOR_WARN;
+            rightCol = UI_COLOR_WARN;
+            if (c->keyId != 0)
+                snprintf(dur, sizeof(dur), "k%04X", (unsigned)c->keyId);
         } else if (sc->active) {
-            char d[24];
-            _ui_mdDuration(d, sizeof(d), now - sc->start);
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdTalk,
-                      "Voice %s", d);
+            snprintf(stTag, sizeof(stTag), "RX VOICE");
+            stKind = UI_BADGE_RX;
+            railCol = UI_COLOR_RX;
+            rightCol = UI_COLOR_WARN;
         } else {
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdMuted,
-                      "Ended");
+            snprintf(stTag, sizeof(stTag), "ENDED");
         }
+        if (sc->active && dur[0] == '\0')
+            _ui_mdDuration(dur, sizeof(dur), now - sc->start);
+
+        _ui_mdCallCard(stTag, stKind, dur, rightCol, railCol, hero,
+                       c->emergency ? UI_COLOR_TX : UI_COLOR_ACCENT,
+                       hasSrc ? "from " : NULL, src,
+                       hasSrc ? UI_COLOR_TEXT : UI_COLOR_TEXT_3, meta,
+                       UI_COLOR_RX);
         _ui_drawP25Meter(&ps);
         return;
     }
 
     /* Idle or control channel view */
     point_t big, small;
-    point_t l1 = layout.line1_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-    l1.y += 2;
-#endif
     _ui_mdLines(&big, &small);
 
-    struct mdPiece p[4];
+    struct mdBadge b[4];
     size_t n = 0;
     if (ps.trunked) {
         if (ps.trunkState == P25_TRUNK_VC_ACQUIRE
             || ps.trunkState == P25_TRUNK_VC_ACTIVE) {
-            snprintf(p[n].text, sizeof(p[n].text), "VC");
-            p[n++].color = mdTalk;
+            snprintf(b[n].text, sizeof(b[n].text), "VC");
+            b[n++].kind = UI_BADGE_WARN;
         } else if (ps.trunkState == P25_TRUNK_CC_HUNT) {
-            snprintf(p[n].text, sizeof(p[n].text), "P25T CC");
-            p[n++].color = mdWarn;
+            snprintf(b[n].text, sizeof(b[n].text), "P25T CC");
+            b[n++].kind = UI_BADGE_WARN;
         } else {
-            snprintf(p[n].text, sizeof(p[n].text), "P25T CC");
-            p[n++].color = ps.ccLocked ? mdPlace : mdMuted;
+            snprintf(b[n].text, sizeof(b[n].text), "P25T CC");
+            b[n++].kind = ps.ccLocked ? UI_BADGE_RX : UI_BADGE_ACCENT;
         }
         if (ps.ccLocked) {
-            snprintf(p[n].text, sizeof(p[n].text), "CC %u%%",
+            snprintf(b[n].text, sizeof(b[n].text), "CC %u%%",
                      (unsigned)ps.ccQuality);
-            p[n++].color = _ui_mdTraffic(ps.ccQuality, 70, 35);
+            b[n++].kind = (ps.ccQuality >= 70u) ? UI_BADGE_RX
+                        : (ps.ccQuality >= 35u) ? UI_BADGE_WARN
+                                                : UI_BADGE_TX;
         }
     } else {
-        snprintf(p[n].text, sizeof(p[n].text), "P25");
-        p[n++].color = mdMuted;
+        snprintf(b[n].text, sizeof(b[n].text), "P25");
+        b[n++].kind = UI_BADGE_ACCENT;
         if (ps.nRecent > 0) {
             char age[16];
-            _ui_p25CallDst(p[n].text, sizeof(p[n].text), &ps.recent[0].call);
-            p[n++].color = mdGroup;
+            _ui_p25CallDst(b[n].text, sizeof(b[n].text), &ps.recent[0].call);
+            b[n++].kind = UI_BADGE_NEUTRAL;
             _ui_mdAge(age, sizeof(age), now - ps.recent[0].last);
-            snprintf(p[n].text, sizeof(p[n].text), "%s ago", age);
-            p[n++].color = mdMuted;
+            snprintf(b[n].text, sizeof(b[n].text), "%s ago", age);
+            b[n++].kind = UI_BADGE_NEUTRAL;
         } else if (ps.locked) {
-            snprintf(p[n].text, sizeof(p[n].text), "Carrier");
-            p[n++].color = mdMuted;
+            snprintf(b[n].text, sizeof(b[n].text), "Carrier");
+            b[n++].kind = UI_BADGE_NEUTRAL;
         }
     }
     if (ps.nacKnown && n < 4) {
-        snprintf(p[n].text, sizeof(p[n].text), "NAC %03X",
+        snprintf(b[n].text, sizeof(b[n].text), "NAC %03X",
                  (unsigned)(ps.nac & 0x0FFFu));
-        p[n++].color = mdPlace;
+        b[n++].kind = UI_BADGE_NEUTRAL;
     }
-    n = _ui_mdFitHeard(p, n);
-    _ui_mdPieces(l1, FONT_SIZE_6PT, p, n);
+    _ui_mdBadgeRow((int16_t)(UI_CONTENT_Y + 6), b, n);
 
     uint32_t hz = (ps.tunedHz != 0) ? ps.tunedHz
                                     : last_state.channel.rx_frequency;
     _ui_mdFreq(freq, sizeof(freq), hz);
 
     if (memory)
-        _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, color_white,
-                      last_state.channel.name, color_white);
+        _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, UI_COLOR_TEXT,
+                      last_state.channel.name, UI_COLOR_TEXT);
     else
-        _ui_mdBigFreq(big, hz, color_white);
+        _ui_mdBigFreq(big, hz, UI_COLOR_TEXT, UI_COLOR_TEXT_2);
 
     if (_ui_mdScanText(ui_state, memory, text, sizeof(text))) {
-        _ui_mdSmallLine(small, yellow_fab413, text);
+        _ui_mdStatusLine(small, "SCAN", UI_BADGE_WARN, text, UI_COLOR_WARN);
     } else if (ps.trunked && ps.lastMiss.reason != P25_MISS_NONE
                && (now - ps.lastMiss.tickMs) < 3000) {
         const struct p25GrantMiss *m = &ps.lastMiss;
@@ -3172,20 +3274,18 @@ void _ui_drawP25Main(ui_state_t *ui_state, bool memory)
                 snprintf(text, sizeof(text), "%u skipped", (unsigned)m->tgid);
                 break;
         }
-        gfx_print(small, layout.line4_font, TEXT_ALIGN_CENTER, mdWarn, "%s",
-                  text);
+        _ui_mdStatusLine(small, "SKIP", UI_BADGE_WARN, text, UI_COLOR_WARN);
     } else if (ps.trunked && ps.sysId != 0) {
         if (ps.siteId != 0 || ps.rfssId != 0)
-            snprintf(text, sizeof(text), "SYS %03X %u-%u",
+            snprintf(text, sizeof(text), "%03X  %u-%u",
                      (unsigned)(ps.sysId & 0x0FFFu), (unsigned)ps.rfssId,
                      (unsigned)ps.siteId);
         else
-            snprintf(text, sizeof(text), "SYS %03X",
+            snprintf(text, sizeof(text), "%03X",
                      (unsigned)(ps.sysId & 0x0FFFu));
-        gfx_print(small, layout.line4_font, TEXT_ALIGN_CENTER, mdPlace, "%s",
-                  text);
+        _ui_mdStatusLine(small, "SYS", UI_BADGE_ACCENT, text, UI_COLOR_RX);
     } else {
-        color_t sCol = mdMuted;
+        color_t sCol = UI_COLOR_TEXT_2;
 #ifdef CONFIG_P25_TX
         if (ps.trunked || last_state.channel.rx_only) {
             snprintf(text, sizeof(text), memory ? "Ch%u RX only" : "RX only",
@@ -3193,11 +3293,11 @@ void _ui_drawP25Main(ui_state_t *ui_state, bool memory)
         } else if (last_state.settings.p25TxId == 0
                    && last_state.settings.dmrTxId == 0) {
             snprintf(text, sizeof(text), "Set ID");
-            sCol = mdWarn;
+            sCol = UI_COLOR_WARN;
         } else {
             char pwr[10];
             _ui_mdPowerStr(pwr, sizeof(pwr), &last_state.channel);
-            snprintf(text, sizeof(text), "TG%u %03X %s",
+            snprintf(text, sizeof(text), "TG%u  %03X  %s",
                      (unsigned)p25Tx_chTalkgroup(&last_state.channel),
                      (unsigned)p25Tx_effectiveNac(&last_state.channel),
                      pwr);
@@ -3229,31 +3329,34 @@ static const char *_ui_p25MissName(uint8_t reason)
 }
 
 /**
- * Recent P25 calls, newest first: Enter toggles detail overlay, # holds TG,
- * * toggles lockout (shown as L/O tag).
+ * Recent P25 calls, newest first: Enter toggles detail card, # holds TG,
+ * * toggles lockout (shown as L/O badge).
  */
 void _ui_drawP25Recent(ui_state_t *ui_state)
 {
-    struct p25Status ps;
+    static struct p25Status ps;
     long long now = getTick();
 
     p25_getStatus(&ps);
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
-              "P25 calls");
 
     if (ps.nRecent == 0) {
+        _ui_drawHeader("P25 Calls", 0, 0);
         gfx_print(layout.line3_pos, layout.line3_font, TEXT_ALIGN_CENTER,
-                  mdMuted, "None yet");
+                  UI_COLOR_TEXT_3, "None yet");
+        _ui_drawHintBar(NULL, NULL, "ESC Back");
         return;
     }
 
     if (ui_state->menu_selected >= ps.nRecent)
         ui_state->menu_selected = (uint8_t)(ps.nRecent - 1u);
 
+    _ui_drawHeader("P25 Calls", ui_state->menu_selected, ps.nRecent);
+
     if (ui_state->p25_recent_detail) {
         const struct p25StatusCall *r = &ps.recent[ui_state->menu_selected];
-        char dst[24], src[24], dur[16], freq[16];
+        char dst[24], src[24], dur[16], freq[16], val[32];
+        bool lo = p25Status_isLockedOut(r->call.tgid);
+
         _ui_p25CallDst(dst, sizeof(dst), &r->call);
         if (r->call.ids && r->call.src != 0)
             _ui_p25Src(src, sizeof(src), r->call.src);
@@ -3261,94 +3364,135 @@ void _ui_drawP25Recent(ui_state_t *ui_state)
             snprintf(src, sizeof(src), "unknown");
         _ui_mdDuration(dur, sizeof(dur),
                        (r->last > r->start) ? (r->last - r->start) : 0);
-        point_t p = { layout.horizontal_pad, (uint16_t)(layout.top_h + 12) };
-        gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, mdGroup, "%s%s", dst,
-                  p25Status_isLockedOut(r->call.tgid) ? " [L/O]" : "");
-        p.y += 12;
-        gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, color_white, "Src: %s",
-                  src);
-        p.y += 11;
+
+        point_t cpos = { UI_MARGIN, (int16_t)(UI_CONTENT_Y + 4) };
+        uint16_t cw = (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN);
+        uint16_t ch = (uint16_t)(UI_HINTBAR_Y - cpos.y - 4);
+        _ui_drawCard(cpos, cw, ch);
+
+        int16_t lx = (int16_t)(cpos.x + 6);
+        int16_t rx = (int16_t)(cpos.x + cw - 6);
+        int16_t y = (int16_t)(cpos.y + 15);
+        gfx_print((point_t){ lx, y }, FONT_SIZE_8PT, TEXT_ALIGN_LEFT,
+                  lo ? UI_COLOR_TX : UI_COLOR_ACCENT, "%s", dst);
+        if (lo)
+            _ui_drawBadgeRight(rx, (int16_t)(cpos.y + 4), "L/O", UI_BADGE_TX);
+        _ui_drawDivider((int16_t)(cpos.y + 19), lx, (int16_t)(rx - 1));
+
+        y = (int16_t)(cpos.y + 31);
+        gfx_print((point_t){ lx, y }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                  UI_COLOR_TEXT_3, "Source");
+        uint16_t vw = _ui_mdTextWidth(FONT_SIZE_6PT, src);
+        gfx_print((point_t){ (int16_t)(rx - vw), y }, FONT_SIZE_6PT,
+                  TEXT_ALIGN_LEFT, UI_COLOR_TEXT, "%s", src);
+
+        y += 12;
+        gfx_print((point_t){ lx, y }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                  UI_COLOR_TEXT_3, r->call.nacKnown ? "NAC / Dur" : "Duration");
         if (r->call.nacKnown)
-            gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, mdPlace,
-                      "NAC %03X  Dur %s",
-                      (unsigned)(r->call.nac & 0x0FFFu), dur);
+            snprintf(val, sizeof(val), "%03X  %s",
+                     (unsigned)(r->call.nac & 0x0FFFu), dur);
         else
-            gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, mdPlace, "Dur %s",
-                      dur);
-        p.y += 11;
+            snprintf(val, sizeof(val), "%s", dur);
+        vw = _ui_mdTextWidth(FONT_SIZE_6PT, val);
+        gfx_print((point_t){ (int16_t)(rx - vw), y }, FONT_SIZE_6PT,
+                  TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2, "%s", val);
+
+        y += 12;
+        gfx_print((point_t){ lx, y }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                  UI_COLOR_TEXT_3, "Audio");
         if (r->call.encrypted)
-            gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, mdWarn,
-                      "ENC %s k%04X", p25Status_algName(r->call.algId),
-                      (unsigned)r->call.keyId);
+            snprintf(val, sizeof(val), "%s k%04X",
+                     p25Status_algName(r->call.algId), (unsigned)r->call.keyId);
         else
-            gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, mdVoice, "Clear");
-        p.y += 11;
+            snprintf(val, sizeof(val), "Clear");
+        vw = _ui_mdTextWidth(FONT_SIZE_6PT, val);
+        gfx_print((point_t){ (int16_t)(rx - vw), y }, FONT_SIZE_6PT,
+                  TEXT_ALIGN_LEFT,
+                  r->call.encrypted ? UI_COLOR_WARN : UI_COLOR_RX, "%s", val);
+
         if (r->vcHz != 0) {
+            y += 12;
             _ui_mdFreq(freq, sizeof(freq), r->vcHz);
-            gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, mdMuted, "VC %s",
-                      freq);
-            p.y += 11;
+            gfx_print((point_t){ lx, y }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                      UI_COLOR_TEXT_3, "Voice Ch");
+            vw = _ui_mdTextWidth(FONT_SIZE_6PT, freq);
+            gfx_print((point_t){ (int16_t)(rx - vw), y }, FONT_SIZE_6PT,
+                      TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2, "%s", freq);
         }
         const char *miss = _ui_p25MissName(r->missReason);
         if (miss != NULL) {
-            gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, mdWarn, "Miss: %s",
-                      miss);
+            y += 12;
+            gfx_print((point_t){ lx, y }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                      UI_COLOR_TEXT_3, "Missed");
+            vw = _ui_mdTextWidth(FONT_SIZE_6PT, miss);
+            gfx_print((point_t){ (int16_t)(rx - vw), y }, FONT_SIZE_6PT,
+                      TEXT_ALIGN_LEFT, UI_COLOR_WARN, "%s", miss);
         }
-        point_t hint = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 3) };
-        gfx_print(hint, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, yellow_fab413,
-                  "#:Hold  *:L/O  ESC:Back");
+
+        _ui_drawHintBar("# Hold", "* L/O", "ESC Back");
         return;
     }
 
-    uint16_t h = gfx_getFontHeight(FONT_SIZE_8PT);
-    uint16_t hs = gfx_getFontHeight(FONT_SIZE_6PT);
-    uint16_t row = h + hs + 6;
-    uint16_t rows = (CONFIG_SCREEN_HEIGHT - layout.top_h - 14) / row;
+    const uint16_t rowH = 32;
+    uint16_t rows = (uint16_t)((UI_HINTBAR_Y - UI_LIST_Y) / rowH);
     if (rows == 0)
         rows = 1;
+    bool hasScroll = (ps.nRecent > rows);
     uint16_t first = _ui_listFirst(ui_state->menu_selected, rows, ps.nRecent);
-    point_t pos = { layout.horizontal_pad, (uint16_t)(layout.top_h + h + 4) };
+    int16_t left = (int16_t)(UI_MARGIN + 2);
+    int16_t right = (int16_t)(UI_SCREEN_W - UI_MARGIN
+                              - (hasScroll ? UI_SCROLLBAR_W : 0));
 
-    for (uint8_t i = (uint8_t)first; i < ps.nRecent; i++) {
-        if (pos.y + hs + 10 > CONFIG_SCREEN_HEIGHT)
-            break;
+    for (uint8_t i = (uint8_t)first; i < ps.nRecent && i < first + rows; i++) {
         const struct p25StatusCall *r = &ps.recent[i];
+        int16_t top = (int16_t)(UI_LIST_Y + (i - first) * rowH);
         bool sel = (i == ui_state->menu_selected);
         bool lo = (r->call.tgid != 0) && p25Status_isLockedOut(r->call.tgid);
         char dst[28], age[16], line[44];
 
-        if (sel) {
-            point_t bar = { 0, (uint16_t)(pos.y - h + 2) };
-            gfx_drawRect(bar, CONFIG_SCREEN_WIDTH, row - 1, color_white, true);
-        }
+        color_t ink = _ui_drawListRowH(top, rowH, sel, false, hasScroll);
 
         _ui_p25CallDst(dst, sizeof(dst), &r->call);
         if (lo) {
             size_t dn = strlen(dst);
-            snprintf(dst + dn, sizeof(dst) - dn, " L/O");
+            snprintf(dst + dn, sizeof(dst) - dn, " [L/O]");
         }
         _ui_mdAge(age, sizeof(age), now - r->last);
-        color_t col = sel               ? color_black
-                    : r->call.emergency ? mdTx
-                    : lo                ? mdTx
-                    : r->call.encrypted ? mdWarn
-                                        : mdGroup;
-        gfx_print(pos, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, col, "%s", dst);
-        gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT,
-                  sel ? color_black : mdMuted, "%s", age);
+        uint16_t ageW = _ui_mdTextWidth(FONT_SIZE_6PT, age);
+        uint16_t avail = (right > left + ageW + UI_GAP)
+                             ? (uint16_t)(right - left - ageW - UI_GAP)
+                             : 0;
+        _ui_mdFit(dst, FONT_SIZE_8PT, avail);
 
-        point_t sub = { pos.x, (uint16_t)(pos.y + hs + 3) };
+#ifdef CONFIG_PIX_FMT_RGB565
+        color_t col = r->call.emergency ? UI_COLOR_TX
+                    : lo                ? UI_COLOR_TX
+                    : r->call.encrypted ? UI_COLOR_WARN
+                                        : (sel ? UI_COLOR_TEXT : UI_COLOR_ACCENT);
+        color_t ageCol = sel ? UI_COLOR_TEXT_2 : UI_COLOR_TEXT_3;
+        color_t subCol = sel ? UI_COLOR_TEXT_2 : UI_COLOR_TEXT_3;
+#else
+        color_t col = ink;
+        color_t ageCol = ink;
+        color_t subCol = ink;
+#endif
+        point_t p1 = { left, (int16_t)(top + 13) };
+        gfx_print(p1, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, col, "%s", dst);
+        point_t pa = { (int16_t)(right - ageW), (int16_t)(top + 12) };
+        gfx_print(pa, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, ageCol, "%s", age);
+
         if (r->call.ids && r->call.src != 0) {
             char src[24];
             _ui_p25Src(src, sizeof(src), r->call.src);
             if (r->call.encrypted) {
                 const char *alg = p25Status_algName(r->call.algId);
-                snprintf(line, sizeof(line), "from %s ENC %s", src, alg);
+                snprintf(line, sizeof(line), "%s  ENC %s", src, alg);
             } else if (r->call.nacKnown) {
-                snprintf(line, sizeof(line), "from %s NAC %03X", src,
+                snprintf(line, sizeof(line), "%s  NAC %03X", src,
                          (unsigned)(r->call.nac & 0x0FFFu));
             } else {
-                snprintf(line, sizeof(line), "from %s", src);
+                snprintf(line, sizeof(line), "%s", src);
             }
         } else if (r->call.encrypted) {
             snprintf(line, sizeof(line), "ENC %s",
@@ -3359,13 +3503,14 @@ void _ui_drawP25Recent(ui_state_t *ui_state)
         } else {
             snprintf(line, sizeof(line), "P25");
         }
-        gfx_print(sub, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
-                  sel ? color_black : mdMuted, "%s", line);
-        pos.y += row;
+        _ui_mdFit(line, FONT_SIZE_6PT, (uint16_t)(right - left));
+        point_t p2 = { left, (int16_t)(top + 26) };
+        gfx_print(p2, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, subCol, "%s", line);
+        (void)ink;
     }
-    point_t hint = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 2) };
-    gfx_print(hint, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, mdMuted,
-              "OK:Info  #:Hold  *:L/O");
+    if (hasScroll)
+        _ui_drawScrollbar(first, rows, ps.nRecent, UI_HINTBAR_Y);
+    _ui_drawHintBar("OK Info", "# Hold", "* L/O");
 }
 
 #endif /* CONFIG_P25 */
@@ -3443,50 +3588,27 @@ static void _ui_drawYsfMeter(const struct ysfStatus *ys)
 static void _ui_drawYsfTx(bool memory, long long since)
 {
     const channel_t *ch = &last_state.channel;
-    char freq[16];
-    point_t l1 = layout.line1_pos, l2 = layout.line2_pos;
-    point_t l3 = layout.line3_pos, l4 = layout.line4_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-    l1.y += 3;
-    l2.y += 1;
-    l3.y -= 1;
-    l4.y -= 3;
-#endif
+    char freq[16], call[11], rid[6], sub[28], dur[16];
 
-    char call[11];
     ysfTx_callsign(last_state.settings.callsign, call);
     call[10] = '\0';
     for (int i = 9; i >= 0 && call[i] == ' '; i--)
         call[i] = '\0';
 
-    char rid[6];
     ysfTx_radioId(last_state.settings.ysfRadioId, rid);
     rid[5] = '\0';
 
-    point_t sym = l1;
-    sym.y -= (gfx_getFontHeight(FONT_SIZE_12PT)
-              - gfx_getFontHeight(layout.line1_font))
-           / 2;
-    gfx_drawSymbol(sym, layout.line1_symbol_size, TEXT_ALIGN_LEFT, mdTx,
-                   SYMBOL_CALL_MADE);
-    _ui_mdBigLine(l1, FONT_SIZE_12PT, gfx_getFontHeight(layout.line1_font) + 2,
-                  NULL, mdTx, call, mdTx);
-
-    gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, color_white,
-              "ID %s  DG %02u", rid,
-              (unsigned)ysfTx_effectiveDgId(&last_state.channel));
-
+    snprintf(sub, sizeof(sub), "ID %s  DG %02u", rid,
+             (unsigned)ysfTx_effectiveDgId(&last_state.channel));
     _ui_mdFreq(freq, sizeof(freq), ch->tx_frequency);
-    gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER, mdPlace, "%s",
-              memory ? ch->name : freq);
+    _ui_mdDuration(dur, sizeof(dur), getTick() - since);
 
-    char d[24];
-    _ui_mdDuration(d, sizeof(d), getTick() - since);
-    gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdTx,
-              "YSF DN TX %s", d);
+    _ui_mdCallCard("YSF DN TX", UI_BADGE_TX, dur, UI_COLOR_TX, UI_COLOR_TX,
+                   call, UI_COLOR_TX, NULL, sub, UI_COLOR_TEXT,
+                   memory ? ch->name : freq, UI_COLOR_TEXT_2);
 
-    _ui_mdMeter("PWR", ch->power / 100, 50, mdTx, 0, "MIC", _ui_micBar(), 255,
-                mdTx);
+    _ui_mdMeter("PWR", ch->power / 100, 50, UI_COLOR_TX, 0, "MIC",
+                _ui_micBar(), 255, UI_COLOR_TX);
 }
 #endif
 
@@ -3519,130 +3641,110 @@ void _ui_drawYsfMain(ui_state_t *ui_state, bool memory)
     const struct ysfStatusCall *sc = ysf_shownCall(&ys, now);
     if (sc != NULL) {
         const struct ysfCallInfo *c = &sc->call;
-        point_t l1 = layout.line1_pos, l2 = layout.line2_pos;
-        point_t l3 = layout.line3_pos, l4 = layout.line4_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-        l1.y += 3;
-        l2.y += 1;
-        l3.y -= 1;
-        l4.y -= 3;
-#endif
+        char sub[24], meta[40], dur[16] = "";
         const char *srcStr = _ui_ysfHasCall(c->src) ? c->src : "YSF";
-        point_t sym = l1;
-        sym.y -= (gfx_getFontHeight(FONT_SIZE_12PT)
-                  - gfx_getFontHeight(layout.line1_font))
-               / 2;
-        gfx_drawSymbol(sym, layout.line1_symbol_size, TEXT_ALIGN_LEFT, mdGroup,
-                       SYMBOL_CALL_MADE);
-        _ui_mdBigLine(l1, FONT_SIZE_12PT,
-                      gfx_getFontHeight(layout.line1_font) + 2, NULL, mdGroup,
-                      srcStr, mdGroup);
+        const char *subPrefix = "-> ";
 
-        gfx_drawSymbol(l2, layout.line2_symbol_size, TEXT_ALIGN_LEFT,
-                       color_white, SYMBOL_CALL_RECEIVED);
-        if (_ui_ysfHasCall(c->dst) && strcmp(c->dst, "ALL") != 0)
-            snprintf(text, sizeof(text), "-> %s", c->dst);
-        else if (_ui_ysfHasCall(c->down))
-            snprintf(text, sizeof(text), "via %s", c->down);
-        else if (_ui_ysfHasCall(c->up))
-            snprintf(text, sizeof(text), "via %s", c->up);
-        else
-            snprintf(text, sizeof(text), "-> ALL");
-        gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, color_white,
-                  "%s", text);
+        if (_ui_ysfHasCall(c->dst) && strcmp(c->dst, "ALL") != 0) {
+            snprintf(sub, sizeof(sub), "%s", c->dst);
+        } else if (_ui_ysfHasCall(c->down)) {
+            subPrefix = "via ";
+            snprintf(sub, sizeof(sub), "%s", c->down);
+        } else if (_ui_ysfHasCall(c->up)) {
+            subPrefix = "via ";
+            snprintf(sub, sizeof(sub), "%s", c->up);
+        } else {
+            snprintf(sub, sizeof(sub), "ALL");
+        }
 
         if (c->radioId[0] != '\0')
-            snprintf(text, sizeof(text), "%s DG%02u ID %s",
+            snprintf(meta, sizeof(meta), "%s  DG %02u  ID %s",
                      _ui_ysfDtName(c->dt), (unsigned)c->dgId, c->radioId);
         else
-            snprintf(text, sizeof(text), "%s  DG-ID %02u",
+            snprintf(meta, sizeof(meta), "%s  DG-ID %02u",
                      _ui_ysfDtName(c->dt), (unsigned)c->dgId);
-        _ui_mdFit(text, layout.line3_font,
-                  CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad);
-        gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER, mdPlace, "%s",
-                  text);
 
+        bool isData = (c->dt == YSF_DT_DATA_FR);
+        const char *stBadge = "ENDED";
+        uint8_t stKind = UI_BADGE_NEUTRAL;
+        color_t railCol = UI_COLOR_TEXT_3;
+        color_t rightCol = UI_COLOR_TEXT_2;
         if (sc->active) {
-            char d[24];
-            bool isData = (c->dt == YSF_DT_DATA_FR);
-            _ui_mdDuration(d, sizeof(d), now - sc->start);
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER,
-                      isData ? mdGroup : mdTalk, "%s %s",
-                      isData ? "Data" : "Voice", d);
-        } else {
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdMuted,
-                      "Ended");
+            stBadge = isData ? "RX DATA" : "RX VOICE";
+            stKind = isData ? UI_BADGE_ACCENT : UI_BADGE_RX;
+            railCol = isData ? UI_COLOR_ACCENT : UI_COLOR_RX;
+            rightCol = isData ? UI_COLOR_ACCENT : UI_COLOR_WARN;
+            _ui_mdDuration(dur, sizeof(dur), now - sc->start);
         }
+
+        _ui_mdCallCard(stBadge, stKind, dur, rightCol, railCol, srcStr,
+                       UI_COLOR_ACCENT, subPrefix, sub, UI_COLOR_TEXT, meta,
+                       UI_COLOR_RX);
         _ui_drawYsfMeter(&ys);
         return;
     }
 
     /* Idle view */
     point_t big, small;
-    point_t l1 = layout.line1_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-    l1.y += 2;
-#endif
     _ui_mdLines(&big, &small);
 
-    struct mdPiece p[4];
+    struct mdBadge b[4];
     size_t n = 0;
-    snprintf(p[n].text, sizeof(p[n].text), "YSF");
-    p[n++].color = mdMuted;
+    snprintf(b[n].text, sizeof(b[n].text), "YSF");
+    b[n++].kind = UI_BADGE_ACCENT;
     if (ys.nRecent > 0) {
         char age[16];
         const char *lastSrc = _ui_ysfHasCall(ys.recent[0].call.src)
                                   ? ys.recent[0].call.src
                                   : "YSF";
-        snprintf(p[n].text, sizeof(p[n].text), "%s", lastSrc);
-        p[n++].color = mdGroup;
+        snprintf(b[n].text, sizeof(b[n].text), "%s", lastSrc);
+        b[n++].kind = UI_BADGE_NEUTRAL;
         _ui_mdAge(age, sizeof(age), now - ys.recent[0].last);
-        snprintf(p[n].text, sizeof(p[n].text), "%s ago", age);
-        p[n++].color = mdMuted;
+        snprintf(b[n].text, sizeof(b[n].text), "%s ago", age);
+        b[n++].kind = UI_BADGE_NEUTRAL;
     } else if (ys.locked) {
-        snprintf(p[n].text, sizeof(p[n].text), "locked");
-        p[n++].color = mdPlace;
+        snprintf(b[n].text, sizeof(b[n].text), "Locked");
+        b[n++].kind = UI_BADGE_RX;
     }
     if (n < 4) {
         uint8_t rxDg = ysfRx_effectiveDgId(&last_state.channel);
         uint8_t txDg = ysfTx_effectiveDgId(&last_state.channel);
-        snprintf(p[n].text, sizeof(p[n].text), "DG %02u/%02u",
+        snprintf(b[n].text, sizeof(b[n].text), "DG %02u/%02u",
                  (unsigned)(rxDg % 100u), (unsigned)(txDg % 100u));
-        p[n++].color = (rxDg != 0) ? mdPlace : mdMuted;
+        b[n++].kind = (rxDg != 0) ? UI_BADGE_RX : UI_BADGE_NEUTRAL;
     }
-    n = _ui_mdFitHeard(p, n);
-    _ui_mdPieces(l1, FONT_SIZE_6PT, p, n);
+    _ui_mdBadgeRow((int16_t)(UI_CONTENT_Y + 6), b, n);
 
     uint32_t hz = (ys.tunedHz != 0) ? ys.tunedHz
                                     : last_state.channel.rx_frequency;
     _ui_mdFreq(freq, sizeof(freq), hz);
 
     if (memory)
-        _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, color_white,
-                      last_state.channel.name, color_white);
+        _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, UI_COLOR_TEXT,
+                      last_state.channel.name, UI_COLOR_TEXT);
     else
-        _ui_mdBigFreq(big, hz, color_white);
+        _ui_mdBigFreq(big, hz, UI_COLOR_TEXT, UI_COLOR_TEXT_2);
 
     if (_ui_mdScanText(ui_state, memory, text, sizeof(text))) {
-        _ui_mdSmallLine(small, yellow_fab413, text);
+        _ui_mdStatusLine(small, "SCAN", UI_BADGE_WARN, text, UI_COLOR_WARN);
     } else {
-        color_t sCol = mdMuted;
+        color_t sCol = UI_COLOR_TEXT_2;
 #ifdef CONFIG_YSF_TX
         if (last_state.channel.rx_only) {
             snprintf(text, sizeof(text), memory ? "Ch%u RX only" : "RX only",
                      last_state.channel_number);
         } else if (!callsign_isSet(last_state.settings.callsign)) {
             snprintf(text, sizeof(text), "Set callsign");
-            sCol = mdWarn;
+            sCol = UI_COLOR_WARN;
         } else {
             char pwr[10];
             _ui_mdPowerStr(pwr, sizeof(pwr), &last_state.channel);
             if (memory)
-                snprintf(text, sizeof(text), "Ch%u %s %s",
+                snprintf(text, sizeof(text), "Ch%u  %s  %s",
                          last_state.channel_number, last_state.settings.callsign,
                          pwr);
             else
-                snprintf(text, sizeof(text), "%s %s",
+                snprintf(text, sizeof(text), "%s  %s",
                          last_state.settings.callsign, pwr);
         }
 #else
@@ -3671,62 +3773,74 @@ void _ui_drawYsfRecent(ui_state_t *ui_state)
     long long now = getTick();
 
     ysf_getStatus(&ys);
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
-              "YSF calls");
 
     if (ys.nRecent == 0) {
+        _ui_drawHeader("YSF Calls", 0, 0);
         gfx_print(layout.line3_pos, layout.line3_font, TEXT_ALIGN_CENTER,
-                  mdMuted, "None yet");
+                  UI_COLOR_TEXT_3, "None yet");
+        _ui_drawHintBar(NULL, NULL, "ESC Back");
         return;
     }
 
     if (ui_state->menu_selected >= ys.nRecent)
         ui_state->menu_selected = (uint8_t)(ys.nRecent - 1u);
 
-    uint16_t h = gfx_getFontHeight(FONT_SIZE_8PT);
-    uint16_t hs = gfx_getFontHeight(FONT_SIZE_6PT);
-    uint16_t row = h + hs + 6;
-    uint16_t rows = (CONFIG_SCREEN_HEIGHT - layout.top_h - 14) / row;
+    _ui_drawHeader("YSF Calls", ui_state->menu_selected, ys.nRecent);
+
+    const uint16_t rowH = 32;
+    uint16_t rows = (uint16_t)((UI_HINTBAR_Y - UI_LIST_Y) / rowH);
     if (rows == 0)
         rows = 1;
+    bool hasScroll = (ys.nRecent > rows);
     uint16_t first = _ui_listFirst(ui_state->menu_selected, rows, ys.nRecent);
-    point_t pos = { layout.horizontal_pad, (uint16_t)(layout.top_h + h + 4) };
+    int16_t left = (int16_t)(UI_MARGIN + 2);
+    int16_t right = (int16_t)(UI_SCREEN_W - UI_MARGIN
+                              - (hasScroll ? UI_SCROLLBAR_W : 0));
 
-    for (uint8_t i = (uint8_t)first; i < ys.nRecent; i++) {
-        if (pos.y + hs + 10 > CONFIG_SCREEN_HEIGHT)
-            break;
+    for (uint8_t i = (uint8_t)first; i < ys.nRecent && i < first + rows; i++) {
         const struct ysfStatusCall *r = &ys.recent[i];
+        int16_t top = (int16_t)(UI_LIST_Y + (i - first) * rowH);
         bool sel = (i == ui_state->menu_selected);
-        char age[16], line[40];
+        char age[16], head[20], line[40];
         const char *src = _ui_ysfHasCall(r->call.src) ? r->call.src : "YSF";
 
-        if (sel) {
-            point_t bar = { 0, (uint16_t)(pos.y - h + 2) };
-            gfx_drawRect(bar, CONFIG_SCREEN_WIDTH, row - 1, color_white, true);
-        }
+        color_t ink = _ui_drawListRowH(top, rowH, sel, false, hasScroll);
 
         _ui_mdAge(age, sizeof(age), now - r->last);
-        gfx_print(pos, FONT_SIZE_8PT, TEXT_ALIGN_LEFT,
-                  sel ? color_black : mdGroup, "%s", src);
-        gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT,
-                  sel ? color_black : mdMuted, "%s", age);
+        uint16_t ageW = _ui_mdTextWidth(FONT_SIZE_6PT, age);
+        snprintf(head, sizeof(head), "%s", src);
+        uint16_t avail = (right > left + ageW + UI_GAP)
+                             ? (uint16_t)(right - left - ageW - UI_GAP)
+                             : 0;
+        _ui_mdFit(head, FONT_SIZE_8PT, avail);
 
-        point_t sub = { pos.x, (uint16_t)(pos.y + hs + 3) };
+#ifdef CONFIG_PIX_FMT_RGB565
+        color_t hCol = sel ? UI_COLOR_TEXT : UI_COLOR_ACCENT;
+        color_t sCol = sel ? UI_COLOR_TEXT_2 : UI_COLOR_TEXT_3;
+#else
+        color_t hCol = ink;
+        color_t sCol = ink;
+#endif
+        point_t p1 = { left, (int16_t)(top + 13) };
+        gfx_print(p1, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, hCol, "%s", head);
+        point_t pa = { (int16_t)(right - ageW), (int16_t)(top + 12) };
+        gfx_print(pa, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, sCol, "%s", age);
+
         if (r->call.radioId[0] != '\0')
-            snprintf(line, sizeof(line), "%s DG%02u ID %s",
+            snprintf(line, sizeof(line), "%s  DG %02u  ID %s",
                      _ui_ysfDtShort(r->call.dt), (unsigned)r->call.dgId,
                      r->call.radioId);
         else
             snprintf(line, sizeof(line), "%s  DG-ID %02u",
                      _ui_ysfDtShort(r->call.dt), (unsigned)r->call.dgId);
-        gfx_print(sub, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
-                  sel ? color_black : mdMuted, "%s", line);
-        pos.y += row;
+        _ui_mdFit(line, FONT_SIZE_6PT, (uint16_t)(right - left));
+        point_t p2 = { left, (int16_t)(top + 26) };
+        gfx_print(p2, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, sCol, "%s", line);
+        (void)ink;
     }
-    point_t hint = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 2) };
-    gfx_print(hint, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, mdMuted,
-              "OK:Set DG-ID   ESC:Back");
+    if (hasScroll)
+        _ui_drawScrollbar(first, rows, ys.nRecent, UI_HINTBAR_Y);
+    _ui_drawHintBar("OK Set DG", NULL, "ESC Back");
 }
 
 #endif /* CONFIG_YSF */
@@ -3762,15 +3876,7 @@ static void _ui_drawDstarMeter(const struct dstarStatus *ds)
 static void _ui_drawDstarTx(bool memory, long long since)
 {
     const channel_t *ch = &last_state.channel;
-    char freq[16], my[9], ur[9], oneUr[9], rpt1[9], rpt2[9], line2[32], line3[32];
-    point_t l1 = layout.line1_pos, l2 = layout.line2_pos;
-    point_t l3 = layout.line3_pos, l4 = layout.line4_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-    l1.y += 3;
-    l2.y += 1;
-    l3.y -= 1;
-    l4.y -= 3;
-#endif
+    char freq[16], my[9], ur[9], oneUr[9], rpt1[9], rpt2[9], meta[32], dur[16];
 
     dstarTx_callsign8(last_state.settings.callsign, "N0CALL  ", my);
     my[8] = '\0';
@@ -3797,42 +3903,22 @@ static void _ui_drawDstarTx(bool memory, long long since)
     for (int i = 7; i >= 0 && rpt2[i] == ' '; i--)
         rpt2[i] = '\0';
 
-    point_t sym = l1;
-    sym.y -= (gfx_getFontHeight(FONT_SIZE_12PT)
-              - gfx_getFontHeight(layout.line1_font))
-           / 2;
-    gfx_drawSymbol(sym, layout.line1_symbol_size, TEXT_ALIGN_LEFT, mdTx,
-                   SYMBOL_CALL_MADE);
-    _ui_mdBigLine(l1, FONT_SIZE_12PT, gfx_getFontHeight(layout.line1_font) + 2,
-                  NULL, mdTx, my, mdTx);
-
-    snprintf(line2, sizeof(line2), "-> %s", ur[0] ? ur : "CQCQCQ");
-    _ui_mdFit(line2, layout.line2_font,
-              CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad);
-    gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, color_white, "%s",
-              line2);
-
     if (rpt1[0] != '\0' && rpt2[0] != '\0') {
-        snprintf(line3, sizeof(line3), "%s>%s", rpt1, rpt2);
-        _ui_mdFit(line3, FONT_SIZE_6PT,
-                  CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad);
-        gfx_print(l3, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdPlace, "%s", line3);
+        snprintf(meta, sizeof(meta), "%s > %s", rpt1, rpt2);
     } else if (rpt1[0] != '\0') {
-        gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER, mdPlace, "%s",
-                  rpt1);
+        snprintf(meta, sizeof(meta), "%s", rpt1);
     } else {
         _ui_mdFreq(freq, sizeof(freq), ch->tx_frequency);
-        gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER, mdPlace, "%s",
-                  memory ? ch->name : freq);
+        snprintf(meta, sizeof(meta), "%s", memory ? ch->name : freq);
     }
 
-    char d[24];
-    _ui_mdDuration(d, sizeof(d), getTick() - since);
-    gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdTx,
-              "D-STAR TX %s", d);
+    _ui_mdDuration(dur, sizeof(dur), getTick() - since);
+    _ui_mdCallCard("D-STAR TX", UI_BADGE_TX, dur, UI_COLOR_TX, UI_COLOR_TX, my,
+                   UI_COLOR_TX, "-> ", ur[0] ? ur : "CQCQCQ", UI_COLOR_TEXT,
+                   meta, UI_COLOR_TEXT_2);
 
-    _ui_mdMeter("PWR", ch->power / 100, 50, mdTx, 0, "MIC", _ui_micBar(), 255,
-                mdTx);
+    _ui_mdMeter("PWR", ch->power / 100, 50, UI_COLOR_TX, 0, "MIC",
+                _ui_micBar(), 255, UI_COLOR_TX);
 }
 #endif
 
@@ -3865,15 +3951,8 @@ void _ui_drawDstarMain(ui_state_t *ui_state, bool memory)
     const struct dstarStatusCall *sc = dstarStatus_shownCall(&ds, now);
     if (sc != NULL) {
         const struct dstarCallInfo *c = &sc->call;
-        point_t l1 = layout.line1_pos, l2 = layout.line2_pos;
-        point_t l3 = layout.line3_pos, l4 = layout.line4_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-        l1.y += 3;
-        l2.y += 1;
-        l3.y -= 1;
-        l4.y -= 3;
-#endif
-        char myLine[16];
+        char myLine[16], urLine[16], meta[40], dur[16] = "";
+
         if (_ui_dstarHasCall(c->my) && _ui_dstarHasCall(c->my2))
             snprintf(myLine, sizeof(myLine), "%s/%s", c->my, c->my2);
         else if (_ui_dstarHasCall(c->my))
@@ -3881,77 +3960,54 @@ void _ui_drawDstarMain(ui_state_t *ui_state, bool memory)
         else
             snprintf(myLine, sizeof(myLine), "D-STAR");
 
-        point_t sym = l1;
-        sym.y -= (gfx_getFontHeight(FONT_SIZE_12PT)
-                  - gfx_getFontHeight(layout.line1_font))
-               / 2;
-        gfx_drawSymbol(sym, layout.line1_symbol_size, TEXT_ALIGN_LEFT, mdGroup,
-                       SYMBOL_CALL_MADE);
-        _ui_mdBigLine(l1, FONT_SIZE_12PT,
-                      gfx_getFontHeight(layout.line1_font) + 2, NULL, mdGroup,
-                      myLine, mdGroup);
-
-        gfx_drawSymbol(l2, layout.line2_symbol_size, TEXT_ALIGN_LEFT,
-                       color_white, SYMBOL_CALL_RECEIVED);
         if (_ui_dstarHasCall(c->ur))
-            snprintf(text, sizeof(text), "-> %s", c->ur);
+            snprintf(urLine, sizeof(urLine), "%s", c->ur);
         else
-            snprintf(text, sizeof(text), "-> CQCQCQ");
-        gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, color_white, "%s",
-                  text);
+            snprintf(urLine, sizeof(urLine), "CQCQCQ");
 
         bool hasText = (c->text[0] != '\0');
         bool hasRpt = _ui_dstarHasCall(c->rpt1) || _ui_dstarHasCall(c->rpt2);
         bool showText = hasText && (!hasRpt || (((now / 2000) & 1) == 0));
         if (showText) {
-            snprintf(text, sizeof(text), "%s", c->text);
-            _ui_mdFit(text, FONT_SIZE_6PT,
-                      CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad);
-            gfx_print(l3, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdPlace, "%s",
-                      text);
+            snprintf(meta, sizeof(meta), "%s", c->text);
         } else if (_ui_dstarHasCall(c->rpt1) && _ui_dstarHasCall(c->rpt2)) {
-            snprintf(text, sizeof(text), "%s / %s", c->rpt1, c->rpt2);
-            _ui_mdFit(text, FONT_SIZE_6PT,
-                      CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad);
-            gfx_print(l3, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdPlace, "%s",
-                      text);
+            snprintf(meta, sizeof(meta), "%s / %s", c->rpt1, c->rpt2);
         } else if (_ui_dstarHasCall(c->rpt1)) {
-            snprintf(text, sizeof(text), "via %s", c->rpt1);
-            gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER, mdPlace, "%s",
-                      text);
+            snprintf(meta, sizeof(meta), "via %s", c->rpt1);
         } else {
             uint32_t hz = (ds.tunedHz != 0) ? ds.tunedHz
                                             : last_state.channel.rx_frequency;
             _ui_mdFreq(freq, sizeof(freq), hz);
-            gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER, mdPlace, "%s",
-                      freq);
+            snprintf(meta, sizeof(meta), "%s", freq);
         }
 
+        const char *stBadge = "ENDED";
+        uint8_t stKind = UI_BADGE_NEUTRAL;
+        color_t railCol = UI_COLOR_TEXT_3;
+        color_t rightCol = UI_COLOR_TEXT_2;
         if (sc->active) {
-            char d[24];
-            _ui_mdDuration(d, sizeof(d), now - sc->start);
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdTalk,
-                      "Voice %s", d);
-        } else {
-            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdMuted,
-                      "Ended");
+            stBadge = "RX VOICE";
+            stKind = UI_BADGE_RX;
+            railCol = UI_COLOR_RX;
+            rightCol = UI_COLOR_WARN;
+            _ui_mdDuration(dur, sizeof(dur), now - sc->start);
         }
+
+        _ui_mdCallCard(stBadge, stKind, dur, rightCol, railCol, myLine,
+                       UI_COLOR_ACCENT, "-> ", urLine, UI_COLOR_TEXT, meta,
+                       showText ? UI_COLOR_ACCENT : UI_COLOR_RX);
         _ui_drawDstarMeter(&ds);
         return;
     }
 
     /* Idle view */
     point_t big, small;
-    point_t l1 = layout.line1_pos;
-#if CONFIG_SCREEN_HEIGHT > 127
-    l1.y += 2;
-#endif
     _ui_mdLines(&big, &small);
 
-    struct mdPiece p[4];
+    struct mdBadge b[4];
     size_t n = 0;
-    snprintf(p[n].text, sizeof(p[n].text), "D-STAR");
-    p[n++].color = mdMuted;
+    snprintf(b[n].text, sizeof(b[n].text), "D-STAR");
+    b[n++].kind = UI_BADGE_ACCENT;
     char rpt1[9];
 #ifdef CONFIG_DSTAR_TX
     char rpt2[8];
@@ -3967,64 +4023,63 @@ void _ui_drawDstarMain(ui_state_t *ui_state, bool memory)
     char oneUr[9] = "";
     bool hasCmd = dstarStatus_getOneShotUr(oneUr);
     if (hasCmd) {
-        snprintf(p[n].text, sizeof(p[n].text), "CMD");
-        p[n++].color = mdWarn;
+        snprintf(b[n].text, sizeof(b[n].text), "CMD");
+        b[n++].kind = UI_BADGE_WARN;
     }
     if (ds.nRecent > 0 && n < 3) {
         char age[16];
         const char *lastMy = _ui_dstarHasCall(ds.recent[0].call.my)
                                  ? ds.recent[0].call.my
                                  : "D-STAR";
-        snprintf(p[n].text, sizeof(p[n].text), "%s", lastMy);
-        p[n++].color = mdGroup;
+        snprintf(b[n].text, sizeof(b[n].text), "%s", lastMy);
+        b[n++].kind = UI_BADGE_NEUTRAL;
         if (n < 4) {
             _ui_mdAge(age, sizeof(age), now - ds.recent[0].last);
-            snprintf(p[n].text, sizeof(p[n].text), "%s ago", age);
-            p[n++].color = mdMuted;
+            snprintf(b[n].text, sizeof(b[n].text), "%s ago", age);
+            b[n++].kind = UI_BADGE_NEUTRAL;
         }
     } else if (_ui_dstarHasCall(rpt1) && n < 4) {
-        snprintf(p[n].text, sizeof(p[n].text), "%s", rpt1);
-        p[n++].color = mdPlace;
+        snprintf(b[n].text, sizeof(b[n].text), "%s", rpt1);
+        b[n++].kind = UI_BADGE_RX;
     } else if (ds.lock && n < 4) {
-        snprintf(p[n].text, sizeof(p[n].text), "locked");
-        p[n++].color = mdPlace;
+        snprintf(b[n].text, sizeof(b[n].text), "Locked");
+        b[n++].kind = UI_BADGE_RX;
     }
-    n = _ui_mdFitHeard(p, n);
-    _ui_mdPieces(l1, FONT_SIZE_6PT, p, n);
+    _ui_mdBadgeRow((int16_t)(UI_CONTENT_Y + 6), b, n);
 
     uint32_t hz = (ds.tunedHz != 0) ? ds.tunedHz
                                     : last_state.channel.rx_frequency;
     _ui_mdFreq(freq, sizeof(freq), hz);
 
     if (memory)
-        _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, color_white,
-                      last_state.channel.name, color_white);
+        _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, UI_COLOR_TEXT,
+                      last_state.channel.name, UI_COLOR_TEXT);
     else
-        _ui_mdBigFreq(big, hz, color_white);
+        _ui_mdBigFreq(big, hz, UI_COLOR_TEXT, UI_COLOR_TEXT_2);
 
     if (_ui_mdScanText(ui_state, memory, text, sizeof(text))) {
-        _ui_mdSmallLine(small, yellow_fab413, text);
+        _ui_mdStatusLine(small, "SCAN", UI_BADGE_WARN, text, UI_COLOR_WARN);
     } else {
-        color_t sCol = mdMuted;
+        color_t sCol = UI_COLOR_TEXT_2;
 #ifdef CONFIG_DSTAR_TX
         if (last_state.channel.rx_only) {
             snprintf(text, sizeof(text), memory ? "Ch%u RX only" : "RX only",
                      last_state.channel_number);
         } else if (!callsign_isSet(last_state.settings.callsign)) {
             snprintf(text, sizeof(text), "Set callsign");
-            sCol = mdWarn;
+            sCol = UI_COLOR_WARN;
         } else if (hasCmd) {
             const char *disp = oneUr;
             while (*disp == ' ')
                 disp++;
             snprintf(text, sizeof(text), "Next TX: %s", disp);
-            sCol = mdWarn;
+            sCol = UI_COLOR_WARN;
         } else {
             char pwr[10];
             _ui_mdPowerStr(pwr, sizeof(pwr), &last_state.channel);
             const char *ur = last_state.settings.dstarTxUr[0]
                                  ? last_state.settings.dstarTxUr : "CQCQCQ";
-            snprintf(text, sizeof(text), "%s %s", ur, pwr);
+            snprintf(text, sizeof(text), "%s  %s", ur, pwr);
         }
 #else
         if (memory)
@@ -4048,40 +4103,37 @@ void _ui_drawDstarRecent(ui_state_t *ui_state)
     uint8_t count = dstarStatus_recentCount();
     long long now = getTick();
 
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
-              "D-STAR calls");
-
     if (count == 0) {
+        _ui_drawHeader("D-STAR Calls", 0, 0);
         gfx_print(layout.line3_pos, layout.line3_font, TEXT_ALIGN_CENTER,
-                  mdMuted, "None yet");
+                  UI_COLOR_TEXT_3, "None yet");
+        _ui_drawHintBar(NULL, NULL, "ESC Back");
         return;
     }
 
     if (ui_state->menu_selected >= count)
         ui_state->menu_selected = (uint8_t)(count - 1u);
 
-    uint16_t h = gfx_getFontHeight(FONT_SIZE_8PT);
-    uint16_t hs = gfx_getFontHeight(FONT_SIZE_6PT);
-    uint16_t row = h + hs + 6;
-    uint16_t rows = (CONFIG_SCREEN_HEIGHT - layout.top_h - 14) / row;
+    _ui_drawHeader("D-STAR Calls", ui_state->menu_selected, count);
+
+    const uint16_t rowH = 32;
+    uint16_t rows = (uint16_t)((UI_HINTBAR_Y - UI_LIST_Y) / rowH);
     if (rows == 0)
         rows = 1;
+    bool hasScroll = (count > rows);
     uint16_t first = _ui_listFirst(ui_state->menu_selected, rows, count);
-    point_t pos = { layout.horizontal_pad, (uint16_t)(layout.top_h + h + 4) };
+    int16_t left = (int16_t)(UI_MARGIN + 2);
+    int16_t right = (int16_t)(UI_SCREEN_W - UI_MARGIN
+                              - (hasScroll ? UI_SCROLLBAR_W : 0));
 
-    for (uint8_t i = (uint8_t)first; i < count; i++) {
-        if (pos.y + hs + 10 > CONFIG_SCREEN_HEIGHT)
-            break;
+    for (uint8_t i = (uint8_t)first; i < count && i < first + rows; i++) {
         if (!dstarStatus_recent(i, &r))
             break;
+        int16_t top = (int16_t)(UI_LIST_Y + (i - first) * rowH);
         bool sel = (i == ui_state->menu_selected);
-        char age[16], head[16], line[40];
+        char age[16], head[20], line[40];
 
-        if (sel) {
-            point_t bar = { 0, (uint16_t)(pos.y - h + 2) };
-            gfx_drawRect(bar, CONFIG_SCREEN_WIDTH, row - 1, color_white, true);
-        }
+        color_t ink = _ui_drawListRowH(top, rowH, sel, false, hasScroll);
 
         if (_ui_dstarHasCall(r.call.my) && _ui_dstarHasCall(r.call.my2))
             snprintf(head, sizeof(head), "%s/%s", r.call.my, r.call.my2);
@@ -4091,27 +4143,38 @@ void _ui_drawDstarRecent(ui_state_t *ui_state)
             snprintf(head, sizeof(head), "D-STAR");
 
         _ui_mdAge(age, sizeof(age), now - r.last);
-        gfx_print(pos, FONT_SIZE_8PT, TEXT_ALIGN_LEFT,
-                  sel ? color_black : mdGroup, "%s", head);
-        gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT,
-                  sel ? color_black : mdMuted, "%s", age);
+        uint16_t ageW = _ui_mdTextWidth(FONT_SIZE_6PT, age);
+        uint16_t avail = (right > left + ageW + UI_GAP)
+                             ? (uint16_t)(right - left - ageW - UI_GAP)
+                             : 0;
+        _ui_mdFit(head, FONT_SIZE_8PT, avail);
 
-        point_t sub = { pos.x, (uint16_t)(pos.y + hs + 3) };
+#ifdef CONFIG_PIX_FMT_RGB565
+        color_t hCol = sel ? UI_COLOR_TEXT : UI_COLOR_ACCENT;
+        color_t sCol = sel ? UI_COLOR_TEXT_2 : UI_COLOR_TEXT_3;
+#else
+        color_t hCol = ink;
+        color_t sCol = ink;
+#endif
+        point_t p1 = { left, (int16_t)(top + 13) };
+        gfx_print(p1, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, hCol, "%s", head);
+        point_t pa = { (int16_t)(right - ageW), (int16_t)(top + 12) };
+        gfx_print(pa, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, sCol, "%s", age);
+
         if (r.call.text[0] != '\0')
             snprintf(line, sizeof(line), "%s", r.call.text);
         else if (_ui_dstarHasCall(r.call.ur))
             snprintf(line, sizeof(line), "-> %s", r.call.ur);
         else
             snprintf(line, sizeof(line), "-> CQCQCQ");
-        _ui_mdFit(line, FONT_SIZE_6PT,
-                  CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad);
-        gfx_print(sub, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
-                  sel ? color_black : mdMuted, "%s", line);
-        pos.y += row;
+        _ui_mdFit(line, FONT_SIZE_6PT, (uint16_t)(right - left));
+        point_t p2 = { left, (int16_t)(top + 26) };
+        gfx_print(p2, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, sCol, "%s", line);
+        (void)ink;
     }
-    point_t hint = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 2) };
-    gfx_print(hint, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, mdMuted,
-              "OK:Reply   ESC:Back");
+    if (hasScroll)
+        _ui_drawScrollbar(first, rows, count, UI_HINTBAR_Y);
+    _ui_drawHintBar("OK Reply", NULL, "ESC Back");
 }
 
 #endif /* CONFIG_DSTAR */
@@ -4177,98 +4240,123 @@ static int _ui_pagerValue(char *buf, uint8_t len, uint8_t index)
 void _ui_drawPagerMenu(ui_state_t *ui_state)
 {
     pagerUi = ui_state;
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
-              "Pager");
+    _ui_drawHeader("Pager", ui_state->menu_selected, PAGER_M_NUM);
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected, _ui_pagerItem,
                           _ui_pagerValue);
 }
 
 /* Lines a log entry takes: its meta line, then its text wrapped */
 static int16_t _ui_pagerLines(const pager_entry_t *e, uint16_t x,
-                              int16_t lineH)
+                              uint16_t maxX, int16_t lineH)
 {
     if (e->msg.text[0] == '\0')
         return 1;
-    return 1 + gfx_measureText(FONT_SIZE_5PT, e->msg.text, x,
-                               CONFIG_SCREEN_WIDTH, SIZE_MAX)
-                   / lineH;
+    return (int16_t)(1 + gfx_measureText(FONT_SIZE_5PT, e->msg.text, x,
+                                         maxX, SIZE_MAX)
+                             / lineH);
 }
 
 /*
- * The log in the smallest font: a header line (protocol, speed set,
- * frequency, messages, AF peak), then newest first each message's meta
- * line (age, RIC/capcode, type and function, bit rate) and its text,
- * wrapped. Scrolled by text lines, no further than the last one.
+ * Pager live log: clean top bar with protocol badge, baud/freq & rx count,
+ * live AF/PK card when empty, or scrollable wrapped messages with scrollbar.
  */
 void _ui_drawPagerLog(ui_state_t *ui_state)
 {
     /* By enum pagerType: tone, numeric, alphanumeric, binary */
     static const char types[] = "TNAB";
     const fontSize_t font = FONT_SIZE_5PT;
-    const uint16_t x = 1;
-    const int16_t lineH = gfx_measureText(font, "", 0, CONFIG_SCREEN_WIDTH,
-                                          SIZE_MAX);
+    const uint16_t x = UI_MARGIN - 2;
+    const uint16_t maxX = (uint16_t)(UI_SCREEN_W - UI_SCROLLBAR_W - 2);
+    const int16_t lineH = (int16_t)gfx_measureText(font, "", 0, maxX, SIZE_MAX);
     const int16_t fontH = gfx_getFontHeight(font);
-    const int16_t top = lineH + 1; /* Below the header and its rule */
-    const int16_t rows = (CONFIG_SCREEN_HEIGHT - top) / lineH;
+    const int16_t top = (int16_t)(UI_CONTENT_Y + 2);
+    const int16_t rows = (int16_t)((UI_SCREEN_H - top) / lineH);
     uint8_t proto = pager_protocol();
     uint16_t baud = pager_speed(proto);
     uint8_t n = pager_logCount();
     uint8_t peak, rms;
-    char freq[16], spd[8], age[8];
-    pager_entry_t e;
+    char freq[16], spd[8], age[8], cnt[12];
+    static pager_entry_t e;
 
     pager_getAfLevel(&peak, &rms);
     _ui_mdFreq(freq, sizeof(freq), pager_frequency());
     if (baud == 0)
-        snprintf(spd, sizeof(spd), "A");
+        snprintf(spd, sizeof(spd), "Auto");
     else
         snprintf(spd, sizeof(spd), "%u", (unsigned)baud);
 
     gfx_clearScreen();
-    point_t hdr = { x, (uint16_t)fontH };
-    gfx_print(hdr, font, TEXT_ALIGN_LEFT, color_white, "%s %s %s n%lu pk%u%%",
-              pagerProtos[proto], spd, freq, (unsigned long)pager_rxTotal(),
-              peak);
-    gfx_drawHLine(lineH, 1, mdTrack);
+    _ui_drawTopBar();
+    point_t pb = { 4, 2 };
+    uint16_t pw = _ui_drawBadge(pb, pagerProtos[proto], UI_BADGE_ACCENT);
+    point_t fp = { (int16_t)(4 + pw + 3), UI_TOPBAR_BASE_S };
+    gfx_print(fp, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2, "%s %s",
+              spd, freq);
+    snprintf(cnt, sizeof(cnt), "n%lu", (unsigned long)pager_rxTotal());
+    uint16_t cw = _ui_mdTextWidth(FONT_SIZE_5PT, cnt);
+    point_t cp = { (int16_t)(UI_SCREEN_W - 4 - cw), UI_TOPBAR_BASE_S };
+    gfx_print(cp, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_3, "%s", cnt);
 
     if (n == 0) {
         ui_state->pager_scroll = 0;
-        gfx_print(layout.line2_pos, layout.menu_font, TEXT_ALIGN_CENTER,
-                  color_white, "Waiting for pages");
-        gfx_print(layout.line3_pos, layout.menu_font, TEXT_ALIGN_CENTER,
-                  mdMuted, "AF %u%% pk %u%%", rms, peak);
+        point_t cpos = { UI_MARGIN, (int16_t)(UI_CONTENT_Y + 10) };
+        uint16_t cardW = (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN);
+        uint16_t cardH = 82;
+        _ui_drawCard(cpos, cardW, cardH);
+
+        point_t bp = { (int16_t)((UI_SCREEN_W
+                                  - _ui_pillWidth(FONT_SIZE_6PT, "LISTENING"))
+                                 / 2),
+                       (int16_t)(cpos.y + 10) };
+        _ui_drawBadge(bp, "LISTENING", UI_BADGE_ACCENT);
+
+        point_t sub = { 0, (int16_t)(cpos.y + 38) };
+        gfx_print(sub, FONT_SIZE_8PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_2,
+                  "Waiting for pages");
+
+        point_t af = { (int16_t)(cpos.x + 10), (int16_t)(cpos.y + 57) };
+        gfx_print(af, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_3, "AF");
+        point_t m1 = { (int16_t)(cpos.x + 26), (int16_t)(cpos.y + 52) };
+        _ui_drawMeter(m1, (uint16_t)(cardW - 36), 5, rms, 100, UI_COLOR_ACCENT,
+                      3);
+
+        point_t pk = { (int16_t)(cpos.x + 10), (int16_t)(cpos.y + 70) };
+        gfx_print(pk, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_3, "PK");
+        point_t m2 = { (int16_t)(cpos.x + 26), (int16_t)(cpos.y + 65) };
+        _ui_drawMeter(m2, (uint16_t)(cardW - 36), 5, peak, 100,
+                      _ui_levelColor(peak, 75, 25), 3);
         return;
     }
 
     int16_t total = 0;
     for (uint8_t i = 0; i < n && pager_logGet(i, &e); i++)
-        total += _ui_pagerLines(&e, x, lineH);
-    int16_t maxScroll = (total > rows) ? total - rows : 0;
+        total += _ui_pagerLines(&e, x, maxX, lineH);
+    int16_t maxScroll = (total > rows) ? (int16_t)(total - rows) : 0;
     if (ui_state->pager_scroll > maxScroll)
-        ui_state->pager_scroll = maxScroll;
+        ui_state->pager_scroll = (uint16_t)maxScroll;
 
     int16_t line = -(int16_t)ui_state->pager_scroll;
     for (uint8_t i = 0; i < n && line < rows && pager_logGet(i, &e); i++) {
-        int16_t lines = _ui_pagerLines(&e, x, lineH);
+        int16_t lines = _ui_pagerLines(&e, x, maxX, lineH);
         if (line + lines > 0) {
-            point_t pos = { x, (uint16_t)(top + fontH + line * lineH) };
+            point_t pos = { (int16_t)x,
+                            (int16_t)(top + fontH + line * lineH) };
             _ui_mdAge(age, sizeof(age), (uint32_t)getTick() - e.tick);
             char meta[40];
             snprintf(meta, sizeof(meta), "%s %lu %c%u %u", age,
                      (unsigned long)e.msg.address,
                      (e.msg.type < 4) ? types[e.msg.type] : '?',
                      (unsigned)e.msg.func, (unsigned)e.msg.baud);
-            gfx_printBufferClipped(pos, font, TEXT_ALIGN_LEFT, mdGroup, meta,
-                                   CONFIG_SCREEN_WIDTH, top,
-                                   CONFIG_SCREEN_HEIGHT - 1);
+            gfx_printBufferClipped(pos, font, TEXT_ALIGN_LEFT, UI_COLOR_ACCENT,
+                                   meta, maxX, top, UI_SCREEN_H - 1);
             pos.y += lineH;
-            gfx_printBufferClipped(pos, font, TEXT_ALIGN_LEFT, color_white,
-                                   e.msg.text, CONFIG_SCREEN_WIDTH, top,
-                                   CONFIG_SCREEN_HEIGHT - 1);
+            gfx_printBufferClipped(pos, font, TEXT_ALIGN_LEFT, UI_COLOR_TEXT,
+                                   e.msg.text, maxX, top, UI_SCREEN_H - 1);
         }
         line += lines;
     }
+    if (maxScroll > 0)
+        _ui_drawScrollbar(ui_state->pager_scroll, (uint16_t)rows,
+                          (uint16_t)total, UI_SCREEN_H);
 }
 #endif /* CONFIG_PAGER */

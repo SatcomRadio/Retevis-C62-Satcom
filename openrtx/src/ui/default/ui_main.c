@@ -56,20 +56,20 @@ static uint16_t topFreeLeft, topFreeRight = CONFIG_SCREEN_WIDTH;
 /* After a move to another cell, its location is highlighted this long */
 #define TETRA_CELL_SHOW_MS 5000
 
-/* Colours of the TETRA screens */
-static const color_t tetraGroup = { 90, 200, 255, 255 };   /* Sky blue */
-static const color_t tetraPlace = { 110, 220, 110, 255 };  /* Green */
-static const color_t tetraStation = { 255, 255, 255, 255 }; /* White */
-static const color_t tetraVoice = { 60, 255, 120, 255 };   /* Bright green */
-static const color_t tetraTalk = { 255, 191, 0, 255 };     /* Amber */
-static const color_t tetraMuted = { 150, 150, 150, 255 };  /* Grey */
-static const color_t tetraWarn = { 255, 150, 30, 255 };    /* Orange */
-static const color_t tetraText = { 255, 230, 140, 255 };   /* Light yellow */
+/* Colours of the TETRA screens, from the design system (ui_default.h) */
+static const color_t tetraGroup = UI_INIT_ACCENT;   /* Talkgroups */
+static const color_t tetraPlace = UI_INIT_RX;       /* Cells */
+static const color_t tetraStation = UI_INIT_TEXT;   /* Stations */
+static const color_t tetraVoice = UI_INIT_RX;       /* Speech heard */
+static const color_t tetraTalk = UI_INIT_RX;        /* Talk timer */
+static const color_t tetraMuted = UI_INIT_TEXT_2;   /* Secondary */
+static const color_t tetraWarn = UI_INIT_WARN;      /* Attention */
+static const color_t tetraText = UI_INIT_TEXT;      /* SDS text */
 
 /* The meter: a traffic light */
-static const color_t tetraGood = { 60, 230, 90, 255 };
-static const color_t tetraFair = { 250, 200, 40, 255 };
-static const color_t tetraPoor = { 240, 60, 50, 255 };
+static const color_t tetraGood = UI_INIT_RX;
+static const color_t tetraFair = UI_INIT_WARN;
+static const color_t tetraPoor = UI_INIT_TX;
 
 /**
  * Traffic light colour of a reading: green from good, yellow from fair,
@@ -257,35 +257,6 @@ static void _ui_tetraFit(char *out, size_t len, fontSize_t font,
         while (n > 0 && name[n - 1] == ' ')
             n--;
     }
-}
-
-/**
- * Print "prefix name" in the top bar, in a small font: centred on the
- * screen, or as near the centre as the parts of the bar leave room for.
- * Short of room the prefix goes ("TG ", "Hold ": the colour tells),
- * then the name is shortened.
- */
-static void _ui_tetraTopText(const char *prefix, const char *name,
-                             color_t color)
-{
-    uint16_t room = (topFreeRight > topFreeLeft + 4)
-                  ? topFreeRight - topFreeLeft - 4 : 0;
-    point_t pos = { 0, layout.top_pos.y - 2 };
-    char text[40];
-
-    _ui_tetraFit(text, sizeof(text), FONT_SIZE_6PT, room, prefix, name, "");
-    if (strlen(text) < strlen(prefix) + strlen(name))
-        _ui_tetraFit(text, sizeof(text), FONT_SIZE_6PT, room, "", name, "");
-    uint16_t w = gfx_getTextWidth(FONT_SIZE_6PT, text);
-    /* Centred on the screen, moved only as far as the battery or the
-     * lock needs */
-    int x = ((int)CONFIG_SCREEN_WIDTH - w) / 2;
-    if (x + w > (int)topFreeRight - 5)
-        x = (int)topFreeRight - 5 - w;
-    if (x < (int)topFreeLeft + 2)
-        x = (int)topFreeLeft + 2;
-    pos.x = (uint16_t)x;
-    gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, color, "%s", text);
 }
 
 /**
@@ -489,7 +460,7 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
 
 #if CONFIG_SCREEN_HEIGHT > 127
     big.y -= 6;
-    small.y -= 3;
+    small.y = 88;
 #endif
 
     snprintf(freqStr, sizeof(freqStr), "%lu.%05lu",
@@ -576,9 +547,8 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
         return;
     }
 
-    gfx_print(small, layout.line4_font, TEXT_ALIGN_CENTER, tetraMuted,
-              "%s", text);
-
+    // Encrypted cell: a badge on the right, the line kept clear of it
+    uint16_t right = CONFIG_SCREEN_WIDTH - UI_MARGIN;
     if (ts->airEncryption) {
         static uint32_t lastEncFreq;
         static uint16_t lastEncLa;
@@ -587,9 +557,20 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
             lastEncLa = ts->la;
             ui_toast("Cell encrypted (no audio)", 3000, UI_TOAST_WARN);
         }
-        gfx_print(small, layout.line4_font, TEXT_ALIGN_RIGHT, tetraWarn,
-                  "ENC");
+        right = _ui_drawBadgeRight(CONFIG_SCREEN_WIDTH - UI_MARGIN,
+                                   (int16_t)(small.y - UI_PILL_H + 2), "ENC",
+                                   UI_BADGE_WARN) - UI_GAP;
     }
+
+    uint16_t tw = _ui_tetraTextWidth(layout.line4_font, text);
+    int x = ((int)CONFIG_SCREEN_WIDTH - (int)tw) / 2;
+    if (x + (int)tw > (int)right)
+        x = (int)right - (int)tw;
+    if (x < UI_MARGIN)
+        x = UI_MARGIN;
+    small.x = (int16_t)x;
+    gfx_print(small, layout.line4_font, TEXT_ALIGN_LEFT, tetraMuted, "%s",
+              text);
 }
 
 /**
@@ -611,10 +592,10 @@ static void _ui_drawTetraInfo(bool memory)
         point_t l1 = layout.line1_pos, l2 = layout.line2_pos;
         point_t l3 = layout.line3_pos, l4 = layout.line4_pos;
 #if CONFIG_SCREEN_HEIGHT > 127
-        l1.y += 3;
-        l2.y += 1;
-        l3.y -= 1;
-        l4.y -= 3;
+        l1.y = 35;
+        l2.y = 53;
+        l3.y = 70;
+        l4.y = 88;
 #endif
         char text[32];
 
@@ -632,10 +613,10 @@ static void _ui_drawTetraInfo(bool memory)
 
         // Talking party
         gfx_drawSymbol(l2, layout.line2_symbol_size, TEXT_ALIGN_LEFT,
-                       _ui_tetraColor(color_white), SYMBOL_CALL_MADE);
+                       _ui_tetraColor(tetraMuted), SYMBOL_CALL_MADE);
         if (_ui_tetraSsiText(text, sizeof(text), "", ts.talker))
             gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER,
-                      _ui_tetraColor(color_white), "%s", text);
+                      _ui_tetraColor(tetraStation), "%s", text);
         else
             gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER,
                       _ui_tetraColor(tetraMuted), "unknown");
@@ -717,7 +698,7 @@ static void _ui_drawTetraLine1(ui_state_t *ui_state)
         uint16_t wl = _ui_tetraTextWidth(layout.line1_font, label)
                     + _ui_tetraTextWidth(layout.line1_font, " ");
         point_t pos = layout.line1_pos;
-        gfx_print(pos, layout.line1_font, TEXT_ALIGN_LEFT, color_white, "%s",
+        gfx_print(pos, layout.line1_font, TEXT_ALIGN_LEFT, tetraStation, "%s",
                   label);
 
         // The text scrolls in yellow in the rest of the line: as many
@@ -1288,9 +1269,17 @@ static void _ui_callWhen(char *buf, size_t len, const struct uiCall *c,
  */
 void _ui_drawTetraRecent(ui_state_t *ui_state)
 {
-    static const color_t green = { 60, 255, 120, 255 };
-    static const color_t alarm = { 240, 60, 50, 255 };
-    const uint16_t rowH = layout.menu_h + 9;
+#if CONFIG_SCREEN_HEIGHT > 127
+    const uint16_t rowH = 24;
+    const uint16_t line1Off = 11;
+    const uint16_t line2Off = 21;
+    const fontSize_t subFont = FONT_SIZE_6PT;
+#else
+    const uint16_t rowH = (uint16_t)(layout.menu_h + 7);
+    const uint16_t line1Off = 8;
+    const uint16_t line2Off = 15;
+    const fontSize_t subFont = FONT_SIZE_5PT;
+#endif
     uint16_t count = _ui_callList(callList, UI_CALLS_MAX);
     uint32_t playSeq = 0;
     uint16_t played = 0, length = 0;
@@ -1299,119 +1288,148 @@ void _ui_drawTetraRecent(ui_state_t *ui_state)
     playing = tetraCallRec_playing(&playSeq, &played, &length);
 #endif
 
-    gfx_clearScreen();
-    if (playing) {
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, green,
-                  "Playing %u:%02u/%u:%02u", played / 60, played % 60,
-                  length / 60, length % 60);
-    } else if (callsMode == OPMODE_NONE) {
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "Calls");
+    if (callsMode == OPMODE_NONE) {
+        _ui_drawHeader("Calls", 0, 0);
         gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                  color_white, "No mode is saving");
+                  UI_COLOR_TEXT, "No mode is saving");
         gfx_print(layout.line3_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                  color_white, "any calls");
+                  UI_COLOR_TEXT, "any calls");
         point_t hint = layout.line4_pos;
-        gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, tetraMuted,
+        gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_3,
                   "Turn on Save calls in");
         hint.y += 12;
-        gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, tetraMuted,
+        gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_3,
                   "a mode's settings");
         return;
-    } else {
-        /* The mode's calls; at the sides, the modes' that * and # go to,
-         * if there are others */
-        char title[16];
-        snprintf(title, sizeof(title), "%s calls", _ui_callModeName(callsMode));
-#ifdef UI_CALL_HISTORY
-        if (_ui_historyNeighbour(callsMode, 1) != callsMode) {
-        char left[8], right[8];
-        snprintf(left, sizeof(left), "*%s",
-                 _ui_callModeName(_ui_historyNeighbour(callsMode, -1)));
-        snprintf(right, sizeof(right), "%s#",
-                 _ui_callModeName(_ui_historyNeighbour(callsMode, 1)));
-        point_t side = { layout.horizontal_pad, layout.top_pos.y };
-        gfx_print(side, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, tetraMuted, "%s",
-                  left);
-        gfx_print(side, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT, tetraMuted, "%s",
-                  right);
-        uint16_t sideW = _ui_tetraTextWidth(FONT_SIZE_6PT, left);
-        uint16_t rightW = _ui_tetraTextWidth(FONT_SIZE_6PT, right);
-        if (rightW > sideW)
-            sideW = rightW;
-        uint16_t roomT = CONFIG_SCREEN_WIDTH
-                       - 2 * (layout.horizontal_pad + sideW + 3);
-        if (_ui_tetraTextWidth(layout.top_font, title) > roomT)
-            snprintf(title, sizeof(title), "%s", _ui_callModeName(callsMode));
-        }
-#endif
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "%s", title);
     }
+
+    if (count > 0 && ui_state->menu_selected >= count)
+        ui_state->menu_selected = (uint8_t)(count - 1);
+    uint16_t sel = ui_state->menu_selected;
+
+    if (playing) {
+        char ptitle[24];
+        snprintf(ptitle, sizeof(ptitle), "Playing %u:%02u/%u:%02u",
+                 played / 60, played % 60, length / 60, length % 60);
+        gfx_clearScreen();
+        _ui_drawTopBar();
+        point_t tp = { UI_MARGIN, UI_TOPBAR_BASE };
+        gfx_print(tp, layout.top_font, TEXT_ALIGN_LEFT, UI_COLOR_RX, "%s",
+                  ptitle);
+        if (count > 1) {
+            char cnt[12];
+            snprintf(cnt, sizeof(cnt), "%u/%u", (unsigned)(sel + 1),
+                     (unsigned)count);
+            point_t cp = { UI_MARGIN, UI_TOPBAR_BASE_S };
+            gfx_print(cp, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT, UI_COLOR_TEXT_3,
+                      "%s", cnt);
+        }
+    } else {
+        char title[20];
+        snprintf(title, sizeof(title), "%s calls", _ui_callModeName(callsMode));
+        _ui_drawHeader(title, sel, count);
+    }
+
+    bool hasHint = false;
+    char hintLeft[12] = "";
+    char hintRight[12] = "";
+#ifdef UI_CALL_HISTORY
+    if (_ui_historyNeighbour(callsMode, 1) != callsMode) {
+        hasHint = true;
+        snprintf(hintLeft, sizeof(hintLeft), "*%s",
+                 _ui_callModeName(_ui_historyNeighbour(callsMode, -1)));
+        snprintf(hintRight, sizeof(hintRight), "%s#",
+                 _ui_callModeName(_ui_historyNeighbour(callsMode, 1)));
+    }
+#endif
 
     if (count == 0) {
         gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                  color_white, "None yet");
+                  UI_COLOR_TEXT_2, "None yet");
 #ifdef CONFIG_TETRA_CALLREC
         if (callsMode == OPMODE_TETRA && !last_state.settings.tetraSaveCalls) {
             gfx_print(layout.line3_pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER,
-                      tetraMuted, "to keep calls, turn on");
+                      UI_COLOR_TEXT_3, "To keep calls, turn on");
             gfx_print(layout.line4_pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER,
-                      tetraMuted, "Settings > TETRA > Save calls");
+                      UI_COLOR_TEXT_3, "Settings > TETRA > Save");
         }
 #endif
+        if (hasHint)
+            _ui_drawHintBar(hintLeft, NULL, hintRight);
         return;
     }
 
-    uint16_t rows = (CONFIG_SCREEN_HEIGHT - layout.line1_pos.y + layout.menu_h)
-                  / rowH;
+    int16_t bottom = hasHint ? UI_HINTBAR_Y : UI_SCREEN_H;
+    uint16_t rows = (uint16_t)((bottom - UI_LIST_Y) / rowH);
     if (rows == 0)
         rows = 1;
-    if (ui_state->menu_selected >= count)
-        ui_state->menu_selected = count - 1;
-    uint16_t sel = ui_state->menu_selected;
+    bool hasScroll = count > rows;
     uint16_t first = _ui_listFirst(sel, rows, count);
-    point_t pos = layout.line1_pos;
+    int16_t top = UI_LIST_Y;
+    uint16_t rightPad = (uint16_t)(UI_MARGIN + (hasScroll ? UI_SCROLLBAR_W : 0));
     long long now = getTick();
 
     for (uint16_t n = first; n < count && n < first + rows; n++) {
         const struct uiCall *c = &callList[n];
-        bool selected = n == sel;
+        bool selected = (n == sel);
         bool on = playing && c->saved && c->seq == playSeq;
         bool isAlarm = c->mode == OPMODE_TETRA
                     && (tetraIds_isAlarm(c->dst) || tetraIds_isAlarm(c->src));
-        color_t ink = selected ? color_black :
-                      on       ? green :
-                      isAlarm  ? alarm :
-                                 color_white;
-        color_t small = selected ? color_black : tetraMuted;
+        color_t rowInk = _ui_drawListRowH(top, rowH, selected, false,
+                                          hasScroll);
+#ifdef CONFIG_PIX_FMT_RGB565
+        color_t ink = on      ? UI_COLOR_RX
+                    : isAlarm ? UI_COLOR_TX
+                              : rowInk;
+        color_t small = selected ? UI_COLOR_TEXT_2 : UI_COLOR_TEXT_3;
+#else
+        color_t ink = rowInk;
+        color_t small = rowInk;
+#endif
         char name[24], when[24], who[24], len[12], fitted[32];
-
-        if (selected) {
-            point_t bar = { 0, (uint16_t)(pos.y - layout.menu_h + 3) };
-            gfx_drawRect(bar, CONFIG_SCREEN_WIDTH, rowH, color_white, true);
-        }
+        int16_t y1 = (int16_t)(top + line1Off);
+        int16_t y2 = (int16_t)(top + line2Off);
 
         // A recorded call: its length on the right, green while it plays
-        uint16_t room = CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad;
+        uint16_t room = (uint16_t)(CONFIG_SCREEN_WIDTH - UI_MARGIN - rightPad);
         if (c->saved) {
-            uint32_t sec = (uint32_t)((uint64_t)c->frames * callStore_slotUs(c->mode) / 1000000);
+            uint32_t sec = (uint32_t)((uint64_t)c->frames
+                                      * callStore_slotUs(c->mode) / 1000000);
             snprintf(len, sizeof(len), "%lu:%02lu", (unsigned long)(sec / 60),
                      (unsigned long)(sec % 60));
-            point_t right = { layout.horizontal_pad, pos.y };
-            gfx_print(right, layout.menu_font, TEXT_ALIGN_RIGHT,
-                      selected ? color_black : (on ? green : tetraVoice),
-                      "%s", len);
-            room -= 6 + _ui_tetraTextWidth(layout.menu_font, len);
+            uint16_t lw = _ui_tetraTextWidth(FONT_SIZE_6PT, len);
+            point_t rp = { (int16_t)(CONFIG_SCREEN_WIDTH - rightPad - lw), y1 };
+#ifdef CONFIG_PIX_FMT_RGB565
+            color_t durCol = on ? UI_COLOR_RX : UI_COLOR_ACCENT;
+#else
+            color_t durCol = rowInk;
+#endif
+            gfx_print(rp, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, durCol, "%s", len);
+            if (room > lw + UI_GAP)
+                room -= (uint16_t)(lw + UI_GAP);
+            else
+                room = 0;
         }
 
-        point_t left = { layout.horizontal_pad, pos.y };
+        point_t left = { UI_MARGIN, y1 };
         if (c->encrypted) {
+#if CONFIG_SCREEN_HEIGHT > 127
+            point_t lp = { left.x, (int16_t)(top + 3) };
+            gfx_drawLockIcon(lp,
+#ifdef CONFIG_PIX_FMT_RGB565
+                             UI_COLOR_WARN
+#else
+                             rowInk
+#endif
+                             );
+            uint16_t lock = 7 + 3;
+#else
             gfx_drawSymbol(left, layout.line1_symbol_size, TEXT_ALIGN_LEFT,
-                           selected ? color_black : tetraWarn, SYMBOL_LOCK);
+                           rowInk, SYMBOL_LOCK);
             uint16_t lock = gfx_getFontHeight(layout.menu_font) + 2;
+#endif
             left.x += lock;
-            room -= lock;
+            room = (room > lock) ? (uint16_t)(room - lock) : 0;
         }
         if (c->mode == OPMODE_TETRA) {
             uint32_t ssi = (c->dst != 0) ? c->dst : c->src;
@@ -1419,13 +1437,16 @@ void _ui_drawTetraRecent(ui_state_t *ui_state)
             bool sv = (ssi != 0) && tetraIds_isSaved(ssi);
             if (ign || sv) {
                 const char *tag = ign ? "X " : "S ";
-                color_t tc = selected ? color_black
-                                      : (ign ? tetraPoor : tetraVoice);
+#ifdef CONFIG_PIX_FMT_RGB565
+                color_t tc = ign ? UI_COLOR_TX : UI_COLOR_RX;
+#else
+                color_t tc = rowInk;
+#endif
                 gfx_print(left, layout.menu_font, TEXT_ALIGN_LEFT, tc, "%s",
                           tag);
                 uint16_t tw = _ui_tetraTextWidth(layout.menu_font, tag);
                 left.x += tw;
-                room = (room > tw) ? (room - tw) : 0;
+                room = (room > tw) ? (uint16_t)(room - tw) : 0;
             }
         }
         _ui_callParty(name, sizeof(name), c,
@@ -1443,11 +1464,23 @@ void _ui_drawTetraRecent(ui_state_t *ui_state)
             _ui_callParty(who, sizeof(who), c, false);
         else if (c->encrypted)
             snprintf(who, sizeof(who), "encrypted");
-        point_t sub = { layout.horizontal_pad, (uint16_t)(pos.y + 9) };
-        gfx_print(sub, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, small, "%s  %s", when,
-                  who);
-        pos.y += rowH;
+        char subLine[56];
+        if (who[0] != '\0')
+            snprintf(subLine, sizeof(subLine), "%s  %s", when, who);
+        else
+            snprintf(subLine, sizeof(subLine), "%s", when);
+        _ui_tetraFit(fitted, sizeof(fitted), subFont,
+                     (uint16_t)(CONFIG_SCREEN_WIDTH - UI_MARGIN - rightPad),
+                     "", subLine, "");
+        point_t sub = { UI_MARGIN, y2 };
+        gfx_print(sub, subFont, TEXT_ALIGN_LEFT, small, "%s", fitted);
+        top += (int16_t)rowH;
     }
+
+    if (hasScroll)
+        _ui_drawScrollbar(first, rows, count, bottom);
+    if (hasHint)
+        _ui_drawHintBar(hintLeft, NULL, hintRight);
 }
 
 /**
@@ -1499,15 +1532,14 @@ bool _ui_tetraCallActive(void)
  */
 void _ui_drawTetraRecentDetail(ui_state_t *ui_state)
 {
-    static const color_t green = { 60, 255, 120, 255 };
     struct uiCall c;
     char name[24], text[40], age[24];
     long long now = getTick();
 
-    gfx_clearScreen();
     if (!_ui_callAt(ui_state->menu_selected, &c)) {
+        _ui_drawHeader("Call", 0, 0);
         gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                  color_white, "Gone");
+                  UI_COLOR_TEXT_2, "Gone");
         return;
     }
 
@@ -1515,30 +1547,38 @@ void _ui_drawTetraRecentDetail(ui_state_t *ui_state)
     uint32_t playSeq = 0;
     uint16_t played = 0, length = 0;
     bool playing = false;
+    gfx_clearScreen();
+    _ui_drawTopBar();
+    point_t tp = { UI_MARGIN, UI_TOPBAR_BASE };
 #ifdef CONFIG_TETRA_CALLREC
     playing = tetraCallRec_playing(&playSeq, &played, &length)
            && c.saved && playSeq == c.seq;
     if (!playing && ui_state->saved_delete_armed)
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  tetraWarn, "Hold green: delete");
+        gfx_print(tp, layout.top_font, TEXT_ALIGN_LEFT, UI_COLOR_WARN,
+                  "Hold green: delete");
     else
 #endif
-    if (playing)
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, green,
+    if (playing) {
+        gfx_print(tp, layout.top_font, TEXT_ALIGN_LEFT, UI_COLOR_RX,
                   "Playing %u:%02u/%u:%02u", played / 60, played % 60,
                   length / 60, length % 60);
-    else if (c.mode == OPMODE_FM || c.mode == OPMODE_M17)
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  tetraMuted, "%s call", _ui_callModeName(c.mode));
-    else
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  tetraMuted, "%s", c.dst == 0 ? "Call" : c.group ? "Group call"
-                                                                  : "Radio call");
+    } else {
+        const char *kind = (c.mode == OPMODE_FM || c.mode == OPMODE_M17)
+                         ? "Call"
+                         : (c.dst == 0) ? "Call"
+                         : c.group      ? "Group call"
+                                        : "Radio call";
+        gfx_print(tp, layout.top_font, TEXT_ALIGN_LEFT, UI_COLOR_TEXT, "%s",
+                  kind);
+        _ui_drawBadgeRight(CONFIG_SCREEN_WIDTH - UI_MARGIN,
+                           (int16_t)((UI_TOPBAR_H - UI_PILL_H) / 2),
+                           _ui_callModeName(c.mode), UI_BADGE_ACCENT);
+    }
 
     // Called talkgroup or radio, large
     point_t l1 = layout.line1_pos;
 #if CONFIG_SCREEN_HEIGHT > 127
-    l1.y += 3;
+    l1.y = 37;
 #endif
     point_t sym = l1;
     sym.y -= (gfx_getFontHeight(FONT_SIZE_12PT)
@@ -1554,96 +1594,104 @@ void _ui_drawTetraRecentDetail(ui_state_t *ui_state)
     // Who talked
     point_t l2 = layout.line2_pos;
 #if CONFIG_SCREEN_HEIGHT > 127
-    l2.y += 1;
+    l2.y = 57;
 #endif
     if (c.mode == OPMODE_FM) {
         /* FM: no one named; the frequency, under a channel's name */
         if (c.dst != 0 && (text[0] < '0' || text[0] > '9'))
-            gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, color_white,
+            gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT,
                       "%lu.%05lu MHz", (unsigned long)(c.dst / 1000000),
                       (unsigned long)(c.dst % 1000000 / 10));
     } else if (c.src != 0 || (c.mode == OPMODE_M17 && c.srcHi != 0)) {
         gfx_drawSymbol(l2, layout.line2_symbol_size, TEXT_ALIGN_LEFT,
-                       color_white, SYMBOL_CALL_MADE);
+                       UI_COLOR_TEXT_2, SYMBOL_CALL_MADE);
         _ui_callParty(name, sizeof(name), &c, false);
-        gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, color_white,
+        gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT,
                   "%s", name);
     } else {
         gfx_drawSymbol(l2, layout.line2_symbol_size, TEXT_ALIGN_LEFT,
-                       color_white, SYMBOL_CALL_MADE);
+                       UI_COLOR_TEXT_3, SYMBOL_CALL_MADE);
         gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, tetraMuted,
                   "unknown");
     }
 
     // How often and when; then saved, or when first heard
+    point_t l3 = layout.line3_pos;
+    point_t l4 = layout.line4_pos;
+#if CONFIG_SCREEN_HEIGHT > 127
+    l3.y = 77;
+    l4.y = 95;
+#endif
     _ui_callWhen(age, sizeof(age), &c, now);
     if (c.heard != 0)
-        gfx_print(layout.line3_pos, layout.line3_font, TEXT_ALIGN_CENTER,
-                  tetraVoice, "Heard %ux, %s", c.heard, age);
+        gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER, tetraVoice,
+                  "Heard %ux, %s", c.heard, age);
     else if (c.recent >= 0)
-        gfx_print(layout.line3_pos, layout.line3_font, TEXT_ALIGN_CENTER,
+        gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER,
                   c.encrypted ? tetraWarn : tetraMuted, "%s, %s",
                   c.encrypted ? "Encrypted" : "No voice", age);
     else
-        gfx_print(layout.line3_pos, layout.line3_font, TEXT_ALIGN_CENTER,
-                  tetraMuted, "%s", age);
+        gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER, tetraMuted, "%s",
+                  age);
 
     if (c.saved) {
-        uint32_t sec = (uint32_t)((uint64_t)c.frames * callStore_slotUs(c.mode) / 1000000);
-        gfx_print(layout.line4_pos, layout.line4_font, TEXT_ALIGN_CENTER,
-                  green, "Saved, %lu:%02lu", (unsigned long)(sec / 60),
+        uint32_t sec = (uint32_t)((uint64_t)c.frames
+                                  * callStore_slotUs(c.mode) / 1000000);
+        gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, UI_COLOR_RX,
+                  "Saved, %lu:%02lu", (unsigned long)(sec / 60),
                   (unsigned long)(sec % 60));
     } else if (c.first != 0) {
         _ui_tetraAge(age, sizeof(age), now - c.first);
-        gfx_print(layout.line4_pos, layout.line4_font, TEXT_ALIGN_CENTER,
-                  tetraMuted, "First %s ago", age);
+        gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, tetraMuted,
+                  "First %s ago", age);
     }
 
     // What the keys do here
-    point_t hint = { 0, CONFIG_SCREEN_HEIGHT - 3 };
     const char *keys;
     if (c.mode == OPMODE_DMR || c.mode == OPMODE_NXDN)
         keys = c.saved
              ? (playing ? "OK:stop  #:TX TG" : "OK:play  #:TX TG")
-             : "OK/#:TX TG   ESC:back";
+             : "OK/#:TX TG  ESC:back";
     else if (c.mode != OPMODE_TETRA)
-        keys = playing ? "green: stop   red: back" : "green: play   red: back";
+        keys = playing ? "OK:stop   ESC:back" : "OK:play   ESC:back";
     else if (c.saved)
         keys = playing ? "OK:stop *:ign #:save" : "OK:play *:ign #:save";
     else
         keys = "OK:hold *:ign #:save";
-    gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, tetraText, "%s", keys);
+    _ui_drawHintBar(NULL, keys, NULL);
 }
 
 /**
- * One labelled bar of the TETRA meter: the label on the left, then a track
- * filled to value / max.
+ * One labelled row of the TETRA meter on an alarm screen (white on dark red)
+ * or a small display: label left, segmented bar right.
  */
-static void _ui_drawTetraBar(point_t pos, uint16_t width, uint16_t height,
-                             uint16_t labelWidth, const char *label,
-                             unsigned value, unsigned max, color_t color)
+static void _ui_drawTetraAlarmRow(int16_t top, const char *label,
+                                  uint16_t value, uint16_t max)
 {
-    static const color_t track = { 45, 45, 45, 255 };
-    static const color_t alarmTrack = { 120, 0, 0, 255 };
-    point_t text = { pos.x, (uint16_t)(pos.y + height) };
-    point_t bar = { (uint16_t)(pos.x + labelWidth), pos.y };
-    uint16_t barWidth = width - labelWidth;
+    static const color_t alarmTrack = { 110, 20, 20, 255 };
+    const int16_t meterX = 24;
+    uint16_t width = (uint16_t)(UI_SCREEN_W - UI_MARGIN - meterX);
+    point_t lp = { UI_MARGIN, (int16_t)(top + 7) };
+    point_t mp = { meterX, (int16_t)(top + 2) };
 
-    gfx_print(text, FONT_SIZE_5PT, TEXT_ALIGN_LEFT,
-              _ui_tetraColor(tetraMuted), "%s", label);
-    gfx_drawRect(bar, barWidth, height, tetraAlarmScreen ? alarmTrack : track,
-                 true);
-    if (value > max)
-        value = max;
-    if (value != 0)
-        gfx_drawRect(bar, (uint16_t)(barWidth * value / max), height,
-                     _ui_tetraColor(color), true);
+    gfx_printBuffer(lp, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, color_white, label);
+    gfx_drawRoundRect(mp, width, 5, 1, alarmTrack, true);
+    if (max == 0 || value == 0)
+        return;
+    uint16_t fw = (value >= max) ? width
+                : (uint16_t)(((uint32_t)width * value + max / 2) / max);
+    if (fw == 0)
+        fw = 1;
+    for (uint16_t x = 0; x < fw; x += 4) {
+        uint16_t sw = (uint16_t)((fw - x < 3) ? fw - x : 3);
+        point_t s = { (int16_t)(mp.x + x), mp.y };
+        gfx_drawRect(s, sw, 5, color_white, true);
+    }
 }
 
 /**
- * The TETRA meter: speaker volume, signal strength and decoding quality,
- * each on a labelled bar. Signal and decoding are a traffic light: green
- * when good, yellow when fair, red when poor.
+ * The TETRA meter: speaker volume (when readable), signal strength and
+ * decoding quality, matching the mode meters of ui_modes.c.
  */
 static void _ui_drawTetraMeter(point_t pos, uint16_t width, uint16_t height,
                                rssi_t rssi, uint8_t volume)
@@ -1656,29 +1704,58 @@ static void _ui_drawTetraMeter(point_t pos, uint16_t width, uint16_t height,
     unsigned quality = 0;
     if (ts.sync && ts.phaseErr < 45)
         quality = (ts.phaseErr <= 10) ? 255
-                                       : (45 - ts.phaseErr) * 255 / 35;
+                                      : (45 - ts.phaseErr) * 255 / 35;
     unsigned slevel = rssiToSlevel(rssi);
 
-    // A thin volume bar, then the two readings, evenly spaced
-    const uint16_t gap = 3;
-    uint16_t label = gfx_getTextWidth(FONT_SIZE_5PT, "VOL") + 4;
+#if CONFIG_SCREEN_HEIGHT > 127
+    (void)pos;
+    (void)width;
+    (void)height;
+    int16_t row2 = (int16_t)(UI_SCREEN_H - 12);
+    int16_t row1 = (int16_t)(row2 - 10);
 #ifdef CONFIG_VOLUME_NOT_READ
-    // The knob sets the volume in hardware: nothing to show
     (void)volume;
-    uint16_t bar = (height - gap) / 2;
+    if (!tetraAlarmScreen)
+        _ui_drawDivider((int16_t)(row1 - 3), UI_MARGIN,
+                        (int16_t)(UI_SCREEN_W - UI_MARGIN - 1));
 #else
-    uint16_t vol = height / 8;
-    uint16_t bar = (height - vol - 2 * gap) / 2;
-
-    _ui_drawTetraBar(pos, width, vol, label, "VOL", volume, 255,
-                     tetraMuted);
-    pos.y += vol + gap;
+    int16_t row0 = (int16_t)(row1 - 10);
+    if (tetraAlarmScreen) {
+        _ui_drawTetraAlarmRow(row0, "VOL", volume, 255);
+    } else {
+        _ui_drawDivider((int16_t)(row0 - 3), UI_MARGIN,
+                        (int16_t)(UI_SCREEN_W - UI_MARGIN - 1));
+        _ui_drawLabeledMeter(row0, "VOL", volume, 255, UI_COLOR_TEXT_3);
+    }
 #endif
-    _ui_drawTetraBar(pos, width, bar, label, "SIG", slevel, 11,
-                     _ui_tetraTraffic(slevel, 7, 4));
-    pos.y += bar + gap;
-    _ui_drawTetraBar(pos, width, bar, label, "DEC", quality, 255,
-                     _ui_tetraTraffic(quality, 170, 90));
+    if (tetraAlarmScreen) {
+        _ui_drawTetraAlarmRow(row1, "SIG", (uint16_t)slevel, 11);
+        _ui_drawTetraAlarmRow(row2, "DEC", (uint16_t)quality, 255);
+    } else {
+        _ui_drawLabeledMeter(row1, "SIG", (uint16_t)slevel, 11,
+                             _ui_tetraTraffic(slevel, 7, 4));
+        _ui_drawLabeledMeter(row2, "DEC", (uint16_t)quality, 255,
+                             _ui_tetraTraffic(quality, 170, 90));
+    }
+#else
+    (void)volume;
+    const uint16_t gap = 2;
+    uint16_t labelW = (uint16_t)(gfx_getTextWidth(FONT_SIZE_5PT, "SIG") + 3);
+    uint16_t barH = (height > gap) ? (uint16_t)((height - gap) / 2) : 2;
+    uint16_t barW = (width > labelW) ? (uint16_t)(width - labelW) : 4;
+    point_t lp = { pos.x, (int16_t)(pos.y + barH) };
+    point_t bp = { (int16_t)(pos.x + labelW), pos.y };
+    gfx_printBuffer(lp, FONT_SIZE_5PT, TEXT_ALIGN_LEFT,
+                    _ui_tetraColor(UI_COLOR_TEXT_3), "SIG");
+    _ui_drawMeter(bp, barW, barH, (uint16_t)slevel, 11,
+                  _ui_tetraColor(_ui_tetraTraffic(slevel, 7, 4)), 3);
+    bp.y += (int16_t)(barH + gap);
+    lp.y = (int16_t)(bp.y + barH);
+    gfx_printBuffer(lp, FONT_SIZE_5PT, TEXT_ALIGN_LEFT,
+                    _ui_tetraColor(UI_COLOR_TEXT_3), "DEC");
+    _ui_drawMeter(bp, barW, barH, (uint16_t)quality, 255,
+                  _ui_tetraColor(_ui_tetraTraffic(quality, 170, 90)), 3);
+#endif
 }
 
 /**
@@ -1686,7 +1763,7 @@ static void _ui_drawTetraMeter(point_t pos, uint16_t width, uint16_t height,
  */
 static void _ui_drawTetraAlarm(void)
 {
-    static const color_t alarmRed = { 170, 0, 0, 255 };
+    static const color_t alarmRed = { 160, 24, 24, 255 };
     struct tetraStatus ts;
 
     tetraAlarmScreen = false;
@@ -1718,185 +1795,278 @@ static bool _ui_callShown(void)
 
 void _ui_drawMainBackground()
 {
-    // Print top bar line of hline_h pixel height
-    gfx_drawHLine(layout.top_h, layout.hline_h, color_grey);
-    // Print bottom bar line of 1 pixel height
-    gfx_drawHLine(CONFIG_SCREEN_HEIGHT - layout.bottom_h - 1, layout.hline_h, color_grey);
+    // The top bar and its hairline (the meters need no frame)
+    _ui_drawTopBar();
 }
 
-#ifdef CONFIG_BATTERY_PERCENT_ICON
-/*
- * The battery icon of the top bar: a wide, low battery with its tip, the
- * charge as a coloured fill and as a number in the middle
- */
-#define BAT_W 32 /* Body, tip excluded */
-#define BAT_H 12
-#define BAT_TIP_W 2
-#define BAT_TIP_H 4
+/* Top of the badges of the top bar: centred in it */
+#define TOP_BADGE_Y ((UI_TOPBAR_H - UI_PILL_H) / 2)
 
-/** @return the x where it starts */
-static uint16_t _ui_drawBatteryPercent(uint16_t right, uint8_t charge)
+uint16_t _ui_mainTopFreeLeft(void)
 {
-    const color_t white = { 255, 255, 255, 255 };
-    const color_t black = { 0, 0, 0, 255 };
-    const color_t green = { 60, 220, 90, 255 };
-    const color_t chgCol = { 60, 230, 180, 255 };
-    const color_t amber = { 250, 190, 30, 255 };
-    const color_t red = { 240, 60, 50, 255 };
-
-    if (charge > 100)
-        charge = 100;
-    color_t fill = last_state.charging ? chgCol
-                 : (charge < 20)       ? red
-                 : (charge < 50)       ? amber
-                                       : green;
-
-    point_t body = { (uint16_t)(right - BAT_TIP_W - BAT_W),
-                     (uint16_t)((layout.top_h - BAT_H) / 2) };
-
-    /* Outline with rounded corners, and the tip */
-    gfx_drawRect(body, BAT_W, BAT_H, white, false);
-    point_t corner = body;
-    gfx_setPixel(corner, black);
-    corner.x = body.x + BAT_W - 1;
-    gfx_setPixel(corner, black);
-    corner.y = body.y + BAT_H - 1;
-    gfx_setPixel(corner, black);
-    corner.x = body.x;
-    gfx_setPixel(corner, black);
-    point_t tip = { (uint16_t)(body.x + BAT_W),
-                    (uint16_t)(body.y + (BAT_H - BAT_TIP_H) / 2) };
-    gfx_drawRect(tip, BAT_TIP_W, BAT_TIP_H, white, true);
-
-    /* The fill, inside a one pixel gap */
-    uint16_t inner = BAT_W - 4;
-    uint16_t w = (uint16_t)((inner * charge + 50) / 100);
-    if (charge > 0 && w == 0)
-        w = 1;
-    point_t f = { (uint16_t)(body.x + 2), (uint16_t)(body.y + 2) };
-    if (w > 0)
-        gfx_drawRect(f, w, BAT_H - 4, fill, true);
-
-    /* The percentage (or CHG while charging) in the middle, white with dark
-     * outline: reads on the fill and on the empty part alike */
-    char text[5];
-    if (last_state.charging)
-        snprintf(text, sizeof(text), "CHG");
-    else
-        snprintf(text, sizeof(text), "%u", charge);
-    uint16_t tw = gfx_getTextWidth(FONT_SIZE_6PT, text);
-    point_t t = { (uint16_t)(body.x + (BAT_W - tw) / 2 + 1),
-                  (uint16_t)(body.y + BAT_H - 3) };
-    static const int8_t around[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 },
-                                         { 0, 1 } };
-    for (int i = 0; i < 4; i++) {
-        point_t o = { (uint16_t)(t.x + around[i][0]),
-                      (uint16_t)(t.y + around[i][1]) };
-        gfx_print(o, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, black, "%s", text);
-    }
-    gfx_print(t, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, white, "%s", text);
-    return body.x;
+    return topFreeLeft;
 }
-#endif
 
-#if CONFIG_SCREEN_HEIGHT > 127
-/*
- * Top bar parts of the 128-line screens: the battery on the right
- */
-static const color_t topLow = { 240, 60, 50, 255 };
+uint16_t _ui_mainTopFreeRight(void)
+{
+    return topFreeRight;
+}
 
 /**
- * The battery: an outline filled to the charge, red when low.
+ * The context badge of the top bar (NAC, DG, zone...), against its right
+ * part: without its prefix if short of room, then shortened with "..".
+ * The free zone shrinks by it.
+ */
+__attribute__((unused))
+static void _ui_topBadge(const char *prefix, const char *name, uint8_t kind)
+{
+#if CONFIG_SCREEN_HEIGHT > 127
+    const fontSize_t font = FONT_SIZE_6PT;
+#else
+    const fontSize_t font = FONT_SIZE_5PT;
+#endif
+    int room = (int)topFreeRight - (int)topFreeLeft;
+    char text[40];
+
+    if (room < 16)
+        return;
+    snprintf(text, sizeof(text), "%s%s", prefix, name);
+    if ((int)_ui_pillWidth(font, text) > room)
+        snprintf(text, sizeof(text), "%s", name);
+    size_t len = strlen(text);
+    while (len > 2 && (int)_ui_pillWidth(font, text) > room) {
+        text[--len] = '\0';
+        text[len - 1] = '.';
+        text[len - 2] = '.';
+    }
+    if ((int)_ui_pillWidth(font, text) > room)
+        return;
+    uint16_t x = _ui_drawBadgeRight((int16_t)topFreeRight, TOP_BADGE_Y, text,
+                                    kind);
+    topFreeRight = (x > UI_GAP) ? (uint16_t)(x - UI_GAP) : 0;
+}
+
+/**
+ * A status badge on the left of the top bar, after the lock and the torch.
+ */
+__attribute__((unused))
+static void _ui_topFlag(const char *text, uint8_t kind)
+{
+#if CONFIG_SCREEN_HEIGHT > 127
+    const fontSize_t font = FONT_SIZE_6PT;
+#else
+    const fontSize_t font = FONT_SIZE_5PT;
+#endif
+    uint16_t w = _ui_pillWidth(font, text);
+    if (topFreeLeft + w > topFreeRight)
+        return;
+    point_t p = { (int16_t)topFreeLeft, TOP_BADGE_Y };
+    _ui_drawBadge(p, text, kind);
+    topFreeLeft += w + UI_GAP;
+}
+
+#if CONFIG_SCREEN_HEIGHT > 127
+/**
+ * The battery: a rounded outline filled to the charge.
  *
  * @return the x where it starts.
  */
 static uint16_t _ui_drawTopBatteryIcon(uint16_t right, uint8_t charge)
 {
-    const uint16_t w = 20, h = 10, tipW = 2, tipH = 4;
-    const color_t chgCol = { 60, 230, 180, 255 };
+    const uint16_t w = 20, h = 10;
+    point_t p = { (int16_t)(right - 2 - w), (int16_t)((UI_TOPBAR_H - h) / 2) };
+
     if (charge > 100)
         charge = 100;
-    point_t body = { (uint16_t)(right - tipW - w),
-                     (uint16_t)((layout.top_h - h) / 2) };
-    color_t fill = last_state.charging ? chgCol
-                 : (charge < 20)       ? topLow
-                                       : color_white;
-
-    gfx_drawRect(body, w, h, color_white, false);
-    point_t tip = { (uint16_t)(body.x + w),
-                    (uint16_t)(body.y + (h - tipH) / 2) };
-    gfx_drawRect(tip, tipW, tipH, color_white, true);
-    uint16_t fw = (uint16_t)(((w - 4) * charge + 50) / 100);
-    if (charge > 0 && fw == 0)
-        fw = 1;
-    point_t f = { (uint16_t)(body.x + 2), (uint16_t)(body.y + 2) };
-    if (fw > 0)
-        gfx_drawRect(f, fw, h - 4, fill, true);
-    return body.x;
+    gfx_drawBatteryIcon(p, w, h, charge, UI_COLOR_TEXT_2,
+                        _ui_batteryColor(charge, last_state.charging));
+    return (uint16_t)p.x;
 }
 
 /**
- * The percentage, right-aligned, in the small font of the talkgroup filter
- * beside it, on the same line. @return the x where it starts
+ * The percentage, right-aligned, in the small font of the badges.
+ *
+ * @return the x where it starts.
  */
 static uint16_t _ui_drawTopPercent(uint16_t right, uint8_t charge)
 {
-    const color_t chgCol = { 60, 230, 180, 255 };
     char text[6];
+
+    if (charge > 100)
+        charge = 100;
     if (last_state.charging)
         snprintf(text, sizeof(text), "CHG");
     else
-        snprintf(text, sizeof(text), "%u%%", (charge > 100) ? 100 : charge);
+        snprintf(text, sizeof(text), "%u%%", charge);
     uint16_t w = gfx_getTextWidth(FONT_SIZE_6PT, text);
-    point_t p = { (uint16_t)(right - w), (uint16_t)(layout.top_pos.y - 2) };
-    color_t col = last_state.charging ? chgCol
-                : (charge < 20)       ? topLow
-                                      : color_white;
+    point_t p = { (int16_t)(right - w), UI_TOPBAR_BASE_S };
+    color_t col = last_state.charging ? UI_COLOR_ACCENT
+                : (charge < 20)       ? UI_COLOR_TX
+                                      : UI_COLOR_TEXT_2;
     gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, col, "%s", text);
-    return p.x;
+    return (uint16_t)p.x;
 }
+
+/**
+ * A wide battery with the charge written in it: a tinted fill to the
+ * charge, the number over it.
+ *
+ * @return the x where it starts.
+ */
+static uint16_t _ui_drawBatteryPercent(uint16_t right, uint8_t charge)
+{
+    const uint16_t h = 12;
+    char text[5];
+
+    if (charge > 100)
+        charge = 100;
+    if (last_state.charging)
+        snprintf(text, sizeof(text), "CHG");
+    else
+        snprintf(text, sizeof(text), "%u", charge);
+    uint16_t tw = gfx_getTextWidth(FONT_SIZE_6PT, text);
+    uint16_t w = (tw + 10 > 26) ? (uint16_t)(tw + 10) : 26;
+    color_t col = _ui_batteryColor(charge, last_state.charging);
+    point_t body = { (int16_t)(right - 2 - w),
+                     (int16_t)((UI_TOPBAR_H - h) / 2) };
+
+    gfx_drawRoundRect(body, w, h, 2, UI_COLOR_TEXT_2, false);
+    point_t tip = { (int16_t)(body.x + w), (int16_t)(body.y + 4) };
+    gfx_drawRect(tip, 2, 4, UI_COLOR_TEXT_2, true);
+
+    /* The fill, inside a one pixel gap */
+    uint16_t inner = (uint16_t)(w - 4);
+    uint16_t fw = (uint16_t)((inner * charge + 50) / 100);
+    if (charge > 0 && fw == 0)
+        fw = 1;
+    if (fw > 0) {
+        point_t f = { (int16_t)(body.x + 2), (int16_t)(body.y + 2) };
+        gfx_drawRoundRect(f, fw, (uint16_t)(h - 4), 1, _ui_tint(col, 120),
+                          true);
+    }
+
+    /* The number in the middle: light ink reads on the tint and on the
+     * empty part alike; red when low */
+    point_t t = { (int16_t)(body.x + (w - tw) / 2 + 1),
+                  (int16_t)(body.y + 9) };
+    color_t ink = (!last_state.charging && charge < 20) ? UI_COLOR_TX
+                                                         : UI_COLOR_TEXT;
+    gfx_print(t, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, ink, "%s", text);
+    return (uint16_t)body.x;
+}
+
+#ifdef CONFIG_TORCH
+/**
+ * The torch: a small lamp sending light upwards, in gold.
+ */
+static void _ui_drawTorchIcon(point_t pos)
+{
+    static const char *const lamp[] = {
+        "#..#..#",
+        ".#.#.#.",
+        ".......",
+        "#######",
+        ".#####.",
+        "..###..",
+        "..#.#..",
+        "..###..",
+        "..###..",
+    };
+    const color_t gold = UI_COLOR_BRAND;
+
+    for (size_t y = 0; y < sizeof(lamp) / sizeof(lamp[0]); y++) {
+        for (size_t x = 0; lamp[y][x] != '\0'; x++) {
+            if (lamp[y][x] != '#')
+                continue;
+            point_t px = { (int16_t)(pos.x + x), (int16_t)(pos.y + y) };
+            gfx_setPixel(px, gold);
+        }
+    }
+}
+#endif
 #endif
 
 void _ui_drawMainTop(ui_state_t * ui_state)
 {
+    _ui_drawTopBar();
+    topFreeLeft = UI_MARGIN;
+    topFreeRight = CONFIG_SCREEN_WIDTH - UI_MARGIN;
+
+    /*
+     * Left: the clock, the keypad lock and the torch
+     */
 #ifdef CONFIG_RTC
-    // Print clock on top bar
-    datetime_t local_time = utcToLocalTime(last_state.time,
-                                           last_state.settings.utc_timezone);
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "%02d:%02d:%02d", local_time.hour,
-              local_time.minute, local_time.second);
+    {
+        datetime_t local_time = utcToLocalTime(last_state.time,
+                                               last_state.settings.utc_timezone);
+        char clock[12];
+        snprintf(clock, sizeof(clock), "%02u:%02u",
+                 (unsigned)local_time.hour % 24u,
+                 (unsigned)local_time.minute % 60u);
+#if CONFIG_SCREEN_HEIGHT > 127
+        point_t p = { (int16_t)topFreeLeft, UI_TOPBAR_BASE };
+        gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT, "%s",
+                  clock);
+        topFreeLeft += gfx_getTextWidth(FONT_SIZE_8PT, clock) + UI_GAP;
+#else
+        point_t p = { (int16_t)topFreeLeft, UI_TOPBAR_BASE_S };
+        gfx_print(p, layout.top_font, TEXT_ALIGN_LEFT, UI_COLOR_TEXT, "%s",
+                  clock);
+        topFreeLeft += gfx_getTextWidth(layout.top_font, clock) + UI_GAP;
 #endif
-    topFreeLeft = layout.horizontal_pad;
-    topFreeRight = CONFIG_SCREEN_WIDTH - layout.horizontal_pad;
+    }
+#endif
 
 #if CONFIG_SCREEN_HEIGHT > 127
-    // Left: keypad lock and torch indicator
     if (ui_state->input_locked == true) {
-        point_t p = { topFreeLeft, layout.top_pos.y };
-        gfx_drawSymbol(p, layout.top_symbol_size, TEXT_ALIGN_LEFT,
-                       color_white, SYMBOL_LOCK);
-        topFreeLeft += 12;
+        point_t p = { (int16_t)topFreeLeft, (int16_t)((UI_TOPBAR_H - 9) / 2) };
+        gfx_drawLockIcon(p, UI_COLOR_TEXT);
+        topFreeLeft += 7 + UI_GAP;
     }
 #ifdef CONFIG_TORCH
     if (ui_state->torch_on) {
-        point_t b = { (uint16_t)(topFreeLeft + 1),
-                      (uint16_t)((layout.top_h - 6) / 2) };
-        gfx_drawRect(b, 6, 6, yellow_fab413, true);
-        point_t c = { (uint16_t)(b.x + 2), (uint16_t)(b.y + 2) };
-        gfx_drawRect(c, 2, 2, color_white, true);
-        topFreeLeft += 10;
+        point_t p = { (int16_t)topFreeLeft, (int16_t)((UI_TOPBAR_H - 9) / 2) };
+        _ui_drawTorchIcon(p);
+        topFreeLeft += 7 + UI_GAP;
     }
 #endif
+#else
+    if (ui_state->input_locked == true) {
+        point_t p = { (int16_t)topFreeLeft, layout.top_pos.y };
+        gfx_drawSymbol(p, layout.top_symbol_size, TEXT_ALIGN_LEFT,
+                       UI_COLOR_TEXT, SYMBOL_LOCK);
+        topFreeLeft += gfx_getFontHeight(layout.top_font) + UI_GAP;
+    }
 #endif
 
-    // Right: the battery, as set, and the signal bars left of it
-    uint16_t right = CONFIG_SCREEN_WIDTH - layout.horizontal_pad;
+#ifndef CONFIG_UI_FM_SCREEN
+    // Dual watch (the FM screen of ui_modes.c shows its own)
+    if ((last_state.channel.mode == OPMODE_FM)
+        && last_state.settings.dwEnabled
+        && (last_state.settings.dwFreq > 0)) {
+        if (ui_state->dw_holding)
+            _ui_topFlag("DW RX", UI_BADGE_RX);
+        else
+            _ui_topFlag("DW", UI_BADGE_WARN);
+    }
+#endif
+
+    /*
+     * Right: the battery, as set
+     */
+    uint16_t right = CONFIG_SCREEN_WIDTH - UI_MARGIN;
 #ifdef CONFIG_BAT_NONE
     // If the radio has no built-in battery, print input voltage
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_RIGHT,
-              color_white,"%u.%uV", last_state.v_bat/1000, (last_state.v_bat % 1000) /100);
-    right -= gfx_getTextWidth(layout.top_font, "00.0V");
+    {
+        char volts[8];
+        snprintf(volts, sizeof(volts), "%u.%uV", last_state.v_bat / 1000,
+                 (last_state.v_bat % 1000) / 100);
+        uint16_t w = gfx_getTextWidth(layout.top_font, volts);
+        point_t p = { (int16_t)(right - w), layout.top_pos.y };
+        gfx_print(p, layout.top_font, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2, "%s",
+                  volts);
+        right = (uint16_t)p.x;
+    }
 #elif CONFIG_SCREEN_HEIGHT > 127
     uint8_t charge = last_state.charge;
     switch (last_state.settings.batteryStyle) {
@@ -1907,76 +2077,56 @@ void _ui_drawMainTop(ui_state_t * ui_state)
             right = _ui_drawTopPercent(right, charge);
             break;
         case BATTERY_PERCENT_IN_ICON:
-#ifdef CONFIG_BATTERY_PERCENT_ICON
             right = _ui_drawBatteryPercent(right, charge);
-#else
-            right = _ui_drawTopBatteryIcon(right, charge);
-#endif
             break;
         default:
-            right = _ui_drawTopPercent(right, charge);
-            right = _ui_drawTopBatteryIcon(right - 3, charge);
+            right = _ui_drawTopBatteryIcon(right, charge);
+            right = _ui_drawTopPercent(right - 3, charge);
             break;
     }
 #else
     // print battery icon on top bar, use 4 px padding
     uint16_t bat_width = CONFIG_SCREEN_WIDTH / 9;
     uint16_t bat_height = layout.top_h - (layout.status_v_pad * 2);
-    point_t bat_pos = {CONFIG_SCREEN_WIDTH - bat_width - layout.horizontal_pad,
-                    layout.status_v_pad};
+    point_t bat_pos = { (int16_t)(right - bat_width), layout.status_v_pad };
     gfx_drawBattery(bat_pos, bat_width, bat_height, last_state.charge);
-    right = bat_pos.x;
+    right = (uint16_t)bat_pos.x;
 #endif
-    // T mode: the talkgroup filter, if the built-in list defines any,
-    // yellow while it holds calls back; or a held talkgroup, named as in
-    // the calls
+    topFreeRight = (right > UI_GAP + 1) ? (uint16_t)(right - UI_GAP - 1) : 0;
+
+    /*
+     * Beside the battery, the context of the mode: its talkgroup filter or
+     * held talkgroup, access code, group, or the zone of the channel
+     */
 #ifdef CONFIG_TETRA
-    const char *tgPrefix = NULL;
-    char tgName[24] = "";
-    color_t tgColor = yellow_fab413;
-    if ((last_state.channel.mode == OPMODE_TETRA) && (tetraIds_held() != 0)) {
-        tgPrefix = "Hold ";
-        _ui_tetraSsiName(tgName, sizeof(tgName), tetraIds_held(),
-                         _ui_tetraIsGroup(tetraIds_held()));
-    } else if ((last_state.channel.mode == OPMODE_TETRA)
-               && (tetraIds_filterCount() > 1)) {
-        size_t filter = tetraIds_selectedFilter();
-        tgPrefix = "TG ";
-        snprintf(tgName, sizeof(tgName), "%s", tetraIds_filterName(filter));
-        if (filter == 0)
-            tgColor = color_white;
+    if (last_state.channel.mode == OPMODE_TETRA) {
+        char tgName[24] = "";
+        if (tetraIds_held() != 0) {
+            _ui_tetraSsiName(tgName, sizeof(tgName), tetraIds_held(),
+                             _ui_tetraIsGroup(tetraIds_held()));
+            _ui_topBadge("Hold ", tgName, UI_BADGE_WARN);
+        } else if (tetraIds_filterCount() > 1) {
+            size_t filter = tetraIds_selectedFilter();
+            snprintf(tgName, sizeof(tgName), "%s",
+                     tetraIds_filterName(filter));
+            _ui_topBadge("TG ", tgName,
+                         (filter == 0) ? UI_BADGE_NEUTRAL : UI_BADGE_WARN);
+        }
     }
-#endif
-
-    topFreeRight = right;
-
-#ifdef CONFIG_TETRA
-    if (tgPrefix != NULL)
-        _ui_tetraTopText(tgPrefix, tgName, tgColor);
 #endif
 #ifdef CONFIG_NXDN_RX
     if (last_state.channel.mode == OPMODE_NXDN) {
         uint8_t effRan = nxdn_chRan(&last_state.channel);
         if (effRan != 0) {
-            char nxdnTop[16];
-            snprintf(nxdnTop, sizeof(nxdnTop), "RAN %u",
-                     (unsigned)(effRan - 1u));
-            uint16_t w = gfx_getTextWidth(FONT_SIZE_6PT, nxdnTop);
-            int x = ((int)CONFIG_SCREEN_WIDTH - w) / 2;
-            if (x + w > (int)topFreeRight - 5)
-                x = (int)topFreeRight - 5 - w;
-            if (x < (int)topFreeLeft + 2)
-                x = (int)topFreeLeft + 2;
-            point_t pos = { (uint16_t)x, (uint16_t)(layout.top_pos.y - 2) };
-            gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, yellow_fab413,
-                      "%s", nxdnTop);
+            char ran[8];
+            snprintf(ran, sizeof(ran), "%u", (unsigned)(effRan - 1u));
+            _ui_topBadge("RAN ", ran, UI_BADGE_NEUTRAL);
         }
     }
 #endif
 #ifdef CONFIG_P25
     if (last_state.channel.mode == OPMODE_P25) {
-        char p25Top[28] = "";
-        color_t p25Col = { 110, 220, 110, 255 };
+        char p25Top[20] = "";
         uint16_t held = p25Status_heldTg();
         uint16_t effNac = p25_chNac(&last_state.channel);
         if (held != 0) {
@@ -1985,31 +2135,14 @@ void _ui_drawMainTop(ui_state_t * ui_state)
             alias = chlist_p25TgName(held, NULL);
 #endif
             if (alias != NULL && alias[0] != '\0')
-                snprintf(p25Top, sizeof(p25Top), "Hold %.14s", alias);
+                snprintf(p25Top, sizeof(p25Top), "%.14s", alias);
             else
-                snprintf(p25Top, sizeof(p25Top), "Hold %u", (unsigned)held);
-            p25Col = yellow_fab413;
+                snprintf(p25Top, sizeof(p25Top), "%u", (unsigned)held);
+            _ui_topBadge("Hold ", p25Top, UI_BADGE_WARN);
         } else if (effNac != 0) {
-            snprintf(p25Top, sizeof(p25Top), "NAC %03X",
+            snprintf(p25Top, sizeof(p25Top), "%03X",
                      (unsigned)((effNac - 1u) & 0x0FFFu));
-        }
-        if (p25Top[0] != '\0') {
-            uint16_t w = gfx_getTextWidth(FONT_SIZE_6PT, p25Top);
-            uint16_t maxW = (topFreeRight > topFreeLeft + 7)
-                                ? (topFreeRight - topFreeLeft - 7) : 0;
-            size_t len = strlen(p25Top);
-            while (len > 4 && w > maxW) {
-                p25Top[--len] = '\0';
-                w = gfx_getTextWidth(FONT_SIZE_6PT, p25Top);
-            }
-            int x = ((int)CONFIG_SCREEN_WIDTH - w) / 2;
-            if (x + w > (int)topFreeRight - 5)
-                x = (int)topFreeRight - 5 - w;
-            if (x < (int)topFreeLeft + 2)
-                x = (int)topFreeLeft + 2;
-            point_t pos = { (uint16_t)x, (uint16_t)(layout.top_pos.y - 2) };
-            gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, p25Col, "%s",
-                      p25Top);
+            _ui_topBadge("NAC ", p25Top, UI_BADGE_NEUTRAL);
         }
     }
 #endif
@@ -2017,68 +2150,54 @@ void _ui_drawMainTop(ui_state_t * ui_state)
     if (last_state.channel.mode == OPMODE_YSF) {
         uint8_t effDg = ysfRx_effectiveDgId(&last_state.channel);
         if (effDg != 0 && effDg <= 99u) {
-            char ysfTop[16];
-            color_t ysfCol = { 110, 220, 110, 255 };
-            snprintf(ysfTop, sizeof(ysfTop), "DG %02u", (unsigned)effDg);
-            uint16_t w = gfx_getTextWidth(FONT_SIZE_6PT, ysfTop);
-            int x = ((int)CONFIG_SCREEN_WIDTH - w) / 2;
-            if (x + w > (int)topFreeRight - 5)
-                x = (int)topFreeRight - 5 - w;
-            if (x < (int)topFreeLeft + 2)
-                x = (int)topFreeLeft + 2;
-            point_t pos = { (uint16_t)x, (uint16_t)(layout.top_pos.y - 2) };
-            gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, ysfCol, "%s",
-                      ysfTop);
+            char dg[4];
+            snprintf(dg, sizeof(dg), "%02u", (unsigned)effDg);
+            _ui_topBadge("DG ", dg, UI_BADGE_NEUTRAL);
         }
     }
 #endif
-#ifndef CONFIG_UI_FM_SCREEN
-    if ((last_state.channel.mode == OPMODE_FM)
-        && last_state.settings.dwEnabled
-        && (last_state.settings.dwFreq > 0)) {
-        color_t dwCol = ui_state->dw_holding
-                            ? (color_t){ 60, 255, 120, 255 }
-                            : yellow_fab413;
-        const char *dwTag = ui_state->dw_holding ? "DW RX" : "DW";
-        point_t pos = { topFreeLeft, layout.top_pos.y };
-        gfx_print(pos, layout.top_font, TEXT_ALIGN_LEFT, dwCol, "%s", dwTag);
-        topFreeLeft += gfx_getTextWidth(layout.top_font, dwTag) + 4;
-    }
-#endif
-#if defined(CONFIG_MEMCH) && !defined(CONFIG_RTC)
-    // Memory mode: the current zone in the middle, when the mode has
-    // nothing of its own there (T, NXDN, P25 and YSF do)
+#ifdef CONFIG_MEMCH
+    // Memory mode: the current zone, when the mode has nothing of its own
+    // there (T, DMR, NXDN, P25 and YSF draw top info)
     uint8_t zoneMode = last_state.channel.mode;
     if ((last_state.ui_screen == MAIN_MEM) && (zoneMode != OPMODE_TETRA)
-        && (zoneMode != OPMODE_NXDN) && (zoneMode != OPMODE_P25)
-        && (zoneMode != OPMODE_YSF)) {
-        static const color_t zoneCol = { 200, 200, 200, 255 };
+        && (zoneMode != OPMODE_DMR) && (zoneMode != OPMODE_NXDN)
+        && (zoneMode != OPMODE_P25) && (zoneMode != OPMODE_YSF)) {
         char zone[MEMCH_NAME_LEN + 1];
         memch_zoneName(memch_zone(), zone, sizeof(zone));
-        uint16_t w = gfx_getTextWidth(FONT_SIZE_6PT, zone);
-        int x = ((int)CONFIG_SCREEN_WIDTH - w) / 2;
-        if (x + w > (int)topFreeRight - 5)
-            x = (int)topFreeRight - 5 - w;
-        if (x < (int)topFreeLeft + 2)
-            x = (int)topFreeLeft + 2;
-        point_t pos = { (uint16_t)x, (uint16_t)(layout.top_pos.y - 2) };
-        gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, zoneCol, "%s", zone);
+        if (zone[0] != '\0')
+            _ui_topBadge("", zone, UI_BADGE_NEUTRAL);
     }
-#endif
-#if CONFIG_SCREEN_HEIGHT <= 127
-    if (ui_state->input_locked == true)
-      gfx_drawSymbol(layout.top_pos, layout.top_symbol_size, TEXT_ALIGN_LEFT,
-                     color_white, SYMBOL_LOCK);
 #endif
 }
 
 void _ui_drawBankChannel()
 {
-    // Print Bank number, channel number and Channel name
     uint16_t b = (last_state.bank_enabled) ? last_state.bank : 0;
+#if CONFIG_SCREEN_HEIGHT > 127
+    char num[12];
+    char name[16];
+    snprintf(num, sizeof(num), "%u-%03u", (unsigned)b,
+             (unsigned)last_state.channel_number);
+    snprintf(name, sizeof(name), "%.12s", last_state.channel.name);
+    uint16_t bw = _ui_pillWidth(FONT_SIZE_6PT, num);
+    uint16_t nw = gfx_getTextWidth(layout.line1_font, name);
+    uint16_t total = (uint16_t)(bw + (nw > 0 ? UI_GAP + nw : 0));
+    int16_t x = (int16_t)(((int)CONFIG_SCREEN_WIDTH - (int)total) / 2);
+    if (x < UI_MARGIN)
+        x = UI_MARGIN;
+    point_t bp = { x, 21 };
+    _ui_drawBadge(bp, num, UI_BADGE_ACCENT);
+    if (nw > 0) {
+        point_t np = { (int16_t)(x + bw + UI_GAP), 31 };
+        gfx_print(np, layout.line1_font, TEXT_ALIGN_LEFT, UI_COLOR_TEXT, "%s",
+                  name);
+    }
+#else
     gfx_print(layout.line1_pos, layout.line1_font, TEXT_ALIGN_CENTER,
-              color_white, "%01d-%03d: %.12s",
+              UI_COLOR_TEXT, "%01d-%03d: %.12s",
               b, last_state.channel_number, last_state.channel.name);
+#endif
 }
 
 const char* _ui_getToneEnabledString(bool tone_tx_enable, bool tone_rx_enable,
@@ -2103,24 +2222,115 @@ const char* _ui_getToneEnabledString(bool tone_tx_enable, bool tone_rx_enable,
     return strings[use_abbreviation][index];
 }
 
+#if CONFIG_SCREEN_HEIGHT > 127
+/**
+ * Draw a centred row of up to four 6 pt badges on the generic main screen.
+ */
+static void _ui_drawBadgeRow(int16_t top, const char *const *texts,
+                             const uint8_t *kinds, size_t count)
+{
+    uint16_t widths[4];
+    uint16_t total = 0;
+
+    if (count > 4)
+        count = 4;
+    for (size_t i = 0; i < count; i++) {
+        widths[i] = _ui_pillWidth(FONT_SIZE_6PT, texts[i]);
+        total += widths[i];
+        if (i > 0)
+            total += UI_GAP;
+    }
+    int16_t x = (int16_t)(((int)CONFIG_SCREEN_WIDTH - (int)total) / 2);
+    if (x < UI_MARGIN)
+        x = UI_MARGIN;
+    for (size_t i = 0; i < count; i++) {
+        if (x + (int16_t)widths[i] > CONFIG_SCREEN_WIDTH - UI_MARGIN)
+            break;
+        point_t p = { x, top };
+        _ui_drawBadge(p, texts[i], kinds[i]);
+        x += (int16_t)(widths[i] + UI_GAP);
+    }
+}
+#endif
+
 void _ui_drawModeInfo(ui_state_t* ui_state)
 {
     char bw_str[8] = { 0 };
+#if CONFIG_SCREEN_HEIGHT > 127
+    int16_t badgeTop = (last_state.ui_screen == MAIN_MEM) ? 37 : 26;
+#endif
 
     switch(last_state.channel.mode)
     {
         case OPMODE_FM:
-
+        {
             // Get Bandwidth string
             if(last_state.channel.bandwidth == BW_12_5)
-                sniprintf(bw_str, 8, "NFM");
+                sniprintf(bw_str, sizeof(bw_str), "NFM");
             else if(last_state.channel.bandwidth == BW_25)
-                sniprintf(bw_str, 8, "FM");
+                sniprintf(bw_str, sizeof(bw_str), "FM");
+            else
+                sniprintf(bw_str, sizeof(bw_str), "FM");
 
-            // Get encdec string
             bool tone_tx_enable = last_state.channel.fm.txToneEn;
             bool tone_rx_enable = last_state.channel.fm.rxToneEn;
-            // Print Bandwidth, Tone and encdec info
+#if CONFIG_SCREEN_HEIGHT > 127
+            const char *texts[4];
+            uint8_t kinds[4];
+            size_t n = 0;
+            char toneBuf[20];
+            char shiftBuf[16];
+            char pwrBuf[16];
+
+            texts[n] = bw_str;
+            kinds[n++] = UI_BADGE_ACCENT;
+
+            if (tone_tx_enable || tone_rx_enable) {
+                char toneStr[12];
+                _ui_toneName(toneStr, sizeof(toneStr),
+                             last_state.channel.fm.txTone,
+                             last_state.channel.txDcs,
+                             last_state.channel.txDcsInv);
+                sniprintf(toneBuf, sizeof(toneBuf), "%s %s", toneStr,
+                          _ui_getToneEnabledString(tone_tx_enable,
+                                                   tone_rx_enable, true));
+                texts[n] = toneBuf;
+                kinds[n++] = UI_BADGE_NEUTRAL;
+            }
+
+            int32_t shift = (int32_t)(last_state.channel.tx_frequency
+                                      - last_state.channel.rx_frequency);
+            if (shift != 0) {
+                int32_t a = (shift < 0) ? -shift : shift;
+                char sign = (shift < 0) ? '-' : '+';
+                if (a >= 1000000)
+                    sniprintf(shiftBuf, sizeof(shiftBuf), "%c%ld.%ldM", sign,
+                              (long)(a / 1000000),
+                              (long)(a % 1000000 / 100000));
+                else
+                    sniprintf(shiftBuf, sizeof(shiftBuf), "%c%ldk", sign,
+                              (long)(a / 1000));
+                texts[n] = shiftBuf;
+                kinds[n++] = UI_BADGE_WARN;
+            }
+
+            if (last_state.channel.rx_only) {
+                texts[n] = "RX";
+                kinds[n++] = UI_BADGE_NEUTRAL;
+            } else if (last_state.channel.power > 0) {
+                uint32_t mw = last_state.channel.power;
+                if (mw % 1000 == 0)
+                    sniprintf(pwrBuf, sizeof(pwrBuf), "%luW",
+                              (unsigned long)(mw / 1000));
+                else
+                    sniprintf(pwrBuf, sizeof(pwrBuf), "%lu.%luW",
+                              (unsigned long)(mw / 1000),
+                              (unsigned long)(mw % 1000 / 100));
+                texts[n] = pwrBuf;
+                kinds[n++] = UI_BADGE_NEUTRAL;
+            }
+            _ui_drawBadgeRow(badgeTop, texts, kinds, n);
+#else
             if (tone_tx_enable || tone_rx_enable)
             {
                 char toneStr[12];
@@ -2129,63 +2339,70 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
                              last_state.channel.txDcs,
                              last_state.channel.txDcsInv);
                 gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                          color_white, "%s %s %s", bw_str, toneStr,
+                          UI_COLOR_TEXT_2, "%s %s %s", bw_str, toneStr,
                           _ui_getToneEnabledString(tone_tx_enable, tone_rx_enable, true));
             }
             else
             {
                 gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                          color_white, "%s", bw_str );
+                          UI_COLOR_TEXT_2, "%s", bw_str);
             }
+#endif
             break;
+        }
 
         case OPMODE_DMR:
-            // Print talkgroup
-            gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                    color_white, "DMR TG%s", "");
+#if CONFIG_SCREEN_HEIGHT > 127
+        {
+            const char *texts[1] = { "DMR" };
+            uint8_t kinds[1] = { UI_BADGE_ACCENT };
+            _ui_drawBadgeRow(badgeTop, texts, kinds, 1);
             break;
+        }
+#else
+            gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
+                      UI_COLOR_TEXT_2, "DMR TG%s", "");
+            break;
+#endif
 
         #ifdef CONFIG_M17
         case OPMODE_M17:
         {
-            // Print M17 Destination ID on line 3 of 3
             rtxStatus_t rtxStatus = rtx_getCurrentStatus();
 
             if(rtxStatus.lsfOk)
             {
                 // Destination address
                 gfx_drawSymbol(layout.line2_pos, layout.line2_symbol_size, TEXT_ALIGN_LEFT,
-                               color_white, SYMBOL_CALL_RECEIVED);
+                               UI_COLOR_ACCENT, SYMBOL_CALL_RECEIVED);
 
                 gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                          color_white, "%s", rtxStatus.M17_dst);
+                          UI_COLOR_ACCENT, "%s", rtxStatus.M17_dst);
 
                 // Source address
                 gfx_drawSymbol(layout.line1_pos, layout.line1_symbol_size, TEXT_ALIGN_LEFT,
-                               color_white, SYMBOL_CALL_MADE);
+                               UI_COLOR_TEXT_2, SYMBOL_CALL_MADE);
 
                 gfx_print(layout.line1_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                          color_white, "%s", rtxStatus.M17_src);
+                          UI_COLOR_TEXT, "%s", rtxStatus.M17_src);
 
                 // RF link (if present)
                 if(rtxStatus.M17_link[0] != '\0')
                 {
                     gfx_drawSymbol(layout.line4_pos, layout.line3_symbol_size, TEXT_ALIGN_LEFT,
-                                   color_white, SYMBOL_ACCESS_POINT);
+                                   UI_COLOR_TEXT_3, SYMBOL_ACCESS_POINT);
 
                     gfx_print(layout.line4_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                              color_white, "%s", rtxStatus.M17_link);
+                              UI_COLOR_TEXT_2, "%s", rtxStatus.M17_link);
                 }
 
                 // Meta text (if present)
                 if(rtxStatus.M17_meta_text[0] != '\0')
                 {
                     char msg[14];
-                    
-                    // Always display current position
+
                     scrollTextPeek(rtxStatus.M17_meta_text, msg, sizeof(msg),
                                    ui_state->m17_meta_text_scroll_position);
-                    // Only advance scroll every 100ms
                     long long now = getTick();
                     if(now - ui_state->m17_meta_text_last_scroll_tick >= 100)
                     {
@@ -2194,19 +2411,18 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
                         ui_state->m17_meta_text_last_scroll_tick = now;
                     }
                     gfx_print(layout.line3_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                              color_white, "%s", msg);
+                              UI_COLOR_TEXT_2, "%s", msg);
                 }
                 // Reflector (if present)
                 else if(rtxStatus.M17_refl[0] != '\0')
-                {                    
+                {
                     gfx_drawSymbol(layout.line3_pos, layout.line4_symbol_size, TEXT_ALIGN_LEFT,
-                                   color_white, SYMBOL_NETWORK);
+                                   UI_COLOR_TEXT_3, SYMBOL_NETWORK);
 
                     gfx_print(layout.line3_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                              color_white, "%s", rtxStatus.M17_refl);
+                              UI_COLOR_TEXT_2, "%s", rtxStatus.M17_refl);
                 }
-                
-                // Reset scroll position when meta text becomes empty
+
                 if(rtxStatus.M17_meta_text[0] == '\0')
                 {
                     ui_state->m17_meta_text_scroll_position = 0;
@@ -2227,8 +2443,19 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
                         dst = rtxStatus.destination_address;
                 }
 
+#if CONFIG_SCREEN_HEIGHT > 127
+                char dstBuf[16];
+                sniprintf(dstBuf, sizeof(dstBuf), "#%.12s", dst);
+                const char *texts[2] = { "M17", dstBuf };
+                uint8_t kinds[2] = { UI_BADGE_ACCENT,
+                                     ui_state->edit_mode ? UI_BADGE_WARN
+                                                         : UI_BADGE_NEUTRAL };
+                _ui_drawBadgeRow(badgeTop, texts, kinds, 2);
+#else
                 gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                          color_white, "M17 #%s", dst);
+                          ui_state->edit_mode ? UI_COLOR_WARN : UI_COLOR_TEXT_2,
+                          "M17 #%s", dst);
+#endif
             }
             break;
         }
@@ -2244,36 +2471,69 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
 
 void _ui_drawFrequency()
 {
-    freq_t freq = platform_getPttStatus() ? last_state.channel.tx_frequency
-                                          : last_state.channel.rx_frequency;
-    char freq_str[16] = {0};
+    bool tx = platform_getPttStatus();
+    bool rx = !tx && rtx_rxSquelchOpen();
+    freq_t freq = tx ? last_state.channel.tx_frequency
+                     : last_state.channel.rx_frequency;
+    char freq_str[16] = { 0 };
     sniprintf(freq_str, sizeof(freq_str), "%03lu.%05lu",
-              (freq / 1000000lu), (freq % 1000000lu) / 10);
+              (unsigned long)(freq / 1000000lu),
+              (unsigned long)((freq % 1000000lu) / 10));
 
     size_t len = strlen(freq_str);
-    char main_str[16] = {0};
-    char small_str[3] = {0};
+    char main_str[16] = { 0 };
+    char small_str[3] = { 0 };
     strncpy(main_str, freq_str, len - 2);
     strncpy(small_str, freq_str + len - 2, 2);
 
     fontSize_t small_font = FONT_SIZE_5PT;
     if (layout.line3_large_font > FONT_SIZE_6PT)
-    {
         small_font = (fontSize_t)(layout.line3_large_font - 2);
-    }
+
+    color_t mainCol = tx ? UI_COLOR_TX : (rx ? UI_COLOR_RX : UI_COLOR_TEXT);
+    color_t smallCol = tx ? UI_COLOR_TX : (rx ? UI_COLOR_RX : UI_COLOR_TEXT_2);
 
     uint16_t main_width = gfx_getTextWidth(layout.line3_large_font, main_str);
     uint16_t small_width = gfx_getTextWidth(small_font, small_str);
-    uint16_t total_width = main_width + small_width;
-    int16_t start_x = (CONFIG_SCREEN_WIDTH - total_width) / 2;
+    uint16_t total_width = (uint16_t)(main_width + small_width);
+    int16_t start_x = (int16_t)((CONFIG_SCREEN_WIDTH - total_width) / 2);
+    int16_t y = layout.line3_large_pos.y;
+#if CONFIG_SCREEN_HEIGHT > 127
+    y = 73;
+#endif
 
-    point_t main_pos = { (uint16_t)start_x, layout.line3_large_pos.y };
-    gfx_print(main_pos, layout.line3_large_font, TEXT_ALIGN_LEFT,
-              color_white, "%s", main_str);
+    point_t main_pos = { start_x, y };
+    gfx_print(main_pos, layout.line3_large_font, TEXT_ALIGN_LEFT, mainCol,
+              "%s", main_str);
 
-    point_t small_pos = { (uint16_t)(start_x + main_width), layout.line3_large_pos.y };
-    gfx_print(small_pos, small_font, TEXT_ALIGN_LEFT,
-              color_white, "%s", small_str);
+    point_t small_pos = { (int16_t)(start_x + main_width), y };
+    gfx_print(small_pos, small_font, TEXT_ALIGN_LEFT, smallCol, "%s",
+              small_str);
+
+#if CONFIG_SCREEN_HEIGHT > 127
+    point_t sub = { 0, 88 };
+    if (tx) {
+        gfx_print(sub, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TX,
+                  "Transmitting");
+    } else if (rx) {
+        uint8_t s = rssiToSlevel(last_state.rssi);
+        if (s > 9)
+            gfx_print(sub, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_RX,
+                      "Receiving  S9+%u0", (unsigned)(s - 9));
+        else
+            gfx_print(sub, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_RX,
+                      "Receiving  S%u", (unsigned)s);
+    } else if (last_state.ui_screen == MAIN_VFO) {
+        uint32_t step = freq_steps[last_state.step_index];
+        if (step % 1000 == 0)
+            gfx_print(sub, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_3,
+                      "VFO  step %luk", (unsigned long)(step / 1000));
+        else
+            gfx_print(sub, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_3,
+                      "VFO  step %lu.%02luk", (unsigned long)(step / 1000),
+                      (unsigned long)(step % 1000 / 10));
+    }
+#endif
 }
 
 void _ui_drawVFOMiddleInput(ui_state_t* ui_state)
@@ -2282,41 +2542,45 @@ void _ui_drawVFOMiddleInput(ui_state_t* ui_state)
     uint8_t insert_pos = ui_state->input_position + 3;
     if(ui_state->input_position > 3) insert_pos += 1;
     char input_char = ui_state->input_number + '0';
+    point_t rxPos = layout.line2_pos;
+    point_t txPos = layout.line3_large_pos;
+#if CONFIG_SCREEN_HEIGHT > 127
+    rxPos.y = 52;
+    txPos.y = 80;
+#endif
 
     if(ui_state->input_set == SET_RX)
     {
         if(ui_state->input_position == 0)
         {
-            gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
-                      color_white, ">Rx:%03lu.%04lu",
+            gfx_print(rxPos, layout.input_font, TEXT_ALIGN_CENTER,
+                      UI_COLOR_WARN, ">Rx:%03lu.%04lu",
                       (unsigned long)ui_state->new_rx_frequency/1000000,
                       (unsigned long)(ui_state->new_rx_frequency%1000000)/100);
         }
         else
         {
-            // Replace Rx frequency with underscorses
             if(ui_state->input_position == 1)
                 strcpy(ui_state->new_rx_freq_buf, ">Rx:___.____");
             ui_state->new_rx_freq_buf[insert_pos] = input_char;
-            gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
-                      color_white, ui_state->new_rx_freq_buf);
+            gfx_print(rxPos, layout.input_font, TEXT_ALIGN_CENTER,
+                      UI_COLOR_WARN, ui_state->new_rx_freq_buf);
         }
-        gfx_print(layout.line3_large_pos, layout.input_font, TEXT_ALIGN_CENTER,
-                  color_white, " Tx:%03lu.%04lu",
+        gfx_print(txPos, layout.input_font, TEXT_ALIGN_CENTER,
+                  UI_COLOR_TEXT_2, " Tx:%03lu.%04lu",
                   (unsigned long)last_state.channel.tx_frequency/1000000,
                   (unsigned long)(last_state.channel.tx_frequency%1000000)/100);
     }
     else if(ui_state->input_set == SET_TX)
     {
-        gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
-                  color_white, " Rx:%03lu.%04lu",
+        gfx_print(rxPos, layout.input_font, TEXT_ALIGN_CENTER,
+                  UI_COLOR_TEXT_2, " Rx:%03lu.%04lu",
                   (unsigned long)ui_state->new_rx_frequency/1000000,
                   (unsigned long)(ui_state->new_rx_frequency%1000000)/100);
-        // Replace Rx frequency with underscorses
         if(ui_state->input_position == 0)
         {
-            gfx_print(layout.line3_large_pos, layout.input_font, TEXT_ALIGN_CENTER,
-                      color_white, ">Tx:%03lu.%04lu",
+            gfx_print(txPos, layout.input_font, TEXT_ALIGN_CENTER,
+                      UI_COLOR_WARN, ">Tx:%03lu.%04lu",
                       (unsigned long)ui_state->new_rx_frequency/1000000,
                       (unsigned long)(ui_state->new_rx_frequency%1000000)/100);
         }
@@ -2325,11 +2589,106 @@ void _ui_drawVFOMiddleInput(ui_state_t* ui_state)
             if(ui_state->input_position == 1)
                 strcpy(ui_state->new_tx_freq_buf, ">Tx:___.____");
             ui_state->new_tx_freq_buf[insert_pos] = input_char;
-            gfx_print(layout.line3_large_pos, layout.input_font, TEXT_ALIGN_CENTER,
-                      color_white, ui_state->new_tx_freq_buf);
+            gfx_print(txPos, layout.input_font, TEXT_ALIGN_CENTER,
+                      UI_COLOR_WARN, ui_state->new_tx_freq_buf);
         }
     }
 }
+
+#if CONFIG_SCREEN_HEIGHT > 127 && defined(CONFIG_PIX_FMT_RGB565)
+/**
+ * Graduated 11-segment S-meter (S1..S9, +10, +20) with RX/TX semantics,
+ * optional squelch threshold tick and crisp 5 pt scale labels.
+ */
+static void _ui_drawModernSmeter(rssi_t rssi, uint8_t squelch, uint8_t volume,
+                                 uint8_t mic_level, bool showSquelch)
+{
+    const bool tx = platform_getPttStatus();
+    const uint8_t segs = 11;
+    const uint16_t segW = 12;
+    const uint16_t gap = 1;
+    const uint16_t totalW = (uint16_t)(segs * segW + (segs - 1) * gap);
+    const int16_t x0 = (int16_t)((UI_SCREEN_W - totalW) / 2);
+    const int16_t barY = 107;
+    const uint16_t barH = 7;
+
+    _ui_drawDivider(94, UI_MARGIN, (int16_t)(UI_SCREEN_W - UI_MARGIN - 1));
+
+#ifndef CONFIG_VOLUME_NOT_READ
+    {
+        point_t vp = { x0, 99 };
+        _ui_drawMeter(vp, totalW, 3, volume, 255, UI_COLOR_TEXT_3, 0);
+    }
+#else
+    (void)volume;
+#endif
+
+    uint8_t lit = tx ? (uint8_t)((mic_level * segs + 127) / 255)
+                     : rssiToSlevel(rssi);
+    if (lit > segs)
+        lit = segs;
+
+    for (uint8_t i = 0; i < segs; i++) {
+        point_t sp = { (int16_t)(x0 + i * (segW + gap)), barY };
+        color_t col = UI_COLOR_TRACK;
+        if (i < lit) {
+            if (tx)
+                col = (i >= 9) ? UI_COLOR_TX
+                    : (i >= 6) ? UI_COLOR_WARN
+                               : UI_COLOR_RX;
+            else
+                col = (i >= 10) ? UI_COLOR_TX
+                    : (i >= 9)  ? UI_COLOR_WARN
+                    : (i >= 4)  ? UI_COLOR_RX
+                                : UI_COLOR_ACCENT;
+        }
+        gfx_drawRoundRect(sp, segW, barH, 1, col, true);
+    }
+
+    if (!tx && showSquelch && squelch > 0) {
+        uint8_t mark = rssiToSlevel(sql_levelToDbm(squelch));
+        if (mark > 0 && mark <= segs) {
+            point_t mp = { x0, barY };
+            _ui_drawMeterTick(mp, totalW, barH, mark, segs, UI_COLOR_WARN);
+        }
+    }
+
+    // Scale labels below the meter
+    const int16_t scaleY = 123;
+    if (tx) {
+        point_t lp = { x0, scaleY };
+        gfx_printBuffer(lp, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, UI_COLOR_TX,
+                        "TX MIC");
+        uint16_t rw = gfx_getTextWidth(FONT_SIZE_5PT, "PEAK");
+        point_t rp = { (int16_t)(x0 + totalW - rw), scaleY };
+        gfx_printBuffer(rp, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_3,
+                        "PEAK");
+    } else {
+        static const struct {
+            uint8_t seg;
+            const char *txt;
+        } marks[] = {
+            { 0, "S1" }, { 2, "3" }, { 4, "5" },
+            { 6, "7" },  { 8, "9" }, { 10, "+20" },
+        };
+        for (size_t m = 0; m < sizeof(marks) / sizeof(marks[0]); m++) {
+            uint16_t tw = gfx_getTextWidth(FONT_SIZE_5PT, marks[m].txt);
+            int16_t cx = (int16_t)(x0 + marks[m].seg * (segW + gap)
+                                   + (segW - tw) / 2);
+            if (cx < x0)
+                cx = x0;
+            if (cx + (int16_t)tw > x0 + (int16_t)totalW)
+                cx = (int16_t)(x0 + totalW - tw);
+            color_t mc = (marks[m].seg >= 10) ? UI_COLOR_TX
+                       : (marks[m].seg == 8)  ? UI_COLOR_TEXT_2
+                                              : UI_COLOR_TEXT_3;
+            point_t tp = { cx, scaleY };
+            gfx_printBuffer(tp, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, mc,
+                            marks[m].txt);
+        }
+    }
+}
+#endif
 
 void _ui_drawMainBottom()
 {
@@ -2345,6 +2704,9 @@ void _ui_drawMainBottom()
     switch(last_state.channel.mode)
     {
         case OPMODE_FM:
+#if CONFIG_SCREEN_HEIGHT > 127 && defined(CONFIG_PIX_FMT_RGB565)
+            _ui_drawModernSmeter(rssi, squelch, volume, mic_level, true);
+#else
             gfx_drawSmeter(meter_pos,
                            meter_width,
                            meter_height,
@@ -2353,8 +2715,12 @@ void _ui_drawMainBottom()
                            volume,
                            true,
                            yellow_fab413);
+#endif
             break;
         case OPMODE_DMR:
+#if CONFIG_SCREEN_HEIGHT > 127 && defined(CONFIG_PIX_FMT_RGB565)
+            _ui_drawModernSmeter(rssi, 0, volume, mic_level, false);
+#else
             gfx_drawSmeterLevel(meter_pos,
                                 meter_width,
                                 meter_height,
@@ -2362,9 +2728,13 @@ void _ui_drawMainBottom()
                                 mic_level,
                                 volume,
                                 true);
+#endif
             break;
         #ifdef CONFIG_M17
         case OPMODE_M17:
+#if CONFIG_SCREEN_HEIGHT > 127 && defined(CONFIG_PIX_FMT_RGB565)
+            _ui_drawModernSmeter(rssi, 0, volume, mic_level, false);
+#else
             gfx_drawSmeterLevel(meter_pos,
                                 meter_width,
                                 meter_height,
@@ -2372,6 +2742,7 @@ void _ui_drawMainBottom()
                                 mic_level,
                                 volume,
                                 true);
+#endif
             break;
         #endif
         #ifdef CONFIG_TETRA
@@ -2382,6 +2753,9 @@ void _ui_drawMainBottom()
             break;
         #endif
     }
+    (void) meter_pos;
+    (void) meter_width;
+    (void) meter_height;
 }
 
 #ifdef CONFIG_UI_FM_SCREEN
@@ -2483,45 +2857,105 @@ void _ui_drawMainVFO(ui_state_t* ui_state)
     _ui_drawMainBottom();
 }
 
+/**
+ * Where the entry overlays go: the big line of the main screen and the
+ * small line under it (y 0 if there is none).
+ */
+static void _ui_entryLines(point_t *big, point_t *small)
+{
+#ifdef CONFIG_UI_FM_SCREEN
+    *big = layout.line3_pos;
+    *small = layout.line4_pos;
+#if CONFIG_SCREEN_HEIGHT > 127
+    big->y -= 6; /* As the big line of the FM and T screens */
+    small->y = 88;
+#endif
+#else
+    *big = layout.line3_large_pos;
+    small->x = 0;
+    small->y = 0;
+#endif
+}
+
+/**
+ * Erase the band of an entry overlay: from above the big line to under the
+ * small line, so nothing of the screen below shows through.
+ *
+ * @return the baseline of the hint line under the big line, 0 if none.
+ */
+static int16_t _ui_entryClear(point_t big, point_t small, fontSize_t font)
+{
+    uint8_t cap = gfx_getCapHeight(font);
+    int16_t top = (int16_t)(big.y - cap - 3);
+    int16_t bottom = (small.y != 0) ? (int16_t)(small.y + 4)
+                                    : (int16_t)(big.y + 4);
+    if (top < UI_CONTENT_Y)
+        top = UI_CONTENT_Y;
+    point_t box = { 0, top };
+    gfx_drawRect(box, CONFIG_SCREEN_WIDTH, (uint16_t)(bottom - top),
+                 UI_COLOR_BG, true);
+    return small.y;
+}
+
+/**
+ * The caret of an entry: a bar under a digit place, amber where the next
+ * digit goes, faint where the others will.
+ */
+static void _ui_entrySlot(point_t pos, uint16_t wd, bool next)
+{
+#if CONFIG_SCREEN_HEIGHT > 127
+    const uint16_t h = next ? 3 : 2;
+#else
+    const uint16_t h = 1;
+#endif
+    point_t bar = { (int16_t)(pos.x + 2), (int16_t)(pos.y + 2) };
+    gfx_drawRect(bar, (uint16_t)(wd - 4), h,
+                 next ? UI_COLOR_WARN : UI_COLOR_TEXT_3, true);
+}
+
 #ifdef CONFIG_UI_FM_SCREEN
 /**
  * The frequency being typed, in place of the big line of the VFO screen:
- * the digits typed so far, a dash under each one still to type.
+ * the digits typed so far in the edit colour, a bar under each place still
+ * to type (amber under the next one), and "MHz" under it.
  */
 static void _ui_drawFreqEntry(const ui_state_t *ui_state)
 {
-    const fontSize_t font = FONT_SIZE_16PT;
-    point_t pos = layout.line3_pos;
 #if CONFIG_SCREEN_HEIGHT > 127
-    pos.y -= 6; /* As the big line of the FM and T screens */
+    const fontSize_t font = FONT_SIZE_16PT;
+#else
+    const fontSize_t font = layout.line3_large_font;
 #endif
-    uint16_t h = gfx_getFontHeight(font);
+    point_t pos, small;
+    _ui_entryLines(&pos, &small);
     uint16_t wd = gfx_getTextWidth(font, "0");
     uint16_t wp = gfx_getTextWidth(font, ".");
-
-    point_t box = { 0, (int16_t)(pos.y - h + 4) };
-    gfx_drawRect(box, CONFIG_SCREEN_WIDTH, h, color_black, true);
+    int16_t hint = _ui_entryClear(pos, small, font);
 
     uint32_t place = 100;
     for (uint8_t i = 1; i < FREQ_DIGITS; i++)
         place *= 10;
 
     int x = ((int)CONFIG_SCREEN_WIDTH - FREQ_DIGITS * wd - wp) / 2;
-    pos.x = (uint16_t)(x < 0 ? 0 : x);
+    pos.x = (int16_t)(x < 0 ? 0 : x);
     for (uint8_t i = 1; i <= FREQ_DIGITS; i++) {
         if (i == 4) {
-            gfx_print(pos, font, TEXT_ALIGN_LEFT, yellow_fab413, ".");
+            gfx_print(pos, font, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2, ".");
             pos.x += wp;
         }
-        if (i <= ui_state->input_position) {
-            gfx_print(pos, font, TEXT_ALIGN_LEFT, yellow_fab413, "%u",
+        if (i <= ui_state->input_position)
+            gfx_print(pos, font, TEXT_ALIGN_LEFT, UI_COLOR_WARN, "%u",
                       (unsigned)(ui_state->new_rx_frequency / place % 10));
-        } else {
-            point_t dash = { (uint16_t)(pos.x + 2), (uint16_t)(pos.y + 1) };
-            gfx_drawRect(dash, wd - 4, 3, yellow_fab413, true);
-        }
+        else
+            _ui_entrySlot(pos, wd, i == ui_state->input_position + 1);
         pos.x += wd;
         place /= 10;
+    }
+
+    if (hint != 0) {
+        point_t h = { 0, hint };
+        gfx_print(h, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_3,
+                  "Enter MHz");
     }
 }
 #endif
@@ -2541,19 +2975,45 @@ void _ui_drawMainVFOInput(ui_state_t* ui_state)
 }
 
 /**
- * The memory channel number being typed, over the middle of the screen.
+ * The memory channel number being typed, in place of the big line: "CH"
+ * small, the digits typed in the edit colour, and the caret after them.
  */
 static void _ui_drawChannelEntry(const ui_state_t *ui_state)
 {
     if (ui_state->ch_entry_digits == 0)
         return;
 
-    uint16_t h = gfx_getFontHeight(layout.line3_large_font);
-    point_t box = { 0, (int16_t)(layout.line3_large_pos.y - h - 8) };
+#if CONFIG_SCREEN_HEIGHT > 127
+    const fontSize_t font = FONT_SIZE_16PT;
+    const fontSize_t label = FONT_SIZE_8PT;
+#else
+    const fontSize_t font = layout.line3_large_font;
+    const fontSize_t label = FONT_SIZE_6PT;
+#endif
+    point_t pos, small;
+    _ui_entryLines(&pos, &small);
+    int16_t hint = _ui_entryClear(pos, small, font);
 
-    gfx_drawRect(box, CONFIG_SCREEN_WIDTH, h + 10, color_black, true);
-    gfx_print(layout.line3_large_pos, layout.line3_large_font,
-              TEXT_ALIGN_CENTER, yellow_fab413, "Ch %u", ui_state->ch_entry);
+    char digits[8];
+    snprintf(digits, sizeof(digits), "%u", ui_state->ch_entry);
+    uint16_t wl = gfx_getTextWidth(label, "CH");
+    uint16_t wn = gfx_getTextWidth(font, digits);
+    uint16_t wd = gfx_getTextWidth(font, "0");
+    uint16_t total = (uint16_t)(wl + UI_GAP + wn + wd);
+    int x = ((int)CONFIG_SCREEN_WIDTH - (int)total) / 2;
+
+    pos.x = (int16_t)(x < 0 ? 0 : x);
+    gfx_print(pos, label, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2, "CH");
+    pos.x += wl + UI_GAP;
+    gfx_print(pos, font, TEXT_ALIGN_LEFT, UI_COLOR_WARN, "%s", digits);
+    pos.x += wn;
+    _ui_entrySlot(pos, wd, true);
+
+    if (hint != 0) {
+        point_t h = { 0, hint };
+        gfx_print(h, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_3,
+                  "Go to channel");
+    }
 }
 
 void _ui_drawMainMEM(ui_state_t* ui_state)

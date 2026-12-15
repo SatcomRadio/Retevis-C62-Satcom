@@ -185,35 +185,202 @@ static uint16_t _ui_menuTextWidth(fontSize_t font, const char *text)
     return width;
 }
 
-/**
- * Print a menu line of a name and its value, the value on the right. When
- * both do not fit, the value goes a size smaller, and if still too long
- * the name is cut short: they never overlap.
- */
-static void _ui_printNameValue(point_t pos, color_t color, char *name,
-                               const char *value)
+/** Trim text in place with ".." so it fits in maxW pixels. */
+static uint16_t _ui_fitMenuText(char *text, fontSize_t font, uint16_t maxW)
 {
-    const uint16_t gap = 4;
-    fontSize_t valueFont = layout.menu_font;
-    uint16_t nameW = _ui_menuTextWidth(layout.menu_font, name);
-    uint16_t valueW = _ui_menuTextWidth(valueFont, value);
+    uint16_t w = _ui_menuTextWidth(font, text);
+    size_t len = strlen(text);
 
-    if (nameW + gap + valueW > CONFIG_SCREEN_WIDTH
-        && valueFont > FONT_SIZE_5PT) {
-        valueFont = (fontSize_t)(valueFont - 1);
-        valueW = _ui_menuTextWidth(valueFont, value);
+    if (w <= maxW)
+        return w;
+
+    while (len > 1) {
+        text[--len] = '\0';
+        if (len >= 2) {
+            text[len - 1] = '.';
+            text[len - 2] = '.';
+        }
+        w = _ui_menuTextWidth(font, text);
+        if (w <= maxW)
+            return w;
+    }
+    return w;
+}
+
+/** Small crisp right-pointing chevron '>' for navigation rows. */
+static void _ui_drawChevron(int16_t right, int16_t top, color_t color)
+{
+    int16_t cy = (int16_t)(top + UI_ROW_H / 2);
+#if CONFIG_SCREEN_HEIGHT > 127
+    const int16_t arm = 3;
+#else
+    const int16_t arm = 2;
+#endif
+    int16_t cx = (int16_t)(right - arm - 1);
+
+    for (int16_t i = 0; i <= arm; i++) {
+        point_t p1 = { (int16_t)(cx + i), (int16_t)(cy - arm + i) };
+        point_t p2 = { (int16_t)(cx + i), (int16_t)(cy + arm - i) };
+        gfx_setPixel(p1, color);
+        gfx_setPixel(p2, color);
+    }
+}
+
+/** Compact numbered keycap badge ('1'..'9') or subtle dot in the badge gutter. */
+static void _ui_drawKeyBadge(int16_t x, int16_t top, char digit, bool selected)
+{
+#if CONFIG_SCREEN_HEIGHT > 127
+    const uint16_t size = 12;
+    int16_t y = (int16_t)(top + (UI_ROW_H - size) / 2);
+
+    if (digit == '\0') {
+        point_t dp = { (int16_t)(x + 5), (int16_t)(top + UI_ROW_H / 2 - 1) };
+        color_t dc = selected ? UI_COLOR_ACCENT : UI_COLOR_HAIRLINE;
+        gfx_drawRect(dp, 2, 2, dc, true);
+        return;
     }
 
-    size_t len = strlen(name);
-    while (len > 1 && nameW + gap + valueW > CONFIG_SCREEN_WIDTH) {
-        name[--len] = '\0';
-        name[len - 1] = '.';
-        nameW = _ui_menuTextWidth(layout.menu_font, name);
+    point_t bp = { x, y };
+#ifdef CONFIG_PIX_FMT_RGB565
+    color_t fill = selected ? _ui_tint(UI_COLOR_ACCENT, 56) : UI_COLOR_SURFACE_2;
+    color_t ink = selected ? UI_COLOR_ACCENT : UI_COLOR_TEXT_3;
+    gfx_drawRoundRect(bp, size, size, 2, fill, true);
+#else
+    color_t ink = selected ? color_black : color_white;
+    gfx_drawRect(bp, size, size, ink, false);
+#endif
+    char s[2] = { digit, '\0' };
+    uint16_t dw = gfx_getTextWidth(FONT_SIZE_6PT, s);
+    uint8_t cap = gfx_getCapHeight(FONT_SIZE_6PT);
+    point_t tp = {
+        (int16_t)(x + ((size > dw) ? (size - dw) / 2 : 0)),
+        (int16_t)(y + (size - cap) / 2 + cap - 1)
+    };
+    gfx_printBuffer(tp, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, ink, s);
+#else
+    (void)x;
+    (void)top;
+    (void)digit;
+    (void)selected;
+#endif
+}
+
+/** Check if a setting value should render as a semantic pill badge. */
+static bool _ui_valueBadgeKind(const char *val, bool editing, uint8_t *kind)
+{
+#if defined(CONFIG_PIX_FMT_RGB565) && (CONFIG_SCREEN_HEIGHT > 127)
+    if (val == NULL || val[0] == '\0')
+        return false;
+
+    if (strcmp(val, currentLanguage->on) == 0 || strcmp(val, "On") == 0
+        || strcmp(val, "ON") == 0 || strcmp(val, "Yes") == 0
+        || strcmp(val, "active") == 0) {
+        *kind = editing ? UI_BADGE_WARN : UI_BADGE_RX;
+        return true;
+    }
+    if (strcmp(val, currentLanguage->off) == 0 || strcmp(val, "Off") == 0
+        || strcmp(val, "OFF") == 0 || strcmp(val, "No") == 0
+        || strcmp(val, "None") == 0 || strcmp(val, "Not set") == 0) {
+        *kind = editing ? UI_BADGE_WARN : UI_BADGE_NEUTRAL;
+        return true;
+    }
+    return false;
+#else
+    (void)val;
+    (void)editing;
+    (void)kind;
+    return false;
+#endif
+}
+
+/** Render a key-value list row, promoting boolean/status values to pills. */
+static void _ui_drawValueRow(int16_t top, char *label, const char *value,
+                             bool selected, bool editing, bool scrollbar)
+{
+    uint8_t badgeKind = UI_BADGE_NEUTRAL;
+    if (_ui_valueBadgeKind(value, editing, &badgeKind)) {
+        color_t ink = _ui_drawListRow(top, selected, editing, scrollbar);
+        int16_t left = UI_MARGIN + ((UI_ROW_H > 12) ? 2 : 0);
+        int16_t right = UI_SCREEN_W - UI_MARGIN
+                      - (scrollbar ? UI_SCROLLBAR_W : 0);
+        uint16_t pillW = _ui_pillWidth(FONT_SIZE_6PT, value);
+        uint16_t avail = (right > left) ? (uint16_t)(right - left) : 0;
+        uint16_t maxLabel = (avail > pillW + UI_GAP)
+                          ? (uint16_t)(avail - pillW - UI_GAP) : 0;
+        _ui_fitMenuText(label, layout.menu_font, maxLabel);
+        point_t lp = { left, (int16_t)(top + UI_ROW_BASELINE) };
+        gfx_printBuffer(lp, layout.menu_font, TEXT_ALIGN_LEFT, ink, label);
+        int16_t pillTop = (int16_t)(top + (UI_ROW_H - UI_PILL_H) / 2);
+        _ui_drawBadgeRight(right, pillTop, value, badgeKind);
+        return;
+    }
+    _ui_drawListItem(top, label, value, selected, editing, scrollbar);
+}
+
+/** Shared framed card for text, callsign, hex, and numeric offset entry. */
+static void _ui_drawInputCard(const char *title, const char *fieldLabel,
+                              const char *value, fontSize_t valueFont,
+                              const char *hintL, const char *hintC,
+                              const char *hintR)
+{
+    _ui_drawHeader(title, 0, 0);
+
+    bool hasHint = (hintL != NULL && hintL[0] != '\0')
+                || (hintC != NULL && hintC[0] != '\0')
+                || (hintR != NULL && hintR[0] != '\0');
+    int16_t areaBot = hasHint ? UI_HINTBAR_Y : UI_SCREEN_H;
+
+#if CONFIG_SCREEN_HEIGHT > 127
+    int16_t cardX = UI_MARGIN;
+    uint16_t cardW = (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN);
+    uint16_t cardH = 38;
+    int16_t cardY = (int16_t)(UI_CONTENT_Y
+                    + ((areaBot - UI_CONTENT_Y) - (int16_t)cardH) / 2 + 4);
+
+    if (fieldLabel != NULL && fieldLabel[0] != '\0') {
+        point_t flp = { (int16_t)(cardX + 2), (int16_t)(cardY - 6) };
+        gfx_printBuffer(flp, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                        UI_COLOR_TEXT_2, fieldLabel);
+    }
+#else
+    int16_t cardX = UI_MARGIN;
+    uint16_t cardW = (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN);
+    uint16_t cardH = (uint16_t)((areaBot - UI_CONTENT_Y) - 6);
+    if (cardH < 14)
+        cardH = 14;
+    int16_t cardY = (int16_t)(UI_CONTENT_Y + 3);
+    (void)fieldLabel;
+#endif
+
+    point_t cp = { cardX, cardY };
+    gfx_drawRoundRect(cp, cardW, cardH, UI_RADIUS, UI_COLOR_SURFACE, true);
+#ifdef CONFIG_PIX_FMT_RGB565
+    gfx_drawRoundRect(cp, cardW, cardH, UI_RADIUS, UI_COLOR_WARN, false);
+#else
+    gfx_drawRect(cp, cardW, cardH, color_white, false);
+#endif
+
+    if (value != NULL && value[0] != '\0') {
+        uint8_t cap = gfx_getCapHeight(valueFont);
+        uint16_t vw = _ui_menuTextWidth(valueFont, value);
+        fontSize_t drawFont = valueFont;
+        if (vw > cardW - 8 && drawFont > FONT_SIZE_6PT) {
+            drawFont = (fontSize_t)(drawFont - 1);
+            cap = gfx_getCapHeight(drawFont);
+            vw = _ui_menuTextWidth(drawFont, value);
+        }
+        int16_t tx = (vw < cardW - 6)
+                   ? (int16_t)(cardX + (cardW - vw) / 2)
+                   : (int16_t)(cardX + 4);
+        int16_t ty = (int16_t)(cardY + (cardH - cap) / 2 + cap - 1);
+        point_t tp = { tx, ty };
+        gfx_printBufferClipped(tp, drawFont, TEXT_ALIGN_LEFT, UI_COLOR_TEXT,
+                               value, (uint16_t)(cardX + cardW - 3),
+                               cardY + 1, (int16_t)(cardY + cardH - 2));
     }
 
-    gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT, color, "%s", name);
-    // As text: a value may hold a %
-    gfx_print(pos, valueFont, TEXT_ALIGN_RIGHT, color, "%s", value);
+    if (hasHint)
+        _ui_drawHintBar(hintL, hintC, hintR);
 }
 
 uint16_t _ui_listFirst(uint16_t sel, uint16_t rows, uint16_t count)
@@ -261,67 +428,73 @@ static uint8_t _ui_probeMenuCount(int (*getCurrentEntry)(char *buf, uint8_t max_
     return count;
 }
 
-static void _ui_drawMenuChrome(uint8_t selected, uint8_t scroll,
-                               uint8_t visible, uint8_t total)
+static void _ui_drawMenuListStyled(uint8_t selected,
+                                   int (*getCurrentEntry)(char *buf, uint8_t max_len, uint8_t index),
+                                   bool showChevron, bool numberedKeycaps)
 {
-    static const color_t muted = { 150, 150, 150, 255 };
-    static const color_t track = { 50, 50, 50, 255 };
-    if (total > 1) {
-        point_t cpos = { layout.horizontal_pad, (uint16_t)(layout.top_pos.y - 1) };
-        gfx_print(cpos, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT, muted, "%u/%u",
-                  (unsigned)(selected + 1), (unsigned)total);
+    uint8_t entries_in_screen = UI_LIST_ROWS(UI_SCREEN_H);
+    if (entries_in_screen == 0)
+        entries_in_screen = 1;
+    uint8_t total = _ui_probeMenuCount(getCurrentEntry);
+    uint8_t scroll = _ui_listFirst(selected, entries_in_screen, total);
+    bool hasScroll = (total > entries_in_screen);
+    char entry_buf[MAX_ENTRY_LEN] = "";
+
+    for (uint8_t item = 0; item < entries_in_screen; item++) {
+        int result = (*getCurrentEntry)(entry_buf, sizeof(entry_buf),
+                                        (uint8_t)(item + scroll));
+        if (result == -1)
+            break;
+
+        bool isSel = (item + scroll == selected);
+        int16_t top = (int16_t)(UI_LIST_Y + item * UI_ROW_H);
+        if (isSel)
+            announceMenuItemIfNeeded(entry_buf, NULL, false);
+
+        color_t ink = _ui_drawListRow(top, isSel, false, hasScroll);
+        int16_t left = UI_MARGIN + ((UI_ROW_H > 12) ? 2 : 0);
+        int16_t right = UI_SCREEN_W - UI_MARGIN
+                      - (hasScroll ? UI_SCROLLBAR_W : 0);
+        int16_t chevSpace = showChevron ? 8 : 0;
+
+        char *label = entry_buf;
+#if CONFIG_SCREEN_HEIGHT > 127
+        if (numberedKeycaps) {
+            char digit = '\0';
+            if (entry_buf[0] >= '1' && entry_buf[0] <= '9'
+                && entry_buf[1] == ' ') {
+                digit = entry_buf[0];
+                label = entry_buf + 2;
+            } else if (entry_buf[0] == ' ' && entry_buf[1] == ' ') {
+                label = entry_buf + 2;
+            }
+            _ui_drawKeyBadge(left, top, digit, isSel);
+            left = (int16_t)(left + 17);
+        }
+#else
+        (void)numberedKeycaps;
+#endif
+        uint16_t maxW = (right - chevSpace > left)
+                      ? (uint16_t)(right - chevSpace - left) : 0;
+        _ui_fitMenuText(label, layout.menu_font, maxW);
+        point_t lp = { left, (int16_t)(top + UI_ROW_BASELINE) };
+        gfx_printBuffer(lp, layout.menu_font, TEXT_ALIGN_LEFT, ink, label);
+
+        if (showChevron) {
+#ifdef CONFIG_PIX_FMT_RGB565
+            color_t cc = isSel ? UI_COLOR_ACCENT : UI_COLOR_TEXT_3;
+#else
+            color_t cc = ink;
+#endif
+            _ui_drawChevron(right, top, cc);
+        }
     }
-    if (total > visible && visible > 0) {
-        uint16_t trackY = layout.top_h + 2;
-        uint16_t trackH = (CONFIG_SCREEN_HEIGHT > trackY + 2)
-                              ? (CONFIG_SCREEN_HEIGHT - trackY - 2) : 4;
-        uint16_t thumbH = (uint16_t)((uint32_t)trackH * visible / total);
-        if (thumbH < 6)
-            thumbH = 6;
-        if (thumbH > trackH)
-            thumbH = trackH;
-        uint8_t maxScroll = (uint8_t)(total - visible);
-        uint8_t sc = (scroll > maxScroll) ? maxScroll : scroll;
-        uint16_t thumbY = trackY;
-        if (maxScroll > 0 && trackH > thumbH)
-            thumbY = (uint16_t)(trackY + (uint32_t)(trackH - thumbH) * sc / maxScroll);
-        point_t tp = { (uint16_t)(CONFIG_SCREEN_WIDTH - 2), trackY };
-        gfx_drawRect(tp, 2, trackH, track, true);
-        point_t bp = { (uint16_t)(CONFIG_SCREEN_WIDTH - 2), thumbY };
-        gfx_drawRect(bp, 2, thumbH, muted, true);
-    }
+    _ui_drawScrollbar(scroll, entries_in_screen, total, UI_SCREEN_H);
 }
 
 void _ui_drawMenuList(uint8_t selected, int (*getCurrentEntry)(char *buf, uint8_t max_len, uint8_t index))
 {
-    point_t pos = layout.line1_pos;
-    // Number of menu entries that fit in the screen height
-    uint8_t entries_in_screen = (CONFIG_SCREEN_HEIGHT - 1 - pos.y) / layout.menu_h + 1;
-    uint8_t total = _ui_probeMenuCount(getCurrentEntry);
-    uint8_t scroll = _ui_listFirst(selected, entries_in_screen, total);
-    char entry_buf[MAX_ENTRY_LEN] = "";
-    color_t text_color = color_white;
-    for(int item=0, result=0; (result == 0) && (pos.y < CONFIG_SCREEN_HEIGHT); item++)
-    {
-        // Call function pointer to get current menu entry string
-        result = (*getCurrentEntry)(entry_buf, sizeof(entry_buf), item+scroll);
-        if(result != -1)
-        {
-            text_color = color_white;
-            if(item + scroll == selected)
-            {
-                text_color = color_black;
-                // Draw rectangle under selected item, compensating for text height
-                point_t rect_pos = {0, pos.y - layout.menu_h + 3};
-                gfx_drawRect(rect_pos, CONFIG_SCREEN_WIDTH - ((total > entries_in_screen) ? 3 : 0),
-                             layout.menu_h, color_white, true);
-                announceMenuItemIfNeeded(entry_buf, NULL, false);
-            }
-            gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT, text_color, entry_buf);
-            pos.y += layout.menu_h;
-        }
-    }
-    _ui_drawMenuChrome(selected, scroll, entries_in_screen, total);
+    _ui_drawMenuListStyled(selected, getCurrentEntry, true, false);
 }
 
 void _ui_drawMenuListValueMax(ui_state_t* ui_state, uint8_t selected,
@@ -329,59 +502,54 @@ void _ui_drawMenuListValueMax(ui_state_t* ui_state, uint8_t selected,
                               int (*getCurrentEntry)(char *buf, uint8_t max_len, uint8_t index),
                               int (*getCurrentValue)(char *buf, uint8_t max_len, uint8_t index))
 {
-    point_t pos = layout.line1_pos;
-    // Number of menu entries that fit in the screen height
-    uint8_t entries_in_screen = (CONFIG_SCREEN_HEIGHT - 1 - pos.y) / layout.menu_h + 1;
+    uint8_t entries_in_screen = UI_LIST_ROWS(UI_SCREEN_H);
+    if (entries_in_screen == 0)
+        entries_in_screen = 1;
     if ((max_rows > 0) && (entries_in_screen > max_rows))
         entries_in_screen = max_rows;
     uint8_t total = _ui_probeMenuCount(getCurrentEntry);
     uint8_t scroll = _ui_listFirst(selected, entries_in_screen, total);
+    bool hasScroll = (total > entries_in_screen);
     char entry_buf[MAX_ENTRY_LEN] = "";
     char value_buf[MAX_ENTRY_LEN] = "";
-    color_t text_color = color_white;
-    for(int item=0, result=0;
-        (result == 0) && (pos.y < CONFIG_SCREEN_HEIGHT) && (item < entries_in_screen);
-        item++)
-    {
-        // Call function pointer to get current menu entry string
-        result = (*getCurrentEntry)(entry_buf, sizeof(entry_buf), item+scroll);
-        // Call function pointer to get current entry value string
-        result = (*getCurrentValue)(value_buf, sizeof(value_buf), item+scroll);
-        if(result != -1)
-        {
-            text_color = color_white;
-            if(item + scroll == selected)
-            {
-                // Draw rectangle under selected item, compensating for text height
-                // If we are in edit mode, draw a hollow rectangle
-                text_color = color_black;
-                bool full_rect = true;
-                if(ui_state->edit_mode)
-                {
-                    text_color = color_white;
-                    full_rect = false;
-                }
-                point_t rect_pos = {0, pos.y - layout.menu_h + 3};
-                gfx_drawRect(rect_pos, CONFIG_SCREEN_WIDTH - ((total > entries_in_screen) ? 3 : 0),
-                             layout.menu_h, color_white, full_rect);
-                bool editModeChanged = priorEditMode != ui_state->edit_mode;
-                priorEditMode = ui_state->edit_mode;
-                // force the menu item to be spoken  when the edit mode changes.
-                // E.g. when pressing Enter on Display Brightness etc.
-                if (editModeChanged)
-                    priorSelectedMenuName[0]='\0';
-                if (!ui_state->edit_mode || editModeChanged)
-                {// If in edit mode, only want to speak the char being entered,,
-            //not repeat the entire display.
-                    announceMenuItemIfNeeded(entry_buf, value_buf,
-                                             ui_state->edit_mode);
-                }
+
+    for (uint8_t item = 0; item < entries_in_screen; item++) {
+        int result = (*getCurrentEntry)(entry_buf, sizeof(entry_buf),
+                                        (uint8_t)(item + scroll));
+        if (result == -1)
+            break;
+        result = (*getCurrentValue)(value_buf, sizeof(value_buf),
+                                    (uint8_t)(item + scroll));
+        if (result == -1)
+            break;
+
+        bool isSel = (item + scroll == selected);
+        bool editing = isSel && ui_state->edit_mode;
+        int16_t top = (int16_t)(UI_LIST_Y + item * UI_ROW_H);
+
+        if (isSel) {
+            bool editModeChanged = priorEditMode != ui_state->edit_mode;
+            priorEditMode = ui_state->edit_mode;
+            // Force the menu item to be spoken when the edit mode changes.
+            // E.g. when pressing Enter on Display Brightness etc.
+            if (editModeChanged)
+                priorSelectedMenuName[0] = '\0';
+            if (!ui_state->edit_mode || editModeChanged) {
+                // If in edit mode, only want to speak the char being entered,
+                // not repeat the entire display.
+                announceMenuItemIfNeeded(entry_buf, value_buf,
+                                         ui_state->edit_mode);
             }
-            _ui_printNameValue(pos, text_color, entry_buf, value_buf);
-            pos.y += layout.menu_h;
         }
+        _ui_drawValueRow(top, entry_buf, value_buf, isSel, editing, hasScroll);
     }
-    _ui_drawMenuChrome(selected, scroll, entries_in_screen, total);
+
+    int16_t scrollBottom = (max_rows > 0)
+                         ? (int16_t)(UI_LIST_Y + entries_in_screen * UI_ROW_H)
+                         : UI_SCREEN_H;
+    if (scrollBottom > UI_SCREEN_H)
+        scrollBottom = UI_SCREEN_H;
+    _ui_drawScrollbar(scroll, entries_in_screen, total, scrollBottom);
 }
 
 void _ui_drawMenuListValue(ui_state_t* ui_state, uint8_t selected,
@@ -491,11 +659,53 @@ static int _ui_getModePickValue(char *buf, uint8_t max_len, uint8_t index)
 
 void _ui_drawModePick(ui_state_t *ui_state)
 {
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "Mode");
-    _ui_drawMenuListValue(ui_state, ui_state->mode_pick_sel,
-                          _ui_getModePickEntry, _ui_getModePickValue);
+    uint8_t total = (uint8_t)MODE_PICK_COUNT;
+    uint8_t rows = UI_LIST_ROWS(UI_SCREEN_H);
+    if (rows == 0)
+        rows = 1;
+    uint8_t sel = ui_state->mode_pick_sel;
+    uint8_t scroll = (uint8_t)_ui_listFirst(sel, rows, total);
+    bool hasScroll = (total > rows);
+
+    _ui_drawHeader("Mode", sel, total);
+
+#if CONFIG_SCREEN_HEIGHT > 127
+    for (uint8_t item = 0; item < rows && (uint8_t)(item + scroll) < total;
+         item++) {
+        uint8_t idx = (uint8_t)(item + scroll);
+        bool isSel = (idx == sel);
+        bool isActive = (modePickModes[idx] == last_state.channel.mode);
+        int16_t top = (int16_t)(UI_LIST_Y + item * UI_ROW_H);
+
+        if (isSel) {
+            char nameBuf[MAX_ENTRY_LEN];
+            char valBuf[MAX_ENTRY_LEN];
+            _ui_getModePickEntry(nameBuf, sizeof(nameBuf), idx);
+            _ui_getModePickValue(valBuf, sizeof(valBuf), idx);
+            announceMenuItemIfNeeded(nameBuf, valBuf, false);
+        }
+
+        color_t ink = _ui_drawListRow(top, isSel, false, hasScroll);
+        int16_t left = UI_MARGIN + 2;
+        int16_t right = UI_SCREEN_W - UI_MARGIN
+                      - (hasScroll ? UI_SCROLLBAR_W : 0);
+        char digit = (idx < 9) ? (char)('1' + idx) : '\0';
+        _ui_drawKeyBadge(left, top, digit, isSel);
+        point_t lp = { (int16_t)(left + 17), (int16_t)(top + UI_ROW_BASELINE) };
+        gfx_printBuffer(lp, layout.menu_font, TEXT_ALIGN_LEFT, ink,
+                        modePickNames[idx]);
+        if (isActive) {
+            int16_t pillTop = (int16_t)(top + (UI_ROW_H - UI_PILL_H) / 2);
+            _ui_drawBadgeRight(right, pillTop, "Active", UI_BADGE_RX);
+        }
+    }
+    _ui_drawScrollbar(scroll, rows, total, UI_SCREEN_H);
+#else
+    (void)scroll;
+    (void)hasScroll;
+    _ui_drawMenuListValue(ui_state, sel, _ui_getModePickEntry,
+                          _ui_getModePickValue);
+#endif
 }
 
 int _ui_getSettingsEntryName(char *buf, uint8_t max_len, uint8_t index)
@@ -522,8 +732,8 @@ int _ui_getDisplayValueName(char *buf, uint8_t max_len, uint8_t index)
     {
 #ifdef CONFIG_SCREEN_BRIGHTNESS
         case D_BRIGHTNESS:
-            value = last_state.settings.brightness;
-            break;
+            sniprintf(buf, max_len, "%u%%", last_state.settings.brightness);
+            return 0;
 #endif
 #ifdef CONFIG_SCREEN_CONTRAST
         case D_CONTRAST:
@@ -1034,28 +1244,39 @@ static const char *_ui_tonePickKindName(uint8_t kind)
     return names[kind % 4];
 }
 
-/** One row of the picker, selected or not, text on the right */
-static void _ui_tonePickRow(point_t *pos, bool selected, const char *name,
-                            const char *right, color_t side)
+/** One row of the tone picker: rounded highlight + optional badge or muted text */
+static void _ui_tonePickRow(int16_t top, bool selected, const char *name,
+                            const char *right, bool isBadge, bool scrollbar)
 {
-    color_t text = color_white;
+    color_t ink = _ui_drawListRow(top, selected, false, scrollbar);
+    int16_t left = UI_MARGIN + ((UI_ROW_H > 12) ? 2 : 0);
+    int16_t rightX = UI_SCREEN_W - UI_MARGIN
+                   - (scrollbar ? UI_SCROLLBAR_W : 0);
 
-    if (selected) {
-        point_t r = { 0, (uint16_t)(pos->y - layout.menu_h + 3) };
-        gfx_drawRect(r, CONFIG_SCREEN_WIDTH, layout.menu_h, color_white,
-                     true);
-        text = color_black;
-        side = color_black;
+    point_t lp = { left, (int16_t)(top + UI_ROW_BASELINE) };
+    gfx_printBuffer(lp, layout.menu_font, TEXT_ALIGN_LEFT, ink, name);
+
+    if (right == NULL || right[0] == '\0')
+        return;
+
+#if defined(CONFIG_PIX_FMT_RGB565) && (CONFIG_SCREEN_HEIGHT > 127)
+    if (isBadge) {
+        int16_t pillTop = (int16_t)(top + (UI_ROW_H - UI_PILL_H) / 2);
+        _ui_drawBadgeRight(rightX, pillTop, right, UI_BADGE_RX);
+        return;
     }
-    gfx_print(*pos, layout.menu_font, TEXT_ALIGN_LEFT, text, "%s", name);
-    point_t at = { pos->x, (uint16_t)(pos->y - 1) };
-    gfx_print(at, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT, side, "%s", right);
-    pos->y += layout.menu_h;
+    color_t sideInk = selected ? UI_COLOR_ACCENT : UI_COLOR_TEXT_3;
+#else
+    (void)isBadge;
+    color_t sideInk = ink;
+#endif
+    uint16_t rw = _ui_menuTextWidth(FONT_SIZE_6PT, right);
+    point_t rp = { (int16_t)(rightX - rw), (int16_t)(top + UI_ROW_BASELINE - 1) };
+    gfx_printBuffer(rp, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, sideInk, right);
 }
 
 void _ui_drawTonePick(ui_state_t *ui_state)
 {
-    static const color_t muted = { 150, 150, 150, 255 };
     const channel_t *ch = &last_state.channel;
     bool tx = ui_state->tone_pick_tx;
     uint16_t inUse = tx ? _ui_tonePickPos(ch->fm.txToneEn, ch->fm.txTone,
@@ -1063,36 +1284,32 @@ void _ui_drawTonePick(ui_state_t *ui_state)
                         : _ui_tonePickPos(ch->fm.rxToneEn, ch->fm.rxTone,
                                           ch->rxDcs, ch->rxDcsInv);
     uint8_t kind = ui_state->tone_pick_kind;
-    point_t pos = layout.line1_pos;
+    char title[24];
     char name[16];
     char right[16];
 
-    gfx_clearScreen();
-
     if (!ui_state->tone_pick_list) {
-        // The kinds, the one in use showing its tone
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white,
-                  ui_state->tone_pick_both ? "TSQ (TX+RX)"
-                                           : (tx ? "TX tone" : "RX tone"));
-        for (uint8_t k = 0; k < _ui_tonePickKinds(); k++) {
+        uint8_t kinds = _ui_tonePickKinds();
+        _ui_drawHeader(ui_state->tone_pick_both ? "TSQ (TX+RX)"
+                                                : (tx ? "TX tone" : "RX tone"),
+                       kind, kinds);
+        for (uint8_t k = 0; k < kinds; k++) {
             uint16_t n = _ui_tonePickEnd(k) - _ui_tonePickStart(k);
-            color_t side = muted;
+            bool activeKind = (_ui_tonePickKind(inUse) == k);
 
-            if (_ui_tonePickKind(inUse) == k) {
+            if (activeKind) {
                 if (k == TP_KIND_OFF)
-                    sniprintf(right, sizeof(right), "in use");
+                    sniprintf(right, sizeof(right), "Active");
                 else
                     _ui_tonePickName(inUse, right, sizeof(right));
-                side = yellow_fab413;
             } else if (k == TP_KIND_OFF) {
                 right[0] = '\0';
             } else {
                 sniprintf(right, sizeof(right), "%u %s", n,
                           (k == TP_KIND_CTCSS) ? "tones" : "codes");
             }
-            _ui_tonePickRow(&pos, k == kind, _ui_tonePickKindName(k), right,
-                            side);
+            _ui_tonePickRow((int16_t)(UI_LIST_Y + k * UI_ROW_H), k == kind,
+                            _ui_tonePickKindName(k), right, activeKind, false);
         }
         return;
     }
@@ -1101,33 +1318,38 @@ void _ui_drawTonePick(ui_state_t *ui_state)
     uint16_t start = _ui_tonePickStart(kind);
     uint16_t count = _ui_tonePickEnd(kind) - start;
     uint16_t sel = ui_state->tone_pick_pos - start;
-    uint16_t rows = (CONFIG_SCREEN_HEIGHT - 1 - pos.y) / layout.menu_h + 1;
+    int16_t listBot = (CONFIG_SCREEN_HEIGHT > 127) ? UI_HINTBAR_Y : UI_SCREEN_H;
+    uint16_t rows = UI_LIST_ROWS(listBot);
+    if (rows == 0)
+        rows = 1;
 
     if (ui_state->tone_pick_digits[0] != '\0')
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  yellow_fab413, "Go to %s_", ui_state->tone_pick_digits);
+        snprintf(title, sizeof(title), "Go to %s_", ui_state->tone_pick_digits);
     else
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "%s %s",
-                  ui_state->tone_pick_both ? "TSQ" : (tx ? "TX" : "RX"),
-                  _ui_tonePickKindName(kind));
-    if (!ui_state->tone_pick_both) {
-        point_t hp = { layout.horizontal_pad, (uint16_t)(layout.top_pos.y - 1) };
-        gfx_print(hp, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT, muted, "#:both");
-    }
+        snprintf(title, sizeof(title), "%s %s",
+                 ui_state->tone_pick_both ? "TSQ" : (tx ? "TX" : "RX"),
+                 _ui_tonePickKindName(kind));
+    _ui_drawHeader(title, sel, count);
 
     // The selection in the middle, where it can be
     uint16_t first = (sel > rows / 2) ? sel - rows / 2 : 0;
     if (first + rows > count)
         first = (count > rows) ? count - rows : 0;
+    bool hasScroll = (count > rows);
 
-    for (uint16_t i = first; i < count && pos.y < CONFIG_SCREEN_HEIGHT;
-         i++) {
-        uint16_t p = start + i;
+    for (uint16_t item = 0; item < rows && (first + item) < count; item++) {
+        uint16_t i = (uint16_t)(first + item);
+        uint16_t p = (uint16_t)(start + i);
         _ui_tonePickName(p, name, sizeof(name));
-        _ui_tonePickRow(&pos, i == sel, name, (p == inUse) ? "in use" : "",
-                        yellow_fab413);
+        _ui_tonePickRow((int16_t)(UI_LIST_Y + item * UI_ROW_H), i == sel, name,
+                        (p == inUse) ? "Active" : "", (p == inUse), hasScroll);
     }
+
+    _ui_drawScrollbar(first, rows, count, listBot);
+#if CONFIG_SCREEN_HEIGHT > 127
+    _ui_drawHintBar("0-9:jump", ui_state->tone_pick_both ? NULL : "#:both",
+                    "OK:set");
+#endif
 }
 
 #ifdef CONFIG_SELFTEST
@@ -1135,11 +1357,6 @@ void _ui_drawTonePick(ui_state_t *ui_state)
  * Self test (Menu > Self test): parts, live figures, keys and registers,
  * one page each.
  */
-
-static const color_t stMuted = { 150, 150, 150, 255 };
-static const color_t stPass = { 60, 230, 90, 255 };
-static const color_t stFail = { 240, 60, 50, 255 };
-static const color_t stLast = { 255, 191, 0, 255 };
 
 /* PTT is not a key of the keyboard: its own bit among the keys seen */
 #define SELFTEST_PTT (1UL << 31)
@@ -1149,12 +1366,12 @@ static const struct {
     const char *name;
 } stKeys[] = {
     { KEY_ENTER, "Grn" },   { KEY_UP, "Up" },      { KEY_DOWN, "Dn" },
-    { KEY_ESC, "Red" },   { KEY_1, "1" },        { KEY_2, "2" },
-    { KEY_3, "3" },        { KEY_4, "4" },        { KEY_5, "5" },
-    { KEY_6, "6" },        { KEY_7, "7" },        { KEY_8, "8" },
-    { KEY_9, "9" },        { KEY_STAR, "*" },     { KEY_0, "0" },
-    { KEY_HASH, "#" },     { SELFTEST_PTT, "PTT" }, { KEY_MONI, "Side" },
-    { KEY_F1, "P1" },      { KEY_F2, "P2" },
+    { KEY_ESC, "Red" },     { KEY_1, "1" },        { KEY_2, "2" },
+    { KEY_3, "3" },         { KEY_4, "4" },        { KEY_5, "5" },
+    { KEY_6, "6" },         { KEY_7, "7" },        { KEY_8, "8" },
+    { KEY_9, "9" },         { KEY_STAR, "*" },     { KEY_0, "0" },
+    { KEY_HASH, "#" },      { SELFTEST_PTT, "PTT" }, { KEY_MONI, "Side" },
+    { KEY_F1, "P1" },       { KEY_F2, "P2" },
 };
 
 /* Keys per row of the keys page: the arrows, the keypad, the side */
@@ -1163,90 +1380,118 @@ static const uint8_t stKeyRows[] = { 4, 3, 3, 3, 3, 4 };
 static const char *const stPageNames[] = { "Parts", "Live", "Keys",
                                            "Registers" };
 
-/** A line of the self test: a name on the left, a value on the right */
-static void _ui_selfTestLine(point_t pos, const char *name, color_t vc,
-                             const char *value)
+/** A line of the self test: a name on the left, a coloured value on the right */
+static void _ui_selfTestLine(int16_t top, const char *name, color_t vc,
+                             const char *value, bool scrollbar)
 {
-    gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT, color_white, "%s",
-              name);
-    /* Too wide for the row beside the name: the value smaller */
+    int16_t left = UI_MARGIN;
+    int16_t right = UI_SCREEN_W - UI_MARGIN
+                  - (scrollbar ? UI_SCROLLBAR_W : 0);
+    int16_t baseline = (int16_t)(top + UI_ROW_BASELINE);
+    uint16_t avail = (right > left) ? (uint16_t)(right - left) : 0;
+
     fontSize_t vf = layout.menu_font;
-    if (gfx_getTextWidth(vf, name) + gfx_getTextWidth(vf, value) + 6
-        > CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad)
+    uint16_t nw = _ui_menuTextWidth(layout.menu_font, name);
+    uint16_t vw = _ui_menuTextWidth(vf, value);
+    if (nw + UI_GAP * 2 + vw > avail && vf > FONT_SIZE_6PT) {
         vf = FONT_SIZE_6PT;
-    gfx_print(pos, vf, TEXT_ALIGN_RIGHT, vc, "%s", value);
+        vw = _ui_menuTextWidth(vf, value);
+    }
+
+    point_t lp = { left, baseline };
+    gfx_printBuffer(lp, layout.menu_font, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2,
+                    name);
+    point_t vp = { (int16_t)(right - vw), baseline };
+    gfx_printBufferClipped(vp, vf, TEXT_ALIGN_LEFT, vc, value,
+                           (uint16_t)right, 0, UI_SCREEN_H - 1);
 }
 
-/** Lines that fit below the title */
-static uint16_t _ui_selfTestRows(uint16_t rowH)
+static void _ui_drawSelfTestParts(ui_state_t *ui_state)
 {
-    return (CONFIG_SCREEN_HEIGHT - layout.line1_pos.y + rowH - 9) / rowH;
-}
-
-static void _ui_drawSelfTestParts(ui_state_t *ui_state, point_t pos)
-{
-    uint16_t rows = _ui_selfTestRows(layout.menu_h);
+    uint16_t rows = UI_LIST_ROWS(UI_SCREEN_H);
+    if (rows == 0)
+        rows = 1;
     uint8_t count = ui_state->selftest_count;
 
     if (count == 0) {
-        gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                  stMuted, "No checks here");
+        point_t p = { 0, (int16_t)(UI_CONTENT_Y + 34) };
+        gfx_print(p, layout.menu_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_3,
+                  "No checks here");
         return;
     }
     if (ui_state->selftest_scroll + rows > count)
         ui_state->selftest_scroll = (count > rows) ? count - rows : 0;
+    bool hasScroll = (count > rows);
 
-    for (uint16_t i = ui_state->selftest_scroll; i < count && rows > 0;
-         i++, rows--) {
+    for (uint16_t item = 0; item < rows && (ui_state->selftest_scroll + item) < count;
+         item++) {
+        uint16_t i = (uint16_t)(ui_state->selftest_scroll + item);
         const struct selftestItem *it = &ui_state->selftest_items[i];
-        color_t c = (it->result == SELFTEST_PASS)   ? stPass
-                  : (it->result == SELFTEST_FAIL) ? stFail
-                                                  : color_white;
-        _ui_selfTestLine(pos, it->name, c, it->value);
-        pos.y += layout.menu_h;
+        int16_t top = (int16_t)(UI_LIST_Y + item * UI_ROW_H);
+        color_t c = (it->result == SELFTEST_PASS)   ? UI_COLOR_RX
+                  : (it->result == SELFTEST_FAIL) ? UI_COLOR_TX
+                                                  : UI_COLOR_TEXT;
+        _ui_selfTestLine(top, it->name, c, it->value, hasScroll);
+        if (item + 1 < rows && (i + 1) < count)
+            _ui_drawDivider((int16_t)(top + UI_ROW_H - 1), UI_MARGIN,
+                            (int16_t)(UI_SCREEN_W - UI_MARGIN
+                                      - (hasScroll ? UI_SCROLLBAR_W : 0) - 1));
     }
+    _ui_drawScrollbar(ui_state->selftest_scroll, rows, count, UI_SCREEN_H);
 }
 
-static void _ui_drawSelfTestLive(ui_state_t *ui_state, point_t pos)
+static void _ui_drawSelfTestLive(ui_state_t *ui_state)
 {
     char v[24];
     uint32_t s = (uint32_t)(getTick() / 1000);
     uint16_t mv = last_state.v_bat;
+    int16_t top = UI_LIST_Y;
 
     (void)ui_state;
 
     snprintf(v, sizeof(v), "%ld dBm", (long)last_state.rssi);
-    _ui_selfTestLine(pos, "Signal", color_white, v);
-    pos.y += layout.menu_h;
+    _ui_selfTestLine(top, "Signal", UI_COLOR_TEXT, v, false);
+    _ui_drawDivider((int16_t)(top + UI_ROW_H - 1), UI_MARGIN,
+                    (int16_t)(UI_SCREEN_W - UI_MARGIN - 1));
+    top += UI_ROW_H;
 
     snprintf(v, sizeof(v), "%u.%02u V %u%%", mv / 1000, mv % 1000 / 10,
              last_state.charge);
-    _ui_selfTestLine(pos, "Battery", color_white, v);
-    pos.y += layout.menu_h;
+    _ui_selfTestLine(top, "Battery",
+                     _ui_batteryColor(last_state.charge, false), v, false);
+    _ui_drawDivider((int16_t)(top + UI_ROW_H - 1), UI_MARGIN,
+                    (int16_t)(UI_SCREEN_W - UI_MARGIN - 1));
+    top += UI_ROW_H;
 
     snprintf(v, sizeof(v), "%u", platform_getMicLevel());
-    _ui_selfTestLine(pos, "Mic level", color_white, v);
-    pos.y += layout.menu_h;
+    _ui_selfTestLine(top, "Mic level", UI_COLOR_TEXT, v, false);
+    _ui_drawDivider((int16_t)(top + UI_ROW_H - 1), UI_MARGIN,
+                    (int16_t)(UI_SCREEN_W - UI_MARGIN - 1));
+    top += UI_ROW_H;
 
     bool ptt = platform_getPttStatus();
-    _ui_selfTestLine(pos, "PTT", ptt ? stLast : color_white,
-                     ptt ? "pressed" : "up");
-    pos.y += layout.menu_h;
+    _ui_selfTestLine(top, "PTT", ptt ? UI_COLOR_WARN : UI_COLOR_TEXT_2,
+                     ptt ? "pressed" : "up", false);
+    _ui_drawDivider((int16_t)(top + UI_ROW_H - 1), UI_MARGIN,
+                    (int16_t)(UI_SCREEN_W - UI_MARGIN - 1));
+    top += UI_ROW_H;
 
     snprintf(v, sizeof(v), "%lu:%02lu:%02lu", (unsigned long)(s / 3600),
              (unsigned long)(s / 60 % 60), (unsigned long)(s % 60));
-    _ui_selfTestLine(pos, "Uptime", color_white, v);
+    _ui_selfTestLine(top, "Uptime", UI_COLOR_ACCENT, v, false);
 }
 
-static void _ui_drawSelfTestKeys(ui_state_t *ui_state, point_t pos)
+static void _ui_drawSelfTestKeys(ui_state_t *ui_state)
 {
-    const uint16_t rowH = 14;
-    const uint16_t pad = layout.horizontal_pad;
-    const uint16_t width = CONFIG_SCREEN_WIDTH - 2 * pad;
+    const uint16_t rowH = (CONFIG_SCREEN_HEIGHT > 127) ? 15 : 8;
+    const int16_t pad = UI_MARGIN;
+    const uint16_t width = (uint16_t)(UI_SCREEN_W - 2 * pad);
     uint32_t seen = ui_state->selftest_keys_seen;
     uint32_t last = ui_state->selftest_keys_last;
     unsigned k = 0;
     char lastText[32] = "";
+    char footBuf[48] = "";
+    int16_t y = (int16_t)(UI_LIST_Y + 2);
 
     if (platform_getPttStatus()) {
         seen |= SELFTEST_PTT;
@@ -1254,52 +1499,68 @@ static void _ui_drawSelfTestKeys(ui_state_t *ui_state, point_t pos)
         ui_state->selftest_keys_seen = seen;
     }
 
-    pos.y -= layout.menu_h - 3;
+    uint8_t cap = gfx_getCapHeight(FONT_SIZE_6PT);
     for (unsigned r = 0; r < sizeof(stKeyRows); r++) {
         uint16_t n = stKeyRows[r];
-        uint16_t w = width / n;
+        uint16_t w = (uint16_t)(width / n);
+        uint16_t bw = (uint16_t)(w - 2);
+        uint16_t bh = (uint16_t)(rowH - 2);
         for (unsigned c = 0; c < n; c++, k++) {
             uint32_t key = stKeys[k].key;
             bool on = (seen & key) != 0;
             bool now = (last & key) != 0;
-            point_t box = { (uint16_t)(pad + c * w), pos.y };
-            color_t fill = now ? stLast : stPass;
+            point_t box = { (int16_t)(pad + c * w), y };
 
-            if (on)
-                gfx_drawRect(box, w - 2, rowH - 2, fill, true);
-            else
-                gfx_drawRect(box, w - 2, rowH - 2, stMuted, false);
-            point_t t = { box.x, (uint16_t)(box.y + rowH - 4) };
-            // Centred in the box: print centred on a box-wide line
-            uint16_t tw = (uint16_t)(strlen(stKeys[k].name) * 5);
-            t.x = (uint16_t)(box.x + ((w - 2 > tw) ? (w - 2 - tw) / 2 : 0));
-            gfx_print(t, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
-                      on ? color_black : color_white, "%s", stKeys[k].name);
+#ifdef CONFIG_PIX_FMT_RGB565
+            color_t fill = now ? _ui_tint(UI_COLOR_WARN, 64)
+                         : on  ? _ui_tint(UI_COLOR_RX, 52)
+                               : UI_COLOR_SURFACE;
+            color_t border = now ? UI_COLOR_WARN
+                           : on  ? UI_COLOR_RX
+                                 : UI_COLOR_HAIRLINE;
+            color_t ink = now ? UI_COLOR_WARN
+                        : on  ? UI_COLOR_RX
+                              : UI_COLOR_TEXT_2;
+            gfx_drawRoundRect(box, bw, bh, 2, fill, true);
+            gfx_drawRoundRect(box, bw, bh, 2, border, false);
+#else
+            color_t ink = on ? color_black : color_white;
+            gfx_drawRect(box, bw, bh, color_white, on);
+#endif
+            uint16_t tw = _ui_menuTextWidth(FONT_SIZE_6PT, stKeys[k].name);
+            point_t t = {
+                (int16_t)(box.x + ((bw > tw) ? (bw - tw) / 2 : 0)),
+                (int16_t)(box.y + (bh - cap) / 2 + cap - 1)
+            };
+            gfx_printBuffer(t, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, ink,
+                            stKeys[k].name);
             if (now && lastText[0] == '\0')
                 snprintf(lastText, sizeof(lastText), "%s%s",
                          stKeys[k].name,
                          ui_state->selftest_keys_long ? " long" : "");
         }
-        pos.y += rowH;
+        y = (int16_t)(y + rowH);
     }
 
-    point_t foot = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 2) };
     if (lastText[0] != '\0')
-        gfx_print(foot, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, stLast,
-                  "Last: %s", lastText);
+        snprintf(footBuf, sizeof(footBuf), "Last: %s", lastText);
     else if (last != 0)
-        gfx_print(foot, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, stLast,
-                  "Last: 0x%08lx", (unsigned long)last);
+        snprintf(footBuf, sizeof(footBuf), "Last: 0x%08lx",
+                 (unsigned long)last);
+
+    if (footBuf[0] != '\0')
+        _ui_drawHintBar(footBuf, NULL, "2xRed:exit");
     else
-        gfx_print(foot, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, stMuted,
-                  "Press each key. Red twice to leave");
+        _ui_drawHintBar("Press keys", NULL, "2xRed:exit");
 }
 
-static void _ui_drawSelfTestRegs(ui_state_t *ui_state, point_t pos)
+static void _ui_drawSelfTestRegs(ui_state_t *ui_state)
 {
-    const uint16_t rowH = 9;
-    const uint16_t pad = layout.horizontal_pad;
-    uint16_t rows = _ui_selfTestRows(rowH);
+    const uint16_t rowH = 11;
+    const int16_t pad = UI_MARGIN;
+    uint16_t rows = (uint16_t)((UI_SCREEN_H - UI_LIST_Y) / rowH);
+    if (rows == 0)
+        rows = 1;
     uint16_t total = 0;
     uint8_t addr;
     uint16_t value;
@@ -1307,56 +1568,57 @@ static void _ui_drawSelfTestRegs(ui_state_t *ui_state, point_t pos)
     while (selftest_reg(total, &addr, NULL))
         total++;
     if (total == 0) {
-        gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                  stMuted, "No registers");
+        point_t p = { 0, (int16_t)(UI_CONTENT_Y + 34) };
+        gfx_print(p, layout.menu_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_3,
+                  "No registers");
         return;
     }
 
     // Two registers a line
-    uint16_t lines = (total + 1) / 2;
+    uint16_t lines = (uint16_t)((total + 1) / 2);
     if (ui_state->selftest_scroll + rows > lines)
         ui_state->selftest_scroll = (lines > rows) ? lines - rows : 0;
+    bool hasScroll = (lines > rows);
+    uint16_t colW = (uint16_t)((UI_SCREEN_W - 2 * pad
+                                - (hasScroll ? UI_SCROLLBAR_W : 0)) / 2);
 
-    pos.y -= layout.menu_h - rowH;
-    for (uint16_t l = ui_state->selftest_scroll; l < lines && rows > 0;
-         l++, rows--) {
+    int16_t y = (int16_t)(UI_LIST_Y + 9);
+    for (uint16_t item = 0; item < rows && (ui_state->selftest_scroll + item) < lines;
+         item++) {
+        uint16_t l = (uint16_t)(ui_state->selftest_scroll + item);
         for (uint16_t c = 0; c < 2; c++) {
-            uint16_t n = l * 2 + c;
+            uint16_t n = (uint16_t)(l * 2 + c);
             if (!selftest_reg(n, &addr, &value))
                 break;
-            point_t at = { (uint16_t)(pad + c * CONFIG_SCREEN_WIDTH / 2),
-                           pos.y };
-            gfx_print(at, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, stMuted, "%02X",
-                      addr);
-            at.x += 18;
-            gfx_print(at, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, color_white,
+            point_t at = { (int16_t)(pad + c * colW), y };
+            gfx_print(at, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_3,
+                      "%02X", addr);
+            at.x = (int16_t)(at.x + 18);
+            gfx_print(at, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT,
                       "%04X", value);
         }
-        pos.y += rowH;
+        y = (int16_t)(y + rowH);
     }
+    _ui_drawScrollbar(ui_state->selftest_scroll, rows, lines, UI_SCREEN_H);
 }
 
 void _ui_drawSelfTest(ui_state_t *ui_state)
 {
     uint8_t page = ui_state->selftest_page % SELFTEST_PAGES;
-    point_t pos = { layout.horizontal_pad, layout.line1_pos.y };
-
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
-              "%s %u/%u", stPageNames[page], page + 1, SELFTEST_PAGES);
+    _ui_drawHeader(stPageNames[page], page, SELFTEST_PAGES);
 
     switch (page) {
         case SELFTEST_PAGE_PARTS:
-            _ui_drawSelfTestParts(ui_state, pos);
+            _ui_drawSelfTestParts(ui_state);
             break;
         case SELFTEST_PAGE_LIVE:
-            _ui_drawSelfTestLive(ui_state, pos);
+            _ui_drawSelfTestLive(ui_state);
             break;
         case SELFTEST_PAGE_KEYS:
-            _ui_drawSelfTestKeys(ui_state, pos);
+            _ui_drawSelfTestKeys(ui_state);
             break;
         default:
-            _ui_drawSelfTestRegs(ui_state, pos);
+            _ui_drawSelfTestRegs(ui_state);
             break;
     }
 }
@@ -1601,7 +1863,10 @@ int _ui_getBackupRestoreEntryName(char *buf, uint8_t max_len, uint8_t index)
 int _ui_getInfoEntryName(char *buf, uint8_t max_len, uint8_t index)
 {
     if(index >= info_num) return -1;
-    sniprintf(buf, max_len, "%s", info_items[index]);
+    const char *name = info_items[index];
+    if(index == 0 && name[0] == '\0')
+        name = "Version";
+    sniprintf(buf, max_len, "%s", name);
     return 0;
 }
 
@@ -1850,8 +2115,16 @@ static int _ui_getChannelModeEntry(char *buf, uint8_t max_len, uint8_t index)
     int mode = _ui_channelModeAt(index);
     if (mode < 0)
         return -1;
-    sniprintf(buf, max_len, "%s (%d)", _ui_channelModeName((uint8_t)mode),
-              _ui_channelCountOfMode((uint8_t)mode));
+    sniprintf(buf, max_len, "%s", _ui_channelModeName((uint8_t)mode));
+    return 0;
+}
+
+static int _ui_getChannelModeValue(char *buf, uint8_t max_len, uint8_t index)
+{
+    int mode = _ui_channelModeAt(index);
+    if (mode < 0)
+        return -1;
+    sniprintf(buf, max_len, "%d ch", _ui_channelCountOfMode((uint8_t)mode));
     return 0;
 }
 
@@ -1870,68 +2143,95 @@ static int _ui_getChannelOfModeName(char *buf, uint8_t max_len, uint8_t index)
 
 void _ui_drawMenuTop(ui_state_t* ui_state)
 {
-    gfx_clearScreen();
-    // Print "Menu" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->menu);
-    // Print menu entries
-    _ui_drawMenuList(ui_state->menu_selected, _ui_getMenuTopEntryName);
+    _ui_drawHeader(currentLanguage->menu, ui_state->menu_selected, menu_num);
+    _ui_drawMenuListStyled(ui_state->menu_selected, _ui_getMenuTopEntryName,
+                           true, true);
 }
 
 void _ui_drawMenuBank(ui_state_t* ui_state)
 {
-    gfx_clearScreen();
-    // Print "Bank" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->banks);
-    // Print bank entries
+    uint8_t total = _ui_probeMenuCount(_ui_getBankName);
+    _ui_drawHeader(currentLanguage->banks, ui_state->menu_selected, total);
     _ui_drawMenuList(ui_state->menu_selected, _ui_getBankName);
 }
 
 void _ui_drawMenuChannel(ui_state_t* ui_state)
 {
-    gfx_clearScreen();
     if (ui_state->channel_mode == 0) {
         // The modes that have channels
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, currentLanguage->channels);
-        _ui_drawMenuList(ui_state->menu_selected, _ui_getChannelModeEntry);
+        uint8_t total = _ui_channelModeCount();
+        _ui_drawHeader(currentLanguage->channels, ui_state->menu_selected,
+                       total);
+        if (total == 0) {
+            point_t p = { 0, (int16_t)(UI_CONTENT_Y
+                              + (UI_SCREEN_H - UI_CONTENT_Y) / 2) };
+            gfx_print(p, layout.menu_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_3,
+                      "No channels");
+            return;
+        }
+        _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                              _ui_getChannelModeEntry,
+                              _ui_getChannelModeValue);
         return;
     }
     // The channels of the mode picked
     listedMode = ui_state->channel_mode - 1;
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "%s %s", _ui_channelModeName(listedMode),
-              currentLanguage->channels);
-    _ui_drawMenuList(ui_state->menu_selected, _ui_getChannelOfModeName);
+    int count = _ui_channelCountOfMode(listedMode);
+    char title[32];
+    snprintf(title, sizeof(title), "%s %s", _ui_channelModeName(listedMode),
+             currentLanguage->channels);
+    _ui_drawHeader(title, ui_state->menu_selected,
+                   (count > 0) ? (uint16_t)count : 0);
+    if (count <= 0) {
+        point_t p = { 0, (int16_t)(UI_CONTENT_Y
+                          + (UI_SCREEN_H - UI_CONTENT_Y) / 2) };
+        gfx_print(p, layout.menu_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_3,
+                  "No channels");
+        return;
+    }
+    _ui_drawMenuListStyled(ui_state->menu_selected, _ui_getChannelOfModeName,
+                           false, false);
 }
 
 #ifdef CONFIG_GPS
 void _ui_drawMenuGPS()
 {
-    char *fix_buf, *type_buf;
-    gfx_clearScreen();
-    // Print "GPS" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->gps);
-    point_t fix_pos = {layout.line2_pos.x, CONFIG_SCREEN_HEIGHT * 2 / 5};
+    const char *fix_buf, *type_buf;
+    _ui_drawHeader(currentLanguage->gps, 0, 0);
+
     // Print GPS status, if no fix, hide details
-    if(!last_state.gpsDetected)
+    const char *statusMsg = NULL;
+    uint8_t statusKind = UI_BADGE_NEUTRAL;
+    if (!last_state.gpsDetected) {
+        statusMsg = currentLanguage->noGps;
+        statusKind = UI_BADGE_TX;
+    } else if (!last_state.settings.gps_enabled) {
+        statusMsg = currentLanguage->gpsOff;
+        statusKind = UI_BADGE_NEUTRAL;
+    } else if (last_state.gps_data.fix_quality == FIX_QUALITY_NO_FIX) {
+        statusMsg = currentLanguage->noFix;
+        statusKind = UI_BADGE_WARN;
+    } else if (last_state.gps_data.fix_quality == FIX_QUALITY_ESTIMATED) {
+        statusMsg = currentLanguage->fixLost;
+        statusKind = UI_BADGE_WARN;
+    }
+
+    if (statusMsg != NULL) {
+#if CONFIG_SCREEN_HEIGHT > 127
+        point_t card = { UI_MARGIN, (int16_t)(UI_CONTENT_Y + 6) };
+        _ui_drawCard(card, (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN), 34);
+        uint16_t bw = _ui_pillWidth(FONT_SIZE_6PT, statusMsg);
+        point_t bp = { (int16_t)((UI_SCREEN_W - bw) / 2),
+                       (int16_t)(card.y + (34 - UI_PILL_H) / 2) };
+        _ui_drawBadge(bp, statusMsg, statusKind);
+#else
+        point_t fix_pos = { layout.line2_pos.x, CONFIG_SCREEN_HEIGHT * 2 / 5 };
         gfx_print(fix_pos, layout.line3_large_font, TEXT_ALIGN_CENTER,
-                  color_white, currentLanguage->noGps);
-    else if(!last_state.settings.gps_enabled)
-        gfx_print(fix_pos, layout.line3_large_font, TEXT_ALIGN_CENTER,
-                  color_white, currentLanguage->gpsOff);
-    else if (last_state.gps_data.fix_quality == FIX_QUALITY_NO_FIX)
-        gfx_print(fix_pos, layout.line3_large_font, TEXT_ALIGN_CENTER,
-                  color_white, currentLanguage->noFix);
-    else if (last_state.gps_data.fix_quality == FIX_QUALITY_ESTIMATED)
-        gfx_print(fix_pos, layout.line3_large_font, TEXT_ALIGN_CENTER,
-                  color_white, currentLanguage->fixLost);
-    else
-    {
-        switch(last_state.gps_data.fix_quality)
-        {
+                  UI_COLOR_TEXT, "%s", statusMsg);
+        (void)statusKind;
+#endif
+    } else {
+        switch (last_state.gps_data.fix_quality) {
             case FIX_QUALITY_GPS:
                 fix_buf = "GPS";
                 break;
@@ -1946,12 +2246,11 @@ void _ui_drawMenuGPS()
                 fix_buf = "RTK";
                 break;
             default:
-                fix_buf = (char*)currentLanguage->error;
+                fix_buf = currentLanguage->error;
                 break;
         }
 
-        switch(last_state.gps_data.fix_type)
-        {
+        switch (last_state.gps_data.fix_type) {
             case FIX_TYPE_NOT_AVAIL:
                 type_buf = "";
                 break;
@@ -1962,52 +2261,78 @@ void _ui_drawMenuGPS()
                 type_buf = "3D";
                 break;
             default:
-                type_buf = (char*)currentLanguage->error;
+                type_buf = currentLanguage->error;
                 break;
         }
-        gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
-                  color_white, fix_buf);
 
-        // Convert from signed longitude, to unsigned + direction
-        int32_t latitude     = abs(last_state.gps_data.latitude);
-        uint8_t latitude_int = latitude / 1000000;
+        int32_t latitude = abs(last_state.gps_data.latitude);
+        uint8_t latitude_int = (uint8_t)(latitude / 1000000);
         int32_t latitude_dec = latitude % 1000000;
-        char *direction_lat  = (last_state.gps_data.latitude < 0) ? "S     " : "N     ";
+        char dirLat = (last_state.gps_data.latitude < 0) ? 'S' : 'N';
 
-        gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, direction_lat);
-        gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_RIGHT,
-                  color_white, "%d.%.6d", latitude_int, latitude_dec);
-        gfx_print(layout.line2_pos, layout.top_font, TEXT_ALIGN_LEFT,
-                  color_white, type_buf);
-
-        // Convert from signed longitude, to unsigned + direction
-        int32_t longitude     = abs(last_state.gps_data.longitude);
-        uint8_t longitude_int = longitude / 1000000;
+        int32_t longitude = abs(last_state.gps_data.longitude);
+        uint8_t longitude_int = (uint8_t)(longitude / 1000000);
         int32_t longitude_dec = longitude % 1000000;
-        char *direction_lon   = (last_state.gps_data.longitude < 0) ? "W     " : "E     ";
+        char dirLon = (last_state.gps_data.longitude < 0) ? 'W' : 'E';
 
-        gfx_print(layout.line2_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, direction_lon);
+        char latStr[20], lonStr[20];
+        snprintf(latStr, sizeof(latStr), "%c %u.%06ld", dirLat,
+                 (unsigned)latitude_int, (long)latitude_dec);
+        snprintf(lonStr, sizeof(lonStr), "%c %u.%06ld", dirLon,
+                 (unsigned)longitude_int, (long)longitude_dec);
+
+#if CONFIG_SCREEN_HEIGHT > 127
+        point_t card = { UI_MARGIN, (int16_t)(UI_CONTENT_Y + 3) };
+        _ui_drawCard(card, (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN), 36);
+        point_t fbp = { (int16_t)(card.x + 5), (int16_t)(card.y + 4) };
+        _ui_drawBadge(fbp, fix_buf, UI_BADGE_RX);
+        if (type_buf[0] != '\0') {
+            point_t tbp = { (int16_t)(card.x + 5), (int16_t)(card.y + 20) };
+            _ui_drawBadge(tbp, type_buf, UI_BADGE_ACCENT);
+        }
+        int16_t rx = (int16_t)(UI_SCREEN_W - UI_MARGIN - 5);
+        uint16_t latW = _ui_menuTextWidth(FONT_SIZE_6PT, latStr);
+        uint16_t lonW = _ui_menuTextWidth(FONT_SIZE_6PT, lonStr);
+        point_t latP = { (int16_t)(rx - latW), (int16_t)(card.y + 13) };
+        point_t lonP = { (int16_t)(rx - lonW), (int16_t)(card.y + 29) };
+        gfx_printBuffer(latP, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT,
+                        latStr);
+        gfx_printBuffer(lonP, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT,
+                        lonStr);
+
+        char spdStr[16], altStr[16];
+        snprintf(spdStr, sizeof(spdStr), "S %dkm/h", last_state.gps_data.speed);
+        snprintf(altStr, sizeof(altStr), "A %dm", last_state.gps_data.altitude);
+        _ui_drawHintBar(spdStr, NULL, altStr);
+#else
+        gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
+                  UI_COLOR_TEXT, "%s", fix_buf);
+        gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_RIGHT,
+                  UI_COLOR_TEXT, "%s", latStr);
+        gfx_print(layout.line2_pos, layout.top_font, TEXT_ALIGN_LEFT,
+                  UI_COLOR_TEXT, "%s", type_buf);
         gfx_print(layout.line2_pos, layout.top_font, TEXT_ALIGN_RIGHT,
-                  color_white, "%d.%.6d", longitude_int, longitude_dec);
+                  UI_COLOR_TEXT, "%s", lonStr);
         gfx_print(layout.bottom_pos, layout.bottom_font, TEXT_ALIGN_CENTER,
-                  color_white, "S %dkm/h  A %dm",
-                  last_state.gps_data.speed,
-                  last_state.gps_data.altitude);
+                  UI_COLOR_TEXT_2, "S %dkm/h  A %dm",
+                  last_state.gps_data.speed, last_state.gps_data.altitude);
+#endif
     }
+
     // Draw compass
-    point_t compass_pos = {layout.horizontal_pad * 2, CONFIG_SCREEN_HEIGHT / 2};
+    point_t compass_pos = { (int16_t)(UI_MARGIN + 2),
+                            (int16_t)(CONFIG_SCREEN_HEIGHT / 2 - 2) };
     gfx_drawGPScompass(compass_pos,
                        CONFIG_SCREEN_WIDTH / 9 + 2,
                        last_state.gps_data.tmg_true,
                        last_state.gps_data.fix_quality != 0 &&
                        last_state.gps_data.fix_quality != 6);
     // Draw satellites bar graph
-    point_t bar_pos = {layout.line3_large_pos.x + CONFIG_SCREEN_WIDTH * 1 / 3, CONFIG_SCREEN_HEIGHT / 2};
+    point_t bar_pos = { (int16_t)(CONFIG_SCREEN_WIDTH / 3 + 4),
+                        (int16_t)(CONFIG_SCREEN_HEIGHT / 2 - 2) };
     gfx_drawGPSgraph(bar_pos,
-                     (CONFIG_SCREEN_WIDTH * 2 / 3) - layout.horizontal_pad,
-                     CONFIG_SCREEN_HEIGHT / 3,
+                     (uint16_t)((CONFIG_SCREEN_WIDTH * 2 / 3) - UI_MARGIN - 4),
+                     (uint16_t)(CONFIG_SCREEN_HEIGHT / 3),
                      last_state.gps_data.satellites,
                      last_state.gps_data.active_sats);
 }
@@ -2015,44 +2340,65 @@ void _ui_drawMenuGPS()
 
 void _ui_drawMenuSettings(ui_state_t* ui_state)
 {
-    gfx_clearScreen();
-    // Print "Settings" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->settings);
-    // Print menu entries
+    _ui_drawHeader(currentLanguage->settings, ui_state->menu_selected,
+                   settings_num);
     _ui_drawMenuList(ui_state->menu_selected, _ui_getSettingsEntryName);
 }
 
 void _ui_drawMenuBackupRestore(ui_state_t* ui_state)
 {
-    gfx_clearScreen();
-    // Print "Backup & Restore" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->backupAndRestore);
-    // Print menu entries
+    _ui_drawHeader(currentLanguage->backupAndRestore, ui_state->menu_selected,
+                   backup_restore_num);
     _ui_drawMenuList(ui_state->menu_selected, _ui_getBackupRestoreEntryName);
+}
+
+static void _ui_drawFlashTransfer(const char *title, const char *actionLine)
+{
+    _ui_drawHeader(title, 0, 0);
+#if CONFIG_SCREEN_HEIGHT > 127
+    point_t card = { UI_MARGIN, (int16_t)(UI_CONTENT_Y + 8) };
+    uint16_t cardW = (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN);
+    uint16_t cardH = 84;
+    _ui_drawCard(card, cardW, cardH);
+
+    point_t l1 = { 0, (int16_t)(card.y + 24) };
+    gfx_print(l1, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_2, "%s",
+              currentLanguage->connectToRTXTool);
+    point_t l2 = { 0, (int16_t)(card.y + 42) };
+    gfx_print(l2, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_2, "%s",
+              actionLine);
+
+    uint16_t pw = _ui_pillWidth(FONT_SIZE_6PT, currentLanguage->pressPTTToStart);
+    if (pw < cardW - 8) {
+        point_t bp = { (int16_t)((UI_SCREEN_W - pw) / 2),
+                       (int16_t)(card.y + 58) };
+        _ui_drawBadge(bp, currentLanguage->pressPTTToStart, UI_BADGE_ACCENT);
+    } else {
+        point_t l3 = { 0, (int16_t)(card.y + 68) };
+        gfx_print(l3, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_ACCENT, "%s",
+                  currentLanguage->pressPTTToStart);
+    }
+#else
+    point_t line = layout.line2_pos;
+    gfx_print(line, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT, "%s",
+              currentLanguage->connectToRTXTool);
+    line.y += 12;
+    gfx_print(line, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT, "%s",
+              actionLine);
+    line.y += 12;
+    gfx_print(line, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_ACCENT, "%s",
+              currentLanguage->pressPTTToStart);
+#endif
 }
 
 void _ui_drawMenuBackup(ui_state_t* ui_state)
 {
     (void) ui_state;
 
-    gfx_clearScreen();
-    // Print "Flash Backup" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->flashBackup);
-    // Print backup message
-    point_t line = layout.line2_pos;
-    gfx_print(line, FONT_SIZE_8PT, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->connectToRTXTool);
-    line.y += 18;
-    gfx_print(line, FONT_SIZE_8PT, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->toBackupFlashAnd);
-    line.y += 18;
-    gfx_print(line, FONT_SIZE_8PT, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->pressPTTToStart);
+    _ui_drawFlashTransfer(currentLanguage->flashBackup,
+                          currentLanguage->toBackupFlashAnd);
 
-   if (!platform_getPttStatus())
+    if (!platform_getPttStatus())
         return;
 
     state.devStatus     = DATATRANSFER;
@@ -2063,20 +2409,8 @@ void _ui_drawMenuRestore(ui_state_t* ui_state)
 {
     (void) ui_state;
 
-    gfx_clearScreen();
-    // Print "Flash Restore" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->flashRestore);
-    // Print backup message
-    point_t line = layout.line2_pos;
-    gfx_print(line, FONT_SIZE_8PT, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->connectToRTXTool);
-    line.y += 18;
-    gfx_print(line, FONT_SIZE_8PT, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->toRestoreFlashAnd);
-    line.y += 18;
-    gfx_print(line, FONT_SIZE_8PT, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->pressPTTToStart);
+    _ui_drawFlashTransfer(currentLanguage->flashRestore,
+                          currentLanguage->toRestoreFlashAnd);
 
     if (!platform_getPttStatus())
         return;
@@ -2087,75 +2421,253 @@ void _ui_drawMenuRestore(ui_state_t* ui_state)
 
 void _ui_drawMenuInfo(ui_state_t* ui_state)
 {
-    gfx_clearScreen();
-    // Print "Info" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->info);
-    // Print menu entries
+    _ui_drawHeader(currentLanguage->info, ui_state->menu_selected, info_num);
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected, _ui_getInfoEntryName,
                            _ui_getInfoValueName);
 }
 
 void _ui_drawMenuAbout(ui_state_t* ui_state)
 {
-    gfx_clearScreen();
+    _ui_drawHeader(currentLanguage->about, 0, 0);
 
-    point_t logo_pos;
-    if(CONFIG_SCREEN_HEIGHT >= 100)
-    {
-        logo_pos.x = 0;
-        logo_pos.y = CONFIG_SCREEN_HEIGHT / 5;
-#ifdef CONFIG_SPLASH_LOGO
-        // The firmware's own logo, as on the start screen
-        gfx_print(logo_pos, FONT_SIZE_12PT, TEXT_ALIGN_CENTER, yellow_fab413,
-                  CONFIG_SPLASH_LOGO);
-#else
-        gfx_print(logo_pos, FONT_SIZE_12PT, TEXT_ALIGN_CENTER, yellow_fab413,
-                  "O P N\nR T X");
+    // Strip firmware tag prefix for compact version display
+    const char *ver = GIT_VERSION;
+    if (strncmp(ver, "ultra62-", 8) == 0 || strncmp(ver, "super62-", 8) == 0)
+        ver += 8;
+
+#if CONFIG_SCREEN_HEIGHT > 127
+    // Version label right-aligned inside the top bar
+    char verShort[48];
+    snprintf(verShort, sizeof(verShort), "%s", ver);
+    _ui_fitMenuText(verShort, FONT_SIZE_6PT, 76);
+    uint16_t vw = _ui_menuTextWidth(FONT_SIZE_6PT, verShort);
+    point_t vp = { (int16_t)(UI_SCREEN_W - UI_MARGIN - vw), UI_TOPBAR_BASE_S };
+    gfx_printBuffer(vp, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_3,
+                    verShort);
+
+    // Brand hero card
+    const int16_t cardX = UI_MARGIN;
+    const int16_t cardY = (int16_t)(UI_CONTENT_Y + 3);
+    const uint16_t cardW = (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN);
+    const uint16_t cardH = 36;
+    point_t cp = { cardX, cardY };
+    _ui_drawCard(cp, cardW, cardH);
+
+#ifdef CONFIG_PIX_FMT_RGB565
+    point_t rail = { cardX, (int16_t)(cardY + 5) };
+    gfx_drawRect(rail, UI_RAIL_W, (uint16_t)(cardH - 10), UI_COLOR_BRAND, true);
 #endif
-    }
-    else
-    {
-        logo_pos.x = layout.horizontal_pad;
-        logo_pos.y = layout.line3_large_h;
-        gfx_print(logo_pos, layout.line3_large_font, TEXT_ALIGN_CENTER,
-                  yellow_fab413, currentLanguage->openRTX);
-    }
 
-    point_t pos = {CONFIG_SCREEN_WIDTH / 7, CONFIG_SCREEN_HEIGHT - (layout.menu_h * 3) - 5};
-    uint8_t entries_in_screen = (CONFIG_SCREEN_HEIGHT - 1 - pos.y) / layout.menu_h + 1;
-    uint8_t max_scroll = author_num - entries_in_screen;
+    point_t brandPos = { (int16_t)(cardX + 9), (int16_t)(cardY + 17) };
+#ifdef CONFIG_SPLASH_LOGO
+    uint16_t ultraW = _ui_menuTextWidth(FONT_SIZE_10PT, "ULTRA ");
+    gfx_printBuffer(brandPos, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT,
+                    "ULTRA");
+    point_t numPos = { (int16_t)(brandPos.x + ultraW), brandPos.y };
+    gfx_printBuffer(numPos, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, UI_COLOR_BRAND,
+                    "62");
+#else
+    gfx_printBuffer(brandPos, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, UI_COLOR_BRAND,
+                    currentLanguage->openRTX);
+#endif
 
-    if(ui_state->menu_selected >= max_scroll)
+    point_t subPos = { (int16_t)(cardX + 9), (int16_t)(cardY + 30) };
+    gfx_printBuffer(subPos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2,
+                    "OpenRTX Firmware");
+
+    point_t sigPos = { (int16_t)(cardX + cardW - 21), (int16_t)(cardY + 10) };
+    gfx_drawSignalBars(sigPos, 16, 4, 4, UI_COLOR_ACCENT, UI_COLOR_TRACK);
+
+    // Scrollable credits section below brand card
+    const int16_t listTop = (int16_t)(cardY + cardH + 5);
+    const uint16_t rowH = 16;
+    uint8_t entries_in_screen = (uint8_t)((UI_SCREEN_H - listTop) / rowH);
+    if (entries_in_screen == 0)
+        entries_in_screen = 1;
+    uint8_t max_scroll = (author_num > entries_in_screen)
+                       ? (uint8_t)(author_num - entries_in_screen) : 0;
+
+    if (ui_state->menu_selected > max_scroll)
         ui_state->menu_selected = max_scroll;
 
-    for(uint8_t item = 0; item < entries_in_screen; item++)
-    {
-        uint8_t elem = ui_state->menu_selected + item;
-        gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT, color_white, authors[elem]);
-        pos.y += layout.menu_h;
+    int16_t y = listTop;
+    for (uint8_t item = 0; item < entries_in_screen; item++) {
+        uint8_t elem = (uint8_t)(ui_state->menu_selected + item);
+        if (elem >= author_num)
+            break;
+        const char *line = authors[elem];
+        size_t len = strlen(line);
+        bool isHeading = (len > 0 && line[len - 1] == ':');
+        fontSize_t font = isHeading ? FONT_SIZE_6PT : FONT_SIZE_8PT;
+        color_t ink = isHeading ? UI_COLOR_ACCENT : UI_COLOR_TEXT;
+        int16_t base = (int16_t)(y + (isHeading ? 11 : 12));
+        point_t lp = { (int16_t)(UI_MARGIN + (isHeading ? 2 : 6)), base };
+        gfx_printBuffer(lp, font, TEXT_ALIGN_LEFT, ink, line);
+        y = (int16_t)(y + rowH);
     }
+
+    // Thin scrollbar aligned to the credits region
+    if (author_num > entries_in_screen) {
+        int16_t sx = (int16_t)(UI_SCREEN_W - 3);
+        int16_t trackH = (int16_t)(UI_SCREEN_H - 3 - listTop);
+        if (trackH >= 8) {
+            point_t tp = { sx, listTop };
+            gfx_drawRoundRect(tp, 2, (uint16_t)trackH, 1, UI_COLOR_TRACK, true);
+            int16_t thumbH = (int16_t)((int32_t)trackH * entries_in_screen
+                                       / author_num);
+            if (thumbH < 6)
+                thumbH = 6;
+            if (thumbH > trackH)
+                thumbH = trackH;
+            int16_t thumbY = listTop;
+            if (max_scroll > 0 && trackH > thumbH)
+                thumbY = (int16_t)(listTop
+                         + (int32_t)(trackH - thumbH) * ui_state->menu_selected
+                           / max_scroll);
+            point_t bp = { sx, thumbY };
+            gfx_drawRoundRect(bp, 2, (uint16_t)thumbH, 1, UI_COLOR_TEXT_3, true);
+        }
+    }
+#else
+    point_t logo_pos = { UI_MARGIN, (int16_t)(UI_CONTENT_Y + 9) };
+    gfx_print(logo_pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_BRAND, "%s",
+              currentLanguage->openRTX);
+
+    int16_t listTop = (int16_t)(UI_CONTENT_Y + 14);
+    uint8_t entries_in_screen = (uint8_t)((UI_SCREEN_H - listTop) / UI_ROW_H);
+    if (entries_in_screen == 0)
+        entries_in_screen = 1;
+    uint8_t max_scroll = (author_num > entries_in_screen)
+                       ? (uint8_t)(author_num - entries_in_screen) : 0;
+    if (ui_state->menu_selected > max_scroll)
+        ui_state->menu_selected = max_scroll;
+
+    int16_t y = listTop;
+    for (uint8_t item = 0; item < entries_in_screen; item++) {
+        uint8_t elem = (uint8_t)(ui_state->menu_selected + item);
+        if (elem >= author_num)
+            break;
+        point_t lp = { UI_MARGIN, (int16_t)(y + UI_ROW_BASELINE) };
+        gfx_printBuffer(lp, layout.menu_font, TEXT_ALIGN_LEFT, UI_COLOR_TEXT,
+                        authors[elem]);
+        y = (int16_t)(y + UI_ROW_H);
+    }
+    (void)ver;
+#endif
 }
 
 void _ui_drawSettingsDisplay(ui_state_t* ui_state)
 {
-    gfx_clearScreen();
-    // Print "Display" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->display);
-    // Print display settings entries
-    _ui_drawMenuListValue(ui_state, ui_state->menu_selected, _ui_getDisplayEntryName,
-                           _ui_getDisplayValueName);
+    _ui_drawHeader(currentLanguage->display, ui_state->menu_selected,
+                   display_num);
+
+#if defined(CONFIG_PIX_FMT_RGB565) && (CONFIG_SCREEN_HEIGHT > 127)
+    uint8_t rows = UI_LIST_ROWS(UI_SCREEN_H);
+    if (rows == 0)
+        rows = 1;
+    uint8_t total = display_num;
+    uint8_t scroll = (uint8_t)_ui_listFirst(ui_state->menu_selected, rows, total);
+    bool hasScroll = (total > rows);
+    char entry_buf[MAX_ENTRY_LEN] = "";
+    char value_buf[MAX_ENTRY_LEN] = "";
+
+    for (uint8_t item = 0; item < rows; item++) {
+        uint8_t idx = (uint8_t)(item + scroll);
+        if (idx >= total)
+            break;
+        _ui_getDisplayEntryName(entry_buf, sizeof(entry_buf), idx);
+        _ui_getDisplayValueName(value_buf, sizeof(value_buf), idx);
+
+        bool isSel = (idx == ui_state->menu_selected);
+        bool editing = isSel && ui_state->edit_mode;
+        int16_t top = (int16_t)(UI_LIST_Y + item * UI_ROW_H);
+
+        if (isSel) {
+            bool editModeChanged = priorEditMode != ui_state->edit_mode;
+            priorEditMode = ui_state->edit_mode;
+            if (editModeChanged)
+                priorSelectedMenuName[0] = '\0';
+            if (!ui_state->edit_mode || editModeChanged)
+                announceMenuItemIfNeeded(entry_buf, value_buf,
+                                         ui_state->edit_mode);
+        }
+
+        // Render compact inline slider bar for percentage/level settings
+        bool hasBar = false;
+        uint16_t barVal = 0;
+        uint16_t barMax = 100;
+#ifdef CONFIG_SCREEN_BRIGHTNESS
+        if (idx == D_BRIGHTNESS) {
+            hasBar = true;
+            barVal = last_state.settings.brightness;
+            barMax = 100;
+        }
+#endif
+#ifdef CONFIG_SCREEN_CONTRAST
+        if (idx == D_CONTRAST) {
+            hasBar = true;
+            barVal = last_state.settings.contrast;
+            barMax = 255;
+        }
+#endif
+        if (idx == D_DIM_LEVEL) {
+            uint8_t pct = last_state.settings.dimLevel;
+            hasBar = true;
+            barVal = (pct == 0) ? DIM_LEVEL_DEFAULT : pct;
+            barMax = 100;
+        }
+
+        if (hasBar) {
+            color_t ink = _ui_drawListRow(top, isSel, editing, hasScroll);
+            int16_t left = UI_MARGIN + 2;
+            int16_t right = UI_SCREEN_W - UI_MARGIN
+                          - (hasScroll ? UI_SCROLLBAR_W : 0);
+            uint16_t valW = _ui_menuTextWidth(FONT_SIZE_6PT, value_buf);
+            uint16_t valColW = _ui_menuTextWidth(FONT_SIZE_6PT, "100%");
+            if (valW > valColW)
+                valColW = valW;
+            const uint16_t barW = 22;
+            const uint16_t barH = 4;
+            int16_t valX = (int16_t)(right - valW);
+            int16_t barX = (int16_t)(right - valColW - 4 - barW);
+            int16_t barY = (int16_t)(top + (UI_ROW_H - barH) / 2);
+
+            uint16_t maxLabel = (barX > left + UI_GAP)
+                              ? (uint16_t)(barX - left - UI_GAP) : 0;
+            _ui_fitMenuText(entry_buf, layout.menu_font, maxLabel);
+            point_t lp = { left, (int16_t)(top + UI_ROW_BASELINE) };
+            gfx_printBuffer(lp, layout.menu_font, TEXT_ALIGN_LEFT, ink,
+                            entry_buf);
+
+            color_t fill = editing ? UI_COLOR_WARN
+                         : isSel   ? UI_COLOR_ACCENT
+                                   : UI_COLOR_TEXT_2;
+            point_t mp = { barX, barY };
+            _ui_drawMeter(mp, barW, barH, barVal, barMax, fill, 0);
+
+            color_t vInk = editing ? UI_COLOR_WARN
+                         : isSel   ? UI_COLOR_ACCENT
+                                   : UI_COLOR_TEXT_2;
+            point_t vp = { valX, (int16_t)(top + UI_ROW_BASELINE) };
+            gfx_printBuffer(vp, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, vInk,
+                            value_buf);
+        } else {
+            _ui_drawValueRow(top, entry_buf, value_buf, isSel, editing,
+                             hasScroll);
+        }
+    }
+    _ui_drawScrollbar(scroll, rows, total, UI_SCREEN_H);
+#else
+    _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                          _ui_getDisplayEntryName, _ui_getDisplayValueName);
+#endif
 }
 
 #ifdef CONFIG_GPS
 void _ui_drawSettingsGPS(ui_state_t* ui_state)
 {
-    gfx_clearScreen();
-    // Print "GPS Settings" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->gpsSettings);
-    // Print display settings entries
+    _ui_drawHeader(currentLanguage->gpsSettings, ui_state->menu_selected,
+                   settings_gps_num);
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getSettingsGPSEntryName,
                           _ui_getSettingsGPSValueName);
@@ -2165,29 +2677,45 @@ void _ui_drawSettingsGPS(ui_state_t* ui_state)
 #ifdef CONFIG_RTC
 void _ui_drawSettingsTimeDate()
 {
-    gfx_clearScreen();
     datetime_t local_time = utcToLocalTime(last_state.time,
                                            last_state.settings.utc_timezone);
-    // Print "Time&Date" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->timeAndDate);
-    // Print current time and date
+    _ui_drawHeader(currentLanguage->timeAndDate, 0, 0);
+
+#if CONFIG_SCREEN_HEIGHT > 127
+    point_t card = { (int16_t)(UI_MARGIN + 4), (int16_t)(UI_CONTENT_Y + 10) };
+    uint16_t cardW = (uint16_t)(UI_SCREEN_W - 2 * (UI_MARGIN + 4));
+    uint16_t cardH = 74;
+    _ui_drawCard(card, cardW, cardH);
+
+    point_t tp = { 0, (int16_t)(card.y + 33) };
+    gfx_print(tp, layout.input_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT,
+              "%02d:%02d:%02d",
+              local_time.hour, local_time.minute, local_time.second);
+
+    _ui_drawDivider((int16_t)(card.y + 44), (int16_t)(card.x + 12),
+                    (int16_t)(card.x + cardW - 13));
+
+    point_t dp = { 0, (int16_t)(card.y + 64) };
+    gfx_print(dp, FONT_SIZE_8PT, TEXT_ALIGN_CENTER, UI_COLOR_ACCENT,
+              "%02d/%02d/%02d",
+              local_time.date, local_time.month, local_time.year);
+
+    _ui_drawHintBar("OK:set", NULL, "ESC:back");
+#else
     gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
-              color_white, "%02d/%02d/%02d",
+              UI_COLOR_TEXT, "%02d/%02d/%02d",
               local_time.date, local_time.month, local_time.year);
     gfx_print(layout.line3_large_pos, layout.input_font, TEXT_ALIGN_CENTER,
-              color_white, "%02d:%02d:%02d",
+              UI_COLOR_TEXT, "%02d:%02d:%02d",
               local_time.hour, local_time.minute, local_time.second);
+#endif
 }
 
 void _ui_drawSettingsTimeDateSet(ui_state_t* ui_state)
 {
     (void) last_state;
 
-    gfx_clearScreen();
-    // Print "Time&Date" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->timeAndDate);
+    _ui_drawHeader(currentLanguage->timeAndDate, 0, 0);
     if(ui_state->input_position <= 0)
     {
         strcpy(ui_state->new_date_buf, "__/__/__");
@@ -2214,49 +2742,79 @@ void _ui_drawSettingsTimeDateSet(ui_state_t* ui_state)
             ui_state->new_time_buf[pos] = input_char;
         }
     }
+
+#if CONFIG_SCREEN_HEIGHT > 127
+    bool editingDate = (ui_state->input_position <= 6);
+    point_t card = { (int16_t)(UI_MARGIN + 4), (int16_t)(UI_CONTENT_Y + 10) };
+    uint16_t cardW = (uint16_t)(UI_SCREEN_W - 2 * (UI_MARGIN + 4));
+    uint16_t cardH = 74;
+    gfx_drawRoundRect(card, cardW, cardH, UI_RADIUS, UI_COLOR_SURFACE, true);
+#ifdef CONFIG_PIX_FMT_RGB565
+    gfx_drawRoundRect(card, cardW, cardH, UI_RADIUS, UI_COLOR_WARN, false);
+#else
+    gfx_drawRect(card, cardW, cardH, color_white, false);
+#endif
+
+    point_t dp = { 0, (int16_t)(card.y + 30) };
+    gfx_print(dp, layout.input_font, TEXT_ALIGN_CENTER,
+              editingDate ? UI_COLOR_WARN : UI_COLOR_TEXT_2,
+              "%s", ui_state->new_date_buf);
+
+    _ui_drawDivider((int16_t)(card.y + 39), (int16_t)(card.x + 12),
+                    (int16_t)(card.x + cardW - 13));
+
+    point_t tp = { 0, (int16_t)(card.y + 64) };
+    gfx_print(tp, layout.input_font, TEXT_ALIGN_CENTER,
+              editingDate ? UI_COLOR_TEXT_2 : UI_COLOR_WARN,
+              "%s", ui_state->new_time_buf);
+
+    _ui_drawHintBar("0-9:digit", NULL, "OK:save");
+#else
     gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
-              color_white, ui_state->new_date_buf);
+              UI_COLOR_TEXT, "%s", ui_state->new_date_buf);
     gfx_print(layout.line3_large_pos, layout.input_font, TEXT_ALIGN_CENTER,
-              color_white, ui_state->new_time_buf);
+              UI_COLOR_TEXT, "%s", ui_state->new_time_buf);
+#endif
 }
 #endif
 
 #ifdef CONFIG_M17
 void _ui_drawSettingsM17(ui_state_t* ui_state)
 {
-    gfx_clearScreen();
-    // Print "M17 Settings" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->m17settings);
     if((ui_state->edit_mode) && (ui_state->menu_selected == M17_CALLSIGN))
     {
-        uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
-        uint16_t rect_height = (CONFIG_SCREEN_HEIGHT - (layout.top_h + layout.bottom_h))/2;
-        point_t rect_origin = {(CONFIG_SCREEN_WIDTH - rect_width) / 2,
-                               (CONFIG_SCREEN_HEIGHT - rect_height) / 2};
-
-        gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                    layout.horizontal_pad, layout.menu_font,
-                    TEXT_ALIGN_LEFT, color_white, currentLanguage->callsign);
-        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
-        // Print M17 callsign being typed
-        gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.input_font,
-                      TEXT_ALIGN_CENTER, color_white, ui_state->new_callsign);
+        _ui_drawInputCard(currentLanguage->m17settings,
+                          currentLanguage->callsign, ui_state->new_callsign,
+                          layout.input_font, "1-9:type", "^v:del", "OK:save");
     }
-    else
-    if((ui_state->edit_meta_text) && (ui_state->menu_selected == M17_METATEXT))
+    else if((ui_state->edit_meta_text) && (ui_state->menu_selected == M17_METATEXT))
     {
-        const uint8_t BOX_PAD = 2;
-        uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
-        uint16_t rect_height = (CONFIG_SCREEN_HEIGHT - (layout.top_h + layout.bottom_h))/2;
-        point_t rect_origin = {(CONFIG_SCREEN_WIDTH - rect_width) / 2,
-            (CONFIG_SCREEN_HEIGHT - rect_height) / 2};
+        _ui_drawHeader(currentLanguage->m17settings, 0, 0);
 
-        gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                    layout.horizontal_pad, layout.menu_font,
-                    TEXT_ALIGN_LEFT, color_white, currentLanguage->metaText);
-        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
+        const uint8_t BOX_PAD = 4;
+        int16_t areaBot = (CONFIG_SCREEN_HEIGHT > 127)
+                        ? UI_HINTBAR_Y : UI_SCREEN_H;
+        int16_t rectX = UI_MARGIN;
+        uint16_t rectW = (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN);
+#if CONFIG_SCREEN_HEIGHT > 127
+        point_t lbl = { (int16_t)(rectX + 2), (int16_t)(UI_CONTENT_Y + 13) };
+        gfx_printBuffer(lbl, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, UI_COLOR_TEXT_2,
+                        currentLanguage->metaText);
+        int16_t rectY = (int16_t)(UI_CONTENT_Y + 18);
+        uint16_t rectH = (uint16_t)(areaBot - rectY - 6);
+#else
+        int16_t rectY = (int16_t)(UI_CONTENT_Y + 2);
+        uint16_t rectH = (uint16_t)(areaBot - rectY - 2);
+#endif
+        point_t rect_origin = { rectX, rectY };
+        gfx_drawRoundRect(rect_origin, rectW, rectH, UI_RADIUS,
+                          UI_COLOR_SURFACE, true);
+#ifdef CONFIG_PIX_FMT_RGB565
+        gfx_drawRoundRect(rect_origin, rectW, rectH, UI_RADIUS,
+                          UI_COLOR_WARN, false);
+#else
+        gfx_drawRect(rect_origin, rectW, rectH, color_white, false);
+#endif
 
         // Print the M17 meta text being typed inside the box, shifted up so
         // that the character being edited stays visible once the text grows
@@ -2265,56 +2823,54 @@ void _ui_drawSettingsM17(ui_state_t* ui_state)
         // makes, and those only match the rendered layout for left-aligned
         // text.
         uint8_t font_h    = gfx_getFontHeight(layout.message_font);
-        int16_t text_x    = rect_origin.x + BOX_PAD;
-        uint16_t max_x    = rect_origin.x + rect_width - BOX_PAD;
-        int16_t clip_top  = rect_origin.y + 1;
-        int16_t clip_bot  = rect_origin.y + rect_height - 1;
+        int16_t text_x    = (int16_t)(rect_origin.x + BOX_PAD);
+        uint16_t max_x    = (uint16_t)(rect_origin.x + rectW - BOX_PAD);
+        int16_t clip_top  = (int16_t)(rect_origin.y + 2);
+        int16_t clip_bot  = (int16_t)(rect_origin.y + rectH - 2);
         int16_t scroll    = gfx_scrollOffsetForCursor(layout.message_font,
                                 ui_state->new_meta_text,
                                 ui_state->input_position, text_x, max_x,
                                 clip_bot - clip_top);
-        point_t text_start = {text_x, clip_top + font_h - scroll};
+        point_t text_start = { text_x, (int16_t)(clip_top + font_h - scroll) };
 
         gfx_printBufferClipped(text_start, layout.message_font, TEXT_ALIGN_LEFT,
-                               color_white, ui_state->new_meta_text, max_x,
+                               UI_COLOR_TEXT, ui_state->new_meta_text, max_x,
                                clip_top, clip_bot);
+#if CONFIG_SCREEN_HEIGHT > 127
+        _ui_drawHintBar("1-9:type", "^v:del", "OK:save");
+#endif
     }
     else
     {
-        _ui_drawMenuListValue(ui_state, ui_state->menu_selected, _ui_getM17EntryName,
-                              _ui_getM17ValueName);
+        _ui_drawHeader(currentLanguage->m17settings, ui_state->menu_selected,
+                       settings_m17_num);
+        _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                              _ui_getM17EntryName, _ui_getM17ValueName);
     }
 }
 #endif
 
 void _ui_drawSettingsFM(ui_state_t* ui_state)
 {
-    gfx_clearScreen();
-    // Print "FM Settings" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
-              currentLanguage->fm);
-    // Print FM settings entries
+    _ui_drawHeader(currentLanguage->fm, ui_state->menu_selected,
+                   settings_fm_num);
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected, _ui_getFMEntryName,
                           _ui_getFMValueName);
 }
 
 void _ui_drawSettingsAccessibility(ui_state_t* ui_state)
 {
-    gfx_clearScreen();
-    // Print "Accessibility" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->accessibility);
-    // Print accessibility settings entries
-    _ui_drawMenuListValue(ui_state, ui_state->menu_selected, _ui_getAccessibilityEntryName,
-                           _ui_getAccessibilityValueName);
+    _ui_drawHeader(currentLanguage->accessibility, ui_state->menu_selected,
+                   settings_accessibility_num);
+    _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                          _ui_getAccessibilityEntryName,
+                          _ui_getAccessibilityValueName);
 }
 
 #ifdef CONFIG_TETRA
 void _ui_drawSettingsTetra(ui_state_t* ui_state)
 {
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "TETRA");
+    _ui_drawHeader("TETRA", ui_state->menu_selected, settings_tetra_num);
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getTetraEntryName, _ui_getTetraValueName);
 }
@@ -2323,9 +2879,7 @@ void _ui_drawSettingsTetra(ui_state_t* ui_state)
 #ifdef CONFIG_DMR_RX
 void _ui_drawSettingsDmr(ui_state_t* ui_state)
 {
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "DMR");
+    _ui_drawHeader("DMR", ui_state->menu_selected, settings_dmr_num);
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getDmrEntryName, _ui_getDmrValueName);
 }
@@ -2382,9 +2936,7 @@ static int _ui_getNxdnValueName(char *buf, uint8_t max_len, uint8_t index)
 
 void _ui_drawSettingsNxdn(ui_state_t* ui_state)
 {
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "NXDN");
+    _ui_drawHeader("NXDN", ui_state->menu_selected, settings_nxdn_num);
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getNxdnEntryName, _ui_getNxdnValueName);
 }
@@ -2457,9 +3009,7 @@ static int _ui_getP25ValueName(char *buf, uint8_t max_len, uint8_t index)
 
 void _ui_drawSettingsP25(ui_state_t *ui_state)
 {
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "P25");
+    _ui_drawHeader("P25", ui_state->menu_selected, settings_p25_num);
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getP25EntryName, _ui_getP25ValueName);
 }
@@ -2499,29 +3049,16 @@ static int _ui_getYsfValueName(char *buf, uint8_t max_len, uint8_t index)
 
 void _ui_drawSettingsYsf(ui_state_t *ui_state)
 {
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "YSF");
     if (ui_state->edit_mode
         && (ui_state->menu_selected == S_YSF_CALLSIGN
             || ui_state->menu_selected == S_YSF_RADIO_ID)) {
-        uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
-        uint16_t rect_height =
-            (CONFIG_SCREEN_HEIGHT - (layout.top_h + layout.bottom_h)) / 2;
-        point_t rect_origin = { (CONFIG_SCREEN_WIDTH - rect_width) / 2,
-                                (CONFIG_SCREEN_HEIGHT - rect_height) / 2 };
-
-        gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.menu_font, TEXT_ALIGN_LEFT,
-                      color_white,
-                      (ui_state->menu_selected == S_YSF_CALLSIGN) ? "Callsign"
-                                                                  : "Radio ID");
-        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
-        gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.input_font,
-                      TEXT_ALIGN_CENTER, color_white, ui_state->new_callsign);
+        const char *lbl = (ui_state->menu_selected == S_YSF_CALLSIGN)
+                        ? "Callsign" : "Radio ID";
+        _ui_drawInputCard("YSF", lbl, ui_state->new_callsign,
+                          layout.input_font, "1-9:type", "^v:del", "OK:save");
         return;
     }
+    _ui_drawHeader("YSF", ui_state->menu_selected, settings_ysf_num);
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getYsfEntryName, _ui_getYsfValueName);
 }
@@ -2600,23 +3137,10 @@ static int _ui_getDstarValueName(char *buf, uint8_t max_len, uint8_t index)
 
 void _ui_drawSettingsDstar(ui_state_t *ui_state)
 {
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "D-STAR");
 #ifdef CONFIG_DSTAR_TX
     if (ui_state->edit_mode && (ui_state->menu_selected == S_DSTAR_TEXT)) {
-        uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
-        uint16_t rect_height =
-            (CONFIG_SCREEN_HEIGHT - (layout.top_h + layout.bottom_h)) / 2;
-        point_t rect_origin = { (CONFIG_SCREEN_WIDTH - rect_width) / 2,
-                                (CONFIG_SCREEN_HEIGHT - rect_height) / 2 };
-        gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.menu_font, TEXT_ALIGN_LEFT,
-                      color_white, "TX text");
-        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
-        gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.menu_font,
-                      TEXT_ALIGN_CENTER, color_white, ui_state->new_meta_text);
+        _ui_drawInputCard("D-STAR", "TX text", ui_state->new_meta_text,
+                          layout.menu_font, "1-9:type", "^v:del", "OK:save");
         return;
     }
     if (ui_state->edit_mode
@@ -2631,22 +3155,12 @@ void _ui_drawSettingsDstar(ui_state_t *ui_state)
                                       : (ui_state->menu_selected == S_DSTAR_RPT1)
                                             ? "RPT1"
                                             : "RPT2";
-        uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
-        uint16_t rect_height =
-            (CONFIG_SCREEN_HEIGHT - (layout.top_h + layout.bottom_h)) / 2;
-        point_t rect_origin = { (CONFIG_SCREEN_WIDTH - rect_width) / 2,
-                                (CONFIG_SCREEN_HEIGHT - rect_height) / 2 };
-
-        gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.menu_font, TEXT_ALIGN_LEFT,
-                      color_white, "%s", label);
-        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
-        gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.input_font,
-                      TEXT_ALIGN_CENTER, color_white, ui_state->new_callsign);
+        _ui_drawInputCard("D-STAR", label, ui_state->new_callsign,
+                          layout.input_font, "1-9:type", "^v:del", "OK:save");
         return;
     }
 #endif
+    _ui_drawHeader("D-STAR", ui_state->menu_selected, settings_dstar_num);
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getDstarEntryName, _ui_getDstarValueName);
 }
@@ -2655,7 +3169,6 @@ void _ui_drawSettingsDstar(ui_state_t *ui_state)
 void _ui_drawDstarRefPick(ui_state_t *ui_state)
 {
     static const char *const pfxs[3] = { "REF", "XRF", "DCS" };
-    static const color_t muted = { 150, 150, 150, 255 };
     const char *pfx = pfxs[(ui_state->dstar_ref_prefix < 3u)
                                ? ui_state->dstar_ref_prefix : 0u];
     uint16_t num = (ui_state->dstar_ref_num >= 1u
@@ -2667,39 +3180,67 @@ void _ui_drawDstarRefPick(ui_state_t *ui_state)
     sniprintf(numStr, sizeof(numStr), "%03u", (unsigned)num);
     sniprintf(modStr, sizeof(modStr), "%c", mod);
 
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "Link reflector");
+    _ui_drawHeader("Link reflector", 0, 0);
 
     const char *parts[4] = { pfx, numStr, modStr, "L" };
-    const fontSize_t font = FONT_SIZE_12PT;
-    uint16_t totalW = 0;
+    const fontSize_t font = (CONFIG_SCREEN_HEIGHT > 127)
+                          ? FONT_SIZE_12PT : FONT_SIZE_8PT;
+    const uint16_t padX = 5;
+    const uint16_t gap = 4;
     uint16_t widths[4];
+    uint16_t totalW = 0;
+
     for (int i = 0; i < 4; i++) {
-        widths[i] = gfx_getTextWidth(font, parts[i]) + ((i < 3) ? 8 : 4);
-        totalW += widths[i];
-    }
-    int16_t x = (int16_t)((CONFIG_SCREEN_WIDTH - totalW) / 2);
-    if (x < 2)
-        x = 2;
-    uint16_t y = layout.line3_pos.y;
-    uint16_t h = gfx_getFontHeight(font);
-    for (int i = 0; i < 4; i++) {
-        bool sel = (i == ui_state->dstar_ref_field);
-        if (sel) {
-            point_t r = { (uint16_t)(x - 1), (uint16_t)(y - h + 2) };
-            gfx_drawRect(r, widths[i] - 2, h + 4, yellow_fab413, true);
-        }
-        point_t p = { (uint16_t)(x + 2), y };
-        gfx_print(p, font, TEXT_ALIGN_LEFT,
-                  sel ? color_black : (i == 3 ? muted : color_white),
-                  "%s", parts[i]);
-        x += (int16_t)widths[i];
+        widths[i] = (uint16_t)(_ui_menuTextWidth(font, parts[i])
+                               + ((i < 3) ? 2 * padX : 4));
+        totalW = (uint16_t)(totalW + widths[i] + ((i < 3) ? gap : 0));
     }
 
-    point_t hint = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 3) };
-    gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, muted,
-              "^v:chg *#:fld OK:link");
+    int16_t x = (int16_t)((UI_SCREEN_W - (int16_t)totalW) / 2);
+    if (x < UI_MARGIN)
+        x = UI_MARGIN;
+    uint8_t cap = gfx_getCapHeight(font);
+    uint16_t boxH = (uint16_t)(cap + 12);
+    int16_t areaBot = (CONFIG_SCREEN_HEIGHT > 127) ? UI_HINTBAR_Y : UI_SCREEN_H;
+    int16_t boxY = (int16_t)(UI_CONTENT_Y
+                             + ((areaBot - UI_CONTENT_Y) - (int16_t)boxH) / 2
+                             - 4);
+    int16_t baseY = (int16_t)(boxY + (boxH - cap) / 2 + cap - 1);
+
+    for (int i = 0; i < 4; i++) {
+        bool sel = (i == ui_state->dstar_ref_field);
+        point_t rp = { x, boxY };
+        if (i < 3) {
+#ifdef CONFIG_PIX_FMT_RGB565
+            color_t fill = sel ? _ui_tint(UI_COLOR_ACCENT, 52)
+                               : UI_COLOR_SURFACE;
+            color_t border = sel ? UI_COLOR_ACCENT : UI_COLOR_HAIRLINE;
+            gfx_drawRoundRect(rp, widths[i], boxH, UI_RADIUS, fill, true);
+            gfx_drawRoundRect(rp, widths[i], boxH, UI_RADIUS, border, false);
+#else
+            gfx_drawRect(rp, widths[i], boxH, color_white, sel);
+#endif
+        }
+        uint16_t tw = _ui_menuTextWidth(font, parts[i]);
+        point_t tp = { (int16_t)(x + ((widths[i] > tw) ? (widths[i] - tw) / 2 : 0)),
+                       baseY };
+#ifdef CONFIG_PIX_FMT_RGB565
+        color_t ink = (i == 3) ? UI_COLOR_TEXT_3
+                    : sel      ? UI_COLOR_ACCENT
+                               : UI_COLOR_TEXT;
+#else
+        color_t ink = sel ? color_black : color_white;
+#endif
+        gfx_printBuffer(tp, font, TEXT_ALIGN_LEFT, ink, parts[i]);
+        x = (int16_t)(x + widths[i] + gap);
+    }
+
+#if CONFIG_SCREEN_HEIGHT > 127
+    point_t sub = { 0, (int16_t)(boxY + boxH + 16) };
+    gfx_print(sub, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_3,
+              "UR: %s%s %cL", pfx, numStr, mod);
+    _ui_drawHintBar("^v:chg", "*#:fld", "OK:link");
+#endif
 }
 #endif
 #endif
@@ -2750,9 +3291,7 @@ static int _ui_getDwValueName(char *buf, uint8_t max_len, uint8_t index)
 void _ui_drawDwMenu(ui_state_t *ui_state)
 {
     dwUi = ui_state;
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "Dual watch");
+    _ui_drawHeader("Dual watch", ui_state->menu_selected, 3);
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getDwEntryName, _ui_getDwValueName);
 }
@@ -2813,30 +3352,59 @@ static int _ui_cheditZoneValue(char *buf, uint8_t max_len, uint8_t index)
 
 void _ui_drawCheditZones(ui_state_t *ui_state)
 {
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, ui_state->chedit_pick ? "Zone" : "Channel edit");
-    _ui_drawMenuListValue(ui_state,
-                          (uint8_t)(ui_state->chedit_slot / MEMCH_ZONE_SLOTS),
-                          _ui_cheditZoneEntry, _ui_cheditZoneValue);
-}
+    uint8_t sel = (uint8_t)(ui_state->chedit_slot / MEMCH_ZONE_SLOTS);
+    _ui_drawHeader(ui_state->chedit_pick ? "Zone" : "Channel edit",
+                   sel, MEMCH_ZONES);
+#if defined(CONFIG_PIX_FMT_RGB565) && (CONFIG_SCREEN_HEIGHT > 127)
+    uint8_t rows = UI_LIST_ROWS(UI_SCREEN_H);
+    if (rows == 0)
+        rows = 1;
+    uint8_t scroll = (uint8_t)_ui_listFirst(sel, rows, MEMCH_ZONES);
+    bool hasScroll = (MEMCH_ZONES > rows);
+    char entry_buf[MAX_ENTRY_LEN] = "";
+    char value_buf[MAX_ENTRY_LEN] = "";
 
-/** A name being typed: the box, and the keys */
-static void _ui_drawNameEntry(const char *name)
-{
-    static const color_t muted = { 150, 150, 150, 255 };
-    uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
-    uint16_t rect_height = (CONFIG_SCREEN_HEIGHT
-                            - (layout.top_h + layout.bottom_h)) / 2;
-    point_t rect_origin = { (CONFIG_SCREEN_WIDTH - rect_width) / 2,
-                            (CONFIG_SCREEN_HEIGHT - rect_height) / 2 };
-    gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
-    gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                  layout.horizontal_pad, layout.menu_font,
-                  TEXT_ALIGN_CENTER, color_white, name);
-    point_t hint = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 3) };
-    gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, muted,
-              "1-9 type ^v del OK save");
+    for (uint8_t item = 0; item < rows; item++) {
+        uint8_t idx = (uint8_t)(item + scroll);
+        if (idx >= MEMCH_ZONES)
+            break;
+        _ui_cheditZoneEntry(entry_buf, sizeof(entry_buf), idx);
+        _ui_cheditZoneValue(value_buf, sizeof(value_buf), idx);
+
+        bool isSel = (idx == sel);
+        bool isCur = (idx == memch_zone());
+        int16_t top = (int16_t)(UI_LIST_Y + item * UI_ROW_H);
+
+        if (isSel)
+            announceMenuItemIfNeeded(entry_buf, value_buf, false);
+
+        if (isCur) {
+            color_t ink = _ui_drawListRow(top, isSel, false, hasScroll);
+            int16_t left = UI_MARGIN + 2;
+            int16_t right = UI_SCREEN_W - UI_MARGIN
+                          - (hasScroll ? UI_SCROLLBAR_W : 0);
+            char countStr[12];
+            snprintf(countStr, sizeof(countStr), "%u ch",
+                     (unsigned)memch_zoneCount(idx));
+            uint16_t pw = _ui_pillWidth(FONT_SIZE_6PT, countStr);
+            uint16_t maxW = (right > left + (int16_t)pw + UI_GAP * 2)
+                          ? (uint16_t)(right - left - pw - UI_GAP * 2) : 0;
+            _ui_fitMenuText(entry_buf, layout.menu_font, maxW);
+            point_t lp = { left, (int16_t)(top + UI_ROW_BASELINE) };
+            gfx_printBuffer(lp, layout.menu_font, TEXT_ALIGN_LEFT, ink,
+                            entry_buf);
+            int16_t pillTop = (int16_t)(top + (UI_ROW_H - UI_PILL_H) / 2);
+            _ui_drawBadgeRight(right, pillTop, countStr, UI_BADGE_RX);
+        } else {
+            _ui_drawListItem(top, entry_buf, value_buf, isSel, false,
+                             hasScroll);
+        }
+    }
+    _ui_drawScrollbar(scroll, rows, MEMCH_ZONES, UI_SCREEN_H);
+#else
+    _ui_drawMenuListValue(ui_state, sel, _ui_cheditZoneEntry,
+                          _ui_cheditZoneValue);
+#endif
 }
 
 static int _ui_cheditZoneActEntry(char *buf, uint8_t max_len, uint8_t index)
@@ -2853,16 +3421,16 @@ void _ui_drawCheditZoneAct(ui_state_t *ui_state)
 {
     uint8_t zone = (uint8_t)(ui_state->chedit_slot / MEMCH_ZONE_SLOTS);
     char name[MEMCH_NAME_LEN + 1];
-    gfx_clearScreen();
+
     if (ui_state->chedit_naming) {
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "Name zone %u", (unsigned)(zone + 1));
-        _ui_drawNameEntry(ui_state->new_name);
+        char title[20];
+        snprintf(title, sizeof(title), "Name zone %u", (unsigned)(zone + 1));
+        _ui_drawInputCard(title, "Zone name", ui_state->new_name,
+                          layout.menu_font, "1-9:type", "^v:del", "OK:save");
         return;
     }
     memch_zoneName(zone, name, sizeof(name));
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "%s", name);
+    _ui_drawHeader(name, ui_state->chedit_action, ZONE_ACT_NUM);
     _ui_drawMenuList(ui_state->chedit_action, _ui_cheditZoneActEntry);
 }
 
@@ -2902,21 +3470,20 @@ static int _ui_cheditListValue(char *buf, uint8_t max_len, uint8_t index)
 void _ui_drawCheditList(ui_state_t *ui_state)
 {
     cheditUi = ui_state;
-    gfx_clearScreen();
+    uint8_t sel = (uint8_t)(ui_state->chedit_slot % MEMCH_ZONE_SLOTS);
     if (ui_state->chedit_jump_digits > 0) {
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  yellow_fab413, "Go to %u",
-                  (unsigned)ui_state->chedit_jump);
+        char title[24];
+        snprintf(title, sizeof(title), "Go to %u",
+                 (unsigned)ui_state->chedit_jump);
+        _ui_drawHeader(title, sel, MEMCH_ZONE_SLOTS);
     } else {
         char name[MEMCH_NAME_LEN + 1];
         memch_zoneName((uint8_t)(ui_state->chedit_slot / MEMCH_ZONE_SLOTS),
                        name, sizeof(name));
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "%s", name);
+        _ui_drawHeader(name, sel, MEMCH_ZONE_SLOTS);
     }
-    _ui_drawMenuListValue(ui_state,
-                          (uint8_t)(ui_state->chedit_slot % MEMCH_ZONE_SLOTS),
-                          _ui_cheditListEntry, _ui_cheditListValue);
+    _ui_drawMenuListValue(ui_state, sel, _ui_cheditListEntry,
+                          _ui_cheditListValue);
 }
 
 static int _ui_cheditActionEntry(char *buf, uint8_t max_len, uint8_t index)
@@ -2955,16 +3522,15 @@ static int _ui_cheditActionEntry(char *buf, uint8_t max_len, uint8_t index)
 void _ui_drawCheditAction(ui_state_t *ui_state)
 {
     cheditUi = ui_state;
-    gfx_clearScreen();
     channel_t ch;
     char label[12];
+    char title[48];
     _ui_slotLabel(label, sizeof(label), ui_state->chedit_slot);
     if (memch_read(ui_state->chedit_slot, &ch))
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "%s %.9s", label, ch.name);
+        snprintf(title, sizeof(title), "%s %s", label, ch.name);
     else
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "%s <Empty>", label);
+        snprintf(title, sizeof(title), "%s <Empty>", label);
+    _ui_drawHeader(title, ui_state->chedit_action, _ui_cheditActionCount());
     _ui_drawMenuList(ui_state->chedit_action, _ui_cheditActionEntry);
 }
 
@@ -2993,7 +3559,7 @@ static int _ui_cheditFormEntry(char *buf, uint8_t max_len, uint8_t index)
         case CHEDIT_F_YSF_DGID:     sniprintf(buf, max_len, "RX DG-ID"); break;
         case CHEDIT_F_YSF_TX_DGID:  sniprintf(buf, max_len, "TX DG-ID"); break;
         case CHEDIT_F_M17_CAN:      sniprintf(buf, max_len, "CAN"); break;
-        case CHEDIT_F_SAVE:         sniprintf(buf, max_len, "[ Save Channel ]"); break;
+        case CHEDIT_F_SAVE:         sniprintf(buf, max_len, "Save Channel"); break;
         default:                  return -1;
     }
     return 0;
@@ -3145,40 +3711,27 @@ static int _ui_cheditFormValue(char *buf, uint8_t max_len, uint8_t index)
 
 void _ui_drawCheditForm(ui_state_t *ui_state)
 {
-    static const color_t muted = { 150, 150, 150, 255 };
     char label[12];
+    char title[24];
     cheditUi = ui_state;
     _ui_slotLabel(label, sizeof(label), ui_state->chedit_slot);
-    gfx_clearScreen();
+
     if (ui_state->chedit_naming) {
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "Name %s", label);
-        _ui_drawNameEntry(ui_state->new_name);
+        snprintf(title, sizeof(title), "Name %s", label);
+        _ui_drawInputCard(title, "Channel name", ui_state->new_name,
+                          layout.menu_font, "1-9:type", "^v:del", "OK:save");
         return;
     }
     if (ui_state->chedit_hex_edit) {
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "P25 NAC (hex)");
-        uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
-        uint16_t rect_height = (CONFIG_SCREEN_HEIGHT
-                                - (layout.top_h + layout.bottom_h)) / 2;
-        point_t rect_origin = { (CONFIG_SCREEN_WIDTH - rect_width) / 2,
-                                (CONFIG_SCREEN_HEIGHT - rect_height) / 2 };
-        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
-        gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.input_font,
-                      TEXT_ALIGN_CENTER, color_white, ui_state->new_callsign);
-        point_t hint = { 0, (uint16_t)(CONFIG_SCREEN_HEIGHT - 3) };
-        gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, muted,
-                  "2:ABC 3:DEF UP/DN:del");
+        _ui_drawInputCard("P25 NAC (hex)", "NAC code", ui_state->new_callsign,
+                          layout.input_font, "2:ABC 3:DEF", NULL, "^v:del");
         return;
     }
     if (ui_state->chedit_vfo)
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "Edit VFO");
+        snprintf(title, sizeof(title), "Edit VFO");
     else
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "Edit %s", label);
+        snprintf(title, sizeof(title), "Edit %s", label);
+    _ui_drawHeader(title, ui_state->chedit_row, _ui_cheditFormCount());
     _ui_drawMenuListValue(ui_state, ui_state->chedit_row,
                           _ui_cheditFormEntry, _ui_cheditFormValue);
 }
@@ -3191,74 +3744,78 @@ void _ui_drawSettingsReset2Defaults(ui_state_t* ui_state)
     static int drawcnt = 0;
     static long long lastDraw = 0;
 
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->resetToDefaults);
-
-    // Make text flash yellow once every 1s
-    color_t textcolor = drawcnt % 2 == 0 ? color_white : yellow_fab413;
-    gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                  layout.horizontal_pad, layout.top_font,
-                  TEXT_ALIGN_CENTER, textcolor, currentLanguage->toReset);
-    gfx_printLine(2, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                  layout.horizontal_pad, layout.top_font,
-                  TEXT_ALIGN_CENTER, textcolor, currentLanguage->pressEnterTwice);
-
-    if((getTick() - lastDraw) > 1000)
-    {
+    if ((getTick() - lastDraw) > 1000) {
         drawcnt++;
         lastDraw = getTick();
     }
 
-    drawcnt++;
+    _ui_drawHeader(currentLanguage->resetToDefaults, 0, 0);
+
+    // Subtle 1s warning emphasis
+    color_t promptColor = (drawcnt % 2 == 0) ? UI_COLOR_WARN : UI_COLOR_TEXT;
+
+#if CONFIG_SCREEN_HEIGHT > 127
+    point_t card = { UI_MARGIN, (int16_t)(UI_CONTENT_Y + 8) };
+    uint16_t cardW = (uint16_t)(UI_SCREEN_W - 2 * UI_MARGIN);
+    uint16_t cardH = 80;
+    gfx_drawRoundRect(card, cardW, cardH, UI_RADIUS, UI_COLOR_SURFACE, true);
+#ifdef CONFIG_PIX_FMT_RGB565
+    gfx_drawRoundRect(card, cardW, cardH, UI_RADIUS, UI_COLOR_TX, false);
+#else
+    gfx_drawRect(card, cardW, cardH, color_white, false);
+#endif
+
+    uint16_t bw = _ui_pillWidth(FONT_SIZE_6PT, "WARNING");
+    point_t bp = { (int16_t)((UI_SCREEN_W - bw) / 2), (int16_t)(card.y + 10) };
+    _ui_drawBadge(bp, "WARNING", UI_BADGE_TX);
+
+    point_t l1 = { 0, (int16_t)(card.y + 42) };
+    gfx_print(l1, FONT_SIZE_8PT, TEXT_ALIGN_CENTER, UI_COLOR_TEXT, "%s",
+              currentLanguage->toReset);
+    point_t l2 = { 0, (int16_t)(card.y + 62) };
+    gfx_print(l2, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, promptColor, "%s",
+              currentLanguage->pressEnterTwice);
+
+    _ui_drawHintBar("ESC:cancel", NULL, "2xOK:reset");
+#else
+    gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
+                  layout.horizontal_pad, layout.top_font,
+                  TEXT_ALIGN_CENTER, UI_COLOR_TEXT, "%s",
+                  currentLanguage->toReset);
+    gfx_printLine(2, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
+                  layout.horizontal_pad, layout.top_font,
+                  TEXT_ALIGN_CENTER, promptColor, "%s",
+                  currentLanguage->pressEnterTwice);
+#endif
 }
 
 void _ui_drawSettingsRadio(ui_state_t* ui_state)
 {
-    gfx_clearScreen();
-
-    // "Radio Settings", "Repeater" or "Scan" on the top bar
     bool repeater = (last_state.ui_screen == SETTINGS_REPEATER);
-    if (repeater)
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "Repeater");
-    else if (last_state.ui_screen == SETTINGS_SCAN)
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "Scan");
-    else
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, currentLanguage->radioSettings);
+    const char *title = repeater ? "Repeater"
+                      : (last_state.ui_screen == SETTINGS_SCAN) ? "Scan"
+                      : currentLanguage->radioSettings;
 
     // Handle the special case where a frequency is being input
-    if (repeater && (ui_state->menu_selected == 0) && (ui_state->edit_mode))
-    {
+    if (repeater && (ui_state->menu_selected == 0) && (ui_state->edit_mode)) {
         char buf[17] = { 0 };
-        uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
-        uint16_t rect_height = (CONFIG_SCREEN_HEIGHT - (layout.top_h + layout.bottom_h))/2;
-        point_t rect_origin = {(CONFIG_SCREEN_WIDTH - rect_width) / 2,
-                               (CONFIG_SCREEN_HEIGHT - rect_height) / 2};
+        char disp[24];
+        char prefix = ' ';
+        uint32_t div = 1;
 
-        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
-
-        // Print frequency with the most sensible unit
-        char     prefix = ' ';
-        uint32_t div    = 1;
-        if(ui_state->new_offset >= 1000000)
-        {
+        if (ui_state->new_offset >= 1000000) {
             prefix = 'M';
-            div    = 1000000;
-        }
-        else if(ui_state->new_offset >= 1000)
-        {
+            div = 1000000;
+        } else if (ui_state->new_offset >= 1000) {
             prefix = 'k';
-            div    = 1000;
+            div = 1000;
         }
 
-        if(div == 1000000)
+        if (div == 1000000)
             sniprintf(buf, sizeof(buf), "%u.%06u",
                       (unsigned int)(ui_state->new_offset / div),
                       (unsigned int)(ui_state->new_offset % div));
-        else if(div == 1000)
+        else if (div == 1000)
             sniprintf(buf, sizeof(buf), "%u.%03u",
                       (unsigned int)(ui_state->new_offset / div),
                       (unsigned int)(ui_state->new_offset % div));
@@ -3266,39 +3823,36 @@ void _ui_drawSettingsRadio(ui_state_t* ui_state)
             sniprintf(buf, sizeof(buf), "%u",
                       (unsigned int)ui_state->new_offset);
         stripTrailingZeroes(buf);
+        snprintf(disp, sizeof(disp), "%s%cHz", buf, prefix);
 
-        gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.input_font,
-                      TEXT_ALIGN_CENTER, color_white, "%s%cHz", buf, prefix);
-    }
-    else
-    {
-        // Print radio settings entries
-        _ui_drawMenuListValue(ui_state, ui_state->menu_selected, _ui_getRadioEntryName,
-                               _ui_getRadioValueName);
+        _ui_drawInputCard(title, "Offset frequency", disp, layout.input_font,
+                          "0-9:freq", NULL, "OK:save");
+    } else {
+        _ui_drawHeader(title, ui_state->menu_selected,
+                       _ui_radioRows(last_state.ui_screen));
+        _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                              _ui_getRadioEntryName, _ui_getRadioValueName);
     }
 }
 
 void _ui_drawMacroTop()
 {
+    _ui_drawTopBar();
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                color_white, currentLanguage->macroMenu);
-    if (macro_latched)
-    {
+              UI_COLOR_TEXT, "%s", currentLanguage->macroMenu);
+    if (macro_latched) {
         gfx_drawSymbol(layout.top_pos, layout.top_symbol_size, TEXT_ALIGN_LEFT,
-                       color_white, SYMBOL_ALPHA_M_BOX_OUTLINE);
+                       UI_COLOR_ACCENT, SYMBOL_ALPHA_M_BOX_OUTLINE);
     }
-    if(last_state.settings.gps_enabled)
-    {
-        if(last_state.gps_data.fix_quality > 0)
-        {
-            gfx_drawSymbol(layout.top_pos, layout.top_symbol_size, TEXT_ALIGN_RIGHT,
-                           color_white, SYMBOL_CROSSHAIRS_GPS);
-        }
-        else
-        {
-            gfx_drawSymbol(layout.top_pos, layout.top_symbol_size, TEXT_ALIGN_RIGHT,
-                           color_white, SYMBOL_CROSSHAIRS);
+    if (last_state.settings.gps_enabled) {
+        if (last_state.gps_data.fix_quality > 0) {
+            gfx_drawSymbol(layout.top_pos, layout.top_symbol_size,
+                           TEXT_ALIGN_RIGHT, UI_COLOR_RX,
+                           SYMBOL_CROSSHAIRS_GPS);
+        } else {
+            gfx_drawSymbol(layout.top_pos, layout.top_symbol_size,
+                           TEXT_ALIGN_RIGHT, UI_COLOR_TEXT_3,
+                           SYMBOL_CROSSHAIRS);
         }
     }
 }
@@ -3307,16 +3861,13 @@ void _ui_drawMacroTop()
 /*
  * Shortcut menu laid out like the keypad: a 3 x 4 grid with, in each box,
  * the key, what it does and the current value. Keys that do nothing in the
- * current mode are left out, their box empty. Pairs of keys (tone down / up, brightness down /
- * up) share one box, their keys at either end. Up / Down change the
- * squelch while the menu is open.
+ * current mode are left out, their box empty. Pairs of keys (tone down / up,
+ * brightness down / up) share one box, their keys at either end. Up / Down
+ * change the squelch while the menu is open.
  */
 
 #define MACRO_ROWS 4
 #define MACRO_COLS 3
-
-static const color_t macro_line  = {45, 45, 45, 255};
-static const color_t macro_label = {150, 150, 150, 255};
 
 typedef struct
 {
@@ -3345,81 +3896,101 @@ static uint16_t macroRowY(uint8_t row)
 static void _ui_drawMacroCell(const ui_state_t *ui_state, const macroCell_t *c)
 {
     uint16_t x = macroColX(c->col);
-    uint16_t w = macroColX(c->col + c->span) - x;
+    uint16_t w = (uint16_t)(macroColX(c->col + c->span) - x);
     uint16_t y = macroRowY(c->row);
-    uint16_t h = macroRowY(c->row + 1) - y;
-    const uint16_t pad = 3;
+    uint16_t h = (uint16_t)(macroRowY(c->row + 1) - y);
+    const uint16_t pad = 4;
 
-    // Lines between the boxes, as on a keypad
-    if((c->col + c->span) < MACRO_COLS)
-    {
-        point_t a = {(int16_t) (x + w - 1), (int16_t) y};
-        point_t b = {(int16_t) (x + w - 1), (int16_t) (y + h - 1)};
-        gfx_drawLine(a, b, macro_line);
-    }
-    if((c->row + 1) < MACRO_ROWS)
-    {
-        point_t a = {(int16_t) x, (int16_t) (y + h - 1)};
-        point_t b = {(int16_t) (x + w - 1), (int16_t) (y + h - 1)};
-        gfx_drawLine(a, b, macro_line);
-    }
+    // Inset rounded tile for crisp keypad cell separation
+    point_t tile = { (int16_t)(x + 1), (int16_t)(y + 1) };
+    uint16_t tw = (w > 2) ? (uint16_t)(w - 2) : w;
+    uint16_t th = (h > 2) ? (uint16_t)(h - 2) : h;
 
-    // Nothing to do in this mode: an empty box, not a greyed out one
-    if(!c->active)
+    if (!c->active) {
+#ifdef CONFIG_PIX_FMT_RGB565
+        gfx_drawRoundRect(tile, tw, th, 2, UI_COLOR_TRACK, false);
+#endif
         return;
-
-#if defined(CONFIG_UI_NO_KEYBOARD)
-    if((c->selected >= 0) && (c->selected == ui_state->macro_menu_selected))
-    {
-        point_t o = {(int16_t) x, (int16_t) y};
-        gfx_drawRect(o, w - 1, h - 1, yellow_fab413, false);
     }
+
+    bool isSel = false;
+#if defined(CONFIG_UI_NO_KEYBOARD)
+    isSel = (c->selected >= 0) && (c->selected == ui_state->macro_menu_selected);
 #else
     (void) ui_state;
 #endif
 
+#ifdef CONFIG_PIX_FMT_RGB565
+    gfx_drawRoundRect(tile, tw, th, 2,
+                      isSel ? UI_COLOR_SEL : UI_COLOR_SURFACE, true);
+    gfx_drawRoundRect(tile, tw, th, 2,
+                      isSel ? UI_COLOR_ACCENT : UI_COLOR_HAIRLINE, false);
+#else
+    gfx_drawRect(tile, tw, th, color_white, isSel);
+#endif
+
     const fontSize_t small = FONT_SIZE_6PT;
     const fontSize_t large = FONT_SIZE_8PT;
-    int16_t labelY = (int16_t) (y + pad + gfx_getFontHeight(small));
-    int16_t valueY = (int16_t) (y + h - pad - 2);
-    color_t keyColor   = yellow_fab413;
-    color_t labelColor = macro_label;
+    int16_t labelY = (int16_t)(y + pad + gfx_getCapHeight(small) - 1);
+    int16_t valueY = (int16_t)(y + h - pad - 2);
+#ifdef CONFIG_PIX_FMT_RGB565
+    color_t keyColor = UI_COLOR_ACCENT;
+    color_t labelColor = UI_COLOR_TEXT_3;
+    color_t valColor = UI_COLOR_TEXT;
+#else
+    color_t keyColor = isSel ? color_black : color_white;
+    color_t labelColor = keyColor;
+    color_t valColor = keyColor;
+#endif
 
-    uint16_t labelLeft  = x + pad;
-    uint16_t labelRight = x + w - pad;
-    if(c->key != NULL)
-    {
-        point_t p = {(int16_t) (x + pad), labelY};
-        gfx_print(p, small, TEXT_ALIGN_LEFT, keyColor, "%s", c->key);
-        labelLeft += gfx_getTextWidth(small, c->key) + pad;
+    uint16_t labelLeft = (uint16_t)(x + pad);
+    uint16_t labelRight = (uint16_t)(x + w - pad);
+    if (c->key != NULL) {
+        point_t p = { (int16_t)(x + pad), labelY };
+        gfx_printBuffer(p, small, TEXT_ALIGN_LEFT, keyColor, c->key);
+        labelLeft = (uint16_t)(labelLeft + _ui_menuTextWidth(small, c->key) + 3);
     }
-    if(c->keyRight != NULL)
-    {
-        uint16_t kw = gfx_getTextWidth(small, c->keyRight);
-        point_t p = {(int16_t) (x + w - pad - kw), labelY};
-        gfx_print(p, small, TEXT_ALIGN_LEFT, keyColor, "%s", c->keyRight);
-        labelRight -= kw + pad;
+    if (c->keyRight != NULL) {
+        uint16_t kw = _ui_menuTextWidth(small, c->keyRight);
+        point_t p = { (int16_t)(x + w - pad - kw), labelY };
+        gfx_printBuffer(p, small, TEXT_ALIGN_LEFT, keyColor, c->keyRight);
+        labelRight = (uint16_t)(labelRight - kw - 3);
     }
 
     // A box with two keys centres its label between them
-    uint16_t lw = gfx_getTextWidth(small, c->label);
+    uint16_t lw = _ui_menuTextWidth(small, c->label);
     uint16_t lx = labelLeft;
-    if((c->keyRight != NULL) && ((labelRight - labelLeft) > lw))
-        lx = labelLeft + ((labelRight - labelLeft) - lw) / 2;
-    point_t lp = {(int16_t) lx, labelY};
-    gfx_print(lp, small, TEXT_ALIGN_LEFT, labelColor, "%s", c->label);
+    if ((c->keyRight != NULL) && (labelRight > labelLeft)
+        && ((labelRight - labelLeft) > lw))
+        lx = (uint16_t)(labelLeft + ((labelRight - labelLeft) - lw) / 2);
+    point_t lp = { (int16_t)lx, labelY };
+    gfx_printBuffer(lp, small, TEXT_ALIGN_LEFT, labelColor, c->label);
 
-    if(c->value != NULL)
-    {
-        uint16_t vw = gfx_getTextWidth(large, c->value);
-        uint16_t vx = x + ((w > vw) ? (w - vw) / 2 : 0);
-        point_t vp = {(int16_t) vx, valueY};
-        gfx_print(vp, large, TEXT_ALIGN_LEFT, color_white, "%s", c->value);
+    if (c->value != NULL) {
+#ifdef CONFIG_PIX_FMT_RGB565
+        if (strcmp(c->value, "MON") == 0)
+            valColor = UI_COLOR_RX;
+        else if (strcmp(c->value, "REV") == 0 || strcmp(c->value, "unlock") == 0)
+            valColor = UI_COLOR_WARN;
+        else if (strcmp(c->value, "latch") == 0)
+            valColor = UI_COLOR_ACCENT;
+#endif
+        fontSize_t vFont = large;
+        uint16_t vw = _ui_menuTextWidth(vFont, c->value);
+        if (vw > tw - 4 && vFont > FONT_SIZE_6PT) {
+            vFont = FONT_SIZE_6PT;
+            vw = _ui_menuTextWidth(vFont, c->value);
+        }
+        uint16_t vx = (uint16_t)(x + ((w > vw) ? (w - vw) / 2 : 0));
+        point_t vp = { (int16_t)vx, valueY };
+        gfx_printBuffer(vp, vFont, TEXT_ALIGN_LEFT, valColor, c->value);
     }
 }
 
 static bool _ui_drawMacroGrid(ui_state_t *ui_state)
 {
+    gfx_clearScreen();
+
     // No title: the grid takes the whole screen, and the last box says
     // whether the side key is held or latched
     const channel_t *ch = &last_state.channel;
@@ -3576,7 +4147,7 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
         if (ui_state->macro_menu_selected == 0)
 #endif  // CONFIG_UI_NO_KEYBOARD
             gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
-                      yellow_fab413, "1");
+                      UI_COLOR_ACCENT, "1");
         if (last_state.channel.mode == OPMODE_FM)
         {
             char encdec_str[9]  = {0};
@@ -3586,45 +4157,45 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
                                              true));
 
             gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
-                      color_white, encdec_str);
+                      UI_COLOR_TEXT, encdec_str);
             char toneStr[12];
             _ui_toneName(toneStr, sizeof(toneStr), last_state.channel.fm.txTone,
                          last_state.channel.txDcs, last_state.channel.txDcsInv);
             gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
-                      color_white, "       %s", toneStr);
+                      UI_COLOR_TEXT, "       %s", toneStr);
 #if defined(CONFIG_UI_NO_KEYBOARD)
         if (ui_state->macro_menu_selected == 1)
 #endif // CONFIG_UI_NO_KEYBOARD
         gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  yellow_fab413, "2");
+                  UI_COLOR_ACCENT, "2");
         gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white,   "       T-");
+                  UI_COLOR_TEXT,   "       T-");
     }
 #ifdef CONFIG_M17
     else if (last_state.channel.mode == OPMODE_M17)
     {
         gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
-                  yellow_fab413, "1");
+                  UI_COLOR_ACCENT, "1");
         gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
-                  color_white, "          ");
+                  UI_COLOR_TEXT, "          ");
         gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  yellow_fab413, "2");
+                  UI_COLOR_ACCENT, "2");
     }
 #endif
 #if defined(CONFIG_UI_NO_KEYBOARD)
         if (ui_state->macro_menu_selected == 2)
 #endif  // CONFIG_UI_NO_KEYBOARD
             gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_RIGHT,
-                      yellow_fab413, "3        ");
+                      UI_COLOR_ACCENT, "3        ");
         gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_RIGHT,
-                  color_white, " T+");
+                  UI_COLOR_TEXT, " T+");
     }
 #ifdef CONFIG_M17
     else if (last_state.channel.mode == OPMODE_M17)
     {
         char encdec_str[9] = "        ";
         gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, encdec_str);
+                  UI_COLOR_TEXT, encdec_str);
     }
 #endif
 
@@ -3637,7 +4208,7 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
         if (ui_state->macro_menu_selected == 3)
 #endif // CONFIG_UI_NO_KEYBOARD
     gfx_print(pos_2, layout.top_font, TEXT_ALIGN_LEFT,
-              yellow_fab413, "4");
+              UI_COLOR_ACCENT, "4");
 
     if (last_state.channel.mode == OPMODE_FM)
     {
@@ -3653,13 +4224,13 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
         }
 
         gfx_print(pos_2, layout.top_font, TEXT_ALIGN_LEFT,
-                  color_white, bw_str);
+                  UI_COLOR_TEXT, bw_str);
     }
 #ifdef CONFIG_M17
     else if (last_state.channel.mode == OPMODE_M17)
     {
         gfx_print(pos_2, layout.top_font, TEXT_ALIGN_LEFT,
-                  color_white, "       ");
+                  UI_COLOR_TEXT, "       ");
 
     }
 #endif
@@ -3668,57 +4239,57 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
         if (ui_state->macro_menu_selected == 4)
 #endif // CONFIG_UI_NO_KEYBOARD
     gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER,
-              yellow_fab413, "5");
+              UI_COLOR_ACCENT, "5");
 
     char mode_str[12] = "";
     switch(last_state.channel.mode)
     {
         case OPMODE_FM:
-            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "         FM");
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT, "         FM");
             break;
         case OPMODE_DMR:
-            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "          DMR");
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT, "          DMR");
             break;
 #ifdef CONFIG_NXDN_RX
         case OPMODE_NXDN:
-            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "         NXDN");
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT, "         NXDN");
             break;
 #endif
 #ifdef CONFIG_P25
         case OPMODE_P25:
-            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "          P25");
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT, "          P25");
             break;
 #endif
 #ifdef CONFIG_YSF
         case OPMODE_YSF:
-            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "          YSF");
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT, "          YSF");
             break;
 #endif
 #ifdef CONFIG_DSTAR
         case OPMODE_DSTAR:
-            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "       D-STAR");
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT, "       D-STAR");
             break;
 #endif
 #ifdef CONFIG_M17
         case OPMODE_M17:
-            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "          M17");
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT, "          M17");
             break;
 #endif
 #ifdef CONFIG_TETRA
         case OPMODE_TETRA:
-            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "          T");
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT, "          T");
             break;
 #endif
     }
 
     gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, mode_str);
+              UI_COLOR_TEXT, mode_str);
 
 #if defined(CONFIG_UI_NO_KEYBOARD)
         if (ui_state->macro_menu_selected == 5)
 #endif // CONFIG_UI_NO_KEYBOARD
     gfx_print(pos_2, layout.top_font, TEXT_ALIGN_RIGHT,
-              yellow_fab413, "6        ");
+              UI_COLOR_ACCENT, "6        ");
 
     // Compute x.y format for TX power avoiding to pull in floating point math.
     // Remember that power is expressed in mW!
@@ -3729,13 +4300,13 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
     {
         // Print power output as an integer without a decimal (i.e "5W")
         gfx_print(pos_2, layout.top_font, TEXT_ALIGN_RIGHT,
-                  color_white, "%dW", power_int);
+                  UI_COLOR_TEXT, "%dW", power_int);
     }
     else
     {
         // Smaller font to fit larger strings on screen (i.e "2.5W")
         gfx_print(pos_2, layout.top_font - 1, TEXT_ALIGN_RIGHT,
-                  color_white, "%d.%dW", power_int, power_dec);
+                  UI_COLOR_TEXT, "%d.%dW", power_int, power_dec);
     }
 
     // Third row
@@ -3743,12 +4314,12 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
         if (ui_state->macro_menu_selected == 6)
 #endif // CONFIG_UI_NO_KEYBOARD
     gfx_print(layout.line3_large_pos, layout.top_font, TEXT_ALIGN_LEFT,
-              yellow_fab413, "7");
+              UI_COLOR_ACCENT, "7");
 #ifdef CONFIG_SCREEN_BRIGHTNESS
     gfx_print(layout.line3_large_pos, layout.top_font, TEXT_ALIGN_LEFT,
-              color_white, "  B-");
+              UI_COLOR_TEXT, "  B-");
     gfx_print(layout.line3_large_pos, layout.top_font, TEXT_ALIGN_LEFT,
-              color_white, "       %5d",
+              UI_COLOR_TEXT, "       %5d",
               state.settings.brightness);
 #endif
 
@@ -3756,23 +4327,23 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
         if (ui_state->macro_menu_selected == 7)
 #endif // CONFIG_UI_NO_KEYBOARD
     gfx_print(layout.line3_large_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              yellow_fab413, "8");
+              UI_COLOR_ACCENT, "8");
 #ifdef CONFIG_SCREEN_BRIGHTNESS
     gfx_print(layout.line3_large_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "        B+");
+              UI_COLOR_TEXT, "        B+");
 #endif
 
 #if defined(CONFIG_UI_NO_KEYBOARD)
         if (ui_state->macro_menu_selected == 8)
 #endif // CONFIG_UI_NO_KEYBOARD
     gfx_print(layout.line3_large_pos, layout.top_font, TEXT_ALIGN_RIGHT,
-              yellow_fab413, "9        ");
+              UI_COLOR_ACCENT, "9        ");
     if( ui_state->input_locked == true )
         gfx_print(layout.line3_large_pos, layout.top_font, TEXT_ALIGN_RIGHT,
-                  color_white, "Unlk");
+                  UI_COLOR_WARN, "Unlk");
     else
         gfx_print(layout.line3_large_pos, layout.top_font, TEXT_ALIGN_RIGHT,
-                    color_white, "Lck");
+                  UI_COLOR_TEXT, "Lck");
 
     // Draw S-meter bar
     _ui_drawMainBottom();

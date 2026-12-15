@@ -49,7 +49,9 @@
 #define DEG_RAD 0.017453292519943295769236907684886f
 #define SIN(x) sinf((x) * DEG_RAD)
 #define COS(x) cosf((x) * DEG_RAD)
+#ifndef MIN
 #define MIN(X, Y) (((X) < (Y)) ? (X) : (Y))
+#endif
 
 /**
  * Fonts, ordered by the fontSize_t enum.
@@ -364,15 +366,29 @@ void gfx_clearRows(uint8_t startRow, uint8_t endRow)
 {
     if (endRow < startRow)
         return;
+    if (endRow >= CONFIG_SCREEN_HEIGHT)
+        endRow = CONFIG_SCREEN_HEIGHT - 1;
 
-    uint16_t start = startRow * CONFIG_SCREEN_WIDTH * sizeof(PIXEL_T);
-    uint16_t height = endRow - startRow * CONFIG_SCREEN_WIDTH * sizeof(PIXEL_T);
     FB_TOUCH();
 #ifdef CONFIG_GFX_DISPLAY_LIST
     dlFull = true; /* Part of a frame: the list can't say it */
 #endif
-    // Set the specified rows to 0x00 = make the screen black
-    memset(framebuffer + start, 0x00, height);
+#ifdef CONFIG_PIX_FMT_RGB565
+    // The rows to the theme background
+    const rgb565_t bg = _true2highColor(GFX_COLOR_BG);
+    size_t end = (size_t)(endRow + 1) * CONFIG_SCREEN_WIDTH;
+    for (size_t i = (size_t)startRow * CONFIG_SCREEN_WIDTH; i < end; i++)
+        framebuffer[i] = bg;
+#else
+    DL_ENTER();
+    for (int16_t y = startRow; y <= endRow; y++) {
+        for (int16_t x = 0; x < CONFIG_SCREEN_WIDTH; x++) {
+            point_t pos = { x, y };
+            gfx_setPixel(pos, GFX_COLOR_BG);
+        }
+    }
+    DL_LEAVE();
+#endif
 }
 
 void gfx_clearScreen()
@@ -381,8 +397,30 @@ void gfx_clearScreen()
 #ifdef CONFIG_GFX_DISPLAY_LIST
     dlReset();
 #endif
-    // Set the whole framebuffer to 0x00 = make the screen black
+#ifdef CONFIG_PIX_FMT_RGB565
+    // The whole framebuffer to the theme background
+    const color_t bgColor = GFX_COLOR_BG;
+    const rgb565_t bg = _true2highColor(bgColor);
+    for (size_t i = 0; i < FB_SIZE; i++)
+        framebuffer[i] = bg;
+#ifdef CONFIG_GFX_DISPLAY_LIST
+    // The PC link copy starts black: give it the background as a rectangle
+    if (bgColor.r != 0 || bgColor.g != 0 || bgColor.b != 0) {
+        uint8_t *p = dlItem(GFX_DL_RECT, 13);
+        if (p != NULL) {
+            p = dlPut16(p, 0);
+            p = dlPut16(p, 0);
+            p = dlPut16(p, CONFIG_SCREEN_WIDTH);
+            p = dlPut16(p, CONFIG_SCREEN_HEIGHT);
+            *p++ = 1;
+            dlColour(p, bgColor);
+        }
+    }
+#endif
+#else
+    // Set the whole framebuffer to 0x00 = make the screen blank
     memset(framebuffer, 0x00, FB_SIZE * sizeof(PIXEL_T));
+#endif
 }
 
 void gfx_fillScreen(color_t color)
@@ -625,6 +663,181 @@ void gfx_drawCircle(point_t start, uint16_t r, color_t color)
     DL_LEAVE();
 }
 
+/**
+ * How far in from the side each of the first rows of a rounded corner
+ * starts: a circle of the radius centred on a pixel, rounded outwards.
+ *
+ * @param radius: corner radius, 1 to 8.
+ * @param inset: filled with radius values, the outermost row first.
+ * @return rows that are set in (the others are flush with the side).
+ */
+static uint8_t _cornerInsets(uint8_t radius, uint8_t *inset)
+{
+    uint8_t rows = 0;
+
+    if (radius == 1) {
+        inset[0] = 1;
+        return 1;
+    }
+    for (uint8_t i = 0; i < radius; i++) {
+        int32_t dy = radius - i;
+        int32_t s = (int32_t)radius * radius + radius - dy * dy;
+        int32_t x = 0;
+        while ((x + 1) * (x + 1) <= s)
+            x++;
+        inset[i] = (x >= radius) ? 0 : (uint8_t)(radius - x);
+        if (inset[i] > 0)
+            rows = i + 1;
+    }
+    return rows;
+}
+
+void gfx_drawRoundRect(point_t start, uint16_t width, uint16_t height,
+                       uint8_t radius, color_t color, bool fill)
+{
+    uint8_t inset[8];
+    uint16_t smaller = (width < height) ? width : height;
+
+    if (width == 0 || height == 0)
+        return;
+    if (radius > smaller / 2)
+        radius = (uint8_t)(smaller / 2);
+    if (radius > 8)
+        radius = 8;
+    if (radius == 0) {
+        gfx_drawRect(start, width, height, color, fill);
+        return;
+    }
+
+    uint8_t rows = _cornerInsets(radius, inset);
+    int16_t x = start.x, y = start.y;
+    int16_t yb = (int16_t)(y + height - 1);
+
+    if (fill) {
+        // The corner rows, narrower, then one block between them
+        for (uint8_t i = 0; i < rows; i++) {
+            uint16_t w = (uint16_t)(width - 2 * inset[i]);
+            point_t top = { (int16_t)(x + inset[i]), (int16_t)(y + i) };
+            point_t bot = { (int16_t)(x + inset[i]), (int16_t)(yb - i) };
+            gfx_drawRect(top, w, 1, color, true);
+            if (bot.y != top.y)
+                gfx_drawRect(bot, w, 1, color, true);
+        }
+        if (height > 2 * rows) {
+            point_t mid = { x, (int16_t)(y + rows) };
+            gfx_drawRect(mid, width, (uint16_t)(height - 2 * rows), color,
+                         true);
+        }
+        return;
+    }
+
+    // Outline: top and bottom edges, the steps of each corner, the sides
+    uint16_t edge = (uint16_t)(width - 2 * inset[0]);
+    point_t top = { (int16_t)(x + inset[0]), y };
+    point_t bot = { (int16_t)(x + inset[0]), yb };
+    gfx_drawRect(top, edge, 1, color, true);
+    gfx_drawRect(bot, edge, 1, color, true);
+    for (uint8_t i = 1; i <= rows && i < height; i++) {
+        uint8_t in = (i < rows) ? inset[i] : 0;
+        uint8_t run = (inset[i - 1] > in) ? (uint8_t)(inset[i - 1] - in) : 1;
+        point_t l = { (int16_t)(x + in), (int16_t)(y + i) };
+        point_t r = { (int16_t)(x + width - in - run), (int16_t)(y + i) };
+        gfx_drawRect(l, run, 1, color, true);
+        gfx_drawRect(r, run, 1, color, true);
+        l.y = r.y = (int16_t)(yb - i);
+        gfx_drawRect(l, run, 1, color, true);
+        gfx_drawRect(r, run, 1, color, true);
+    }
+    if (height > 2 * rows + 2) {
+        uint16_t side = (uint16_t)(height - 2 * rows - 2);
+        point_t l = { x, (int16_t)(y + rows + 1) };
+        point_t r = { (int16_t)(x + width - 1), (int16_t)(y + rows + 1) };
+        gfx_drawRect(l, 1, side, color, true);
+        gfx_drawRect(r, 1, side, color, true);
+    }
+}
+
+color_t gfx_blend(color_t fg, color_t bg, uint8_t amount)
+{
+#ifdef CONFIG_PIX_FMT_RGB565
+    color_t out;
+    out.r = (uint8_t)((fg.r * amount + bg.r * (255 - amount) + 127) / 255);
+    out.g = (uint8_t)((fg.g * amount + bg.g * (255 - amount) + 127) / 255);
+    out.b = (uint8_t)((fg.b * amount + bg.b * (255 - amount) + 127) / 255);
+    out.alpha = 255;
+    return out;
+#else
+    color_t out = (amount >= 128) ? fg : bg;
+    out.alpha = 255;
+    return out;
+#endif
+}
+
+void gfx_drawBatteryIcon(point_t start, uint16_t width, uint16_t height,
+                         uint8_t percentage, color_t outline, color_t fill)
+{
+    if (width < 8)
+        width = 8;
+    if (height < 6)
+        height = 6;
+    if (percentage > 100)
+        percentage = 100;
+
+    gfx_drawRoundRect(start, width, height, 1, outline, false);
+
+    // The tip: a third of the height, at least 2 px, centred
+    uint16_t tipH = (uint16_t)(height / 3);
+    if (tipH < 2)
+        tipH = 2;
+    if ((height - tipH) % 2)
+        tipH++;
+    point_t tip = { (int16_t)(start.x + width),
+                    (int16_t)(start.y + (height - tipH) / 2) };
+    gfx_drawRect(tip, 2, tipH, outline, true);
+
+    // The charge, inside a one pixel gap
+    uint16_t inner = (uint16_t)(width - 4);
+    uint16_t w = (uint16_t)((inner * percentage + 50) / 100);
+    if (percentage > 0 && w == 0)
+        w = 1;
+    if (w > 0) {
+        point_t f = { (int16_t)(start.x + 2), (int16_t)(start.y + 2) };
+        gfx_drawRect(f, w, (uint16_t)(height - 4), fill, true);
+    }
+}
+
+uint16_t gfx_drawSignalBars(point_t start, uint8_t height, uint8_t bars,
+                            uint8_t lit, color_t on, color_t off)
+{
+    if (bars == 0)
+        return 0;
+    for (uint8_t b = 0; b < bars; b++) {
+        uint16_t h = (uint16_t)((height * (b + 1u) + bars - 1u) / bars);
+        if (h == 0)
+            h = 1;
+        point_t p = { (int16_t)(start.x + b * 3),
+                      (int16_t)(start.y + height - h) };
+        gfx_drawRect(p, 2, h, (b < lit) ? on : off, true);
+    }
+    return (uint16_t)(bars * 3 - 1);
+}
+
+void gfx_drawLockIcon(point_t start, color_t color)
+{
+    // Shackle: an arch three pixels wide on top of the body
+    point_t arch = { (int16_t)(start.x + 2), start.y };
+    gfx_drawRect(arch, 3, 1, color, true);
+    point_t l = { (int16_t)(start.x + 1), (int16_t)(start.y + 1) };
+    point_t r = { (int16_t)(start.x + 5), (int16_t)(start.y + 1) };
+    gfx_drawRect(l, 1, 3, color, true);
+    gfx_drawRect(r, 1, 3, color, true);
+    // Body, with its keyhole in the background colour
+    point_t body = { start.x, (int16_t)(start.y + 4) };
+    gfx_drawRoundRect(body, 7, 5, 1, color, true);
+    point_t hole = { (int16_t)(start.x + 3), (int16_t)(start.y + 5) };
+    gfx_drawRect(hole, 1, 2, GFX_COLOR_BG, true);
+}
+
 void gfx_drawHLine(int16_t y, uint16_t height, color_t color)
 {
     point_t start = { 0, y };
@@ -688,6 +901,15 @@ uint8_t gfx_getFontHeight(fontSize_t size)
 {
     GFXfont f = fonts[size];
     GFXglyph glyph = f.glyph['|' - f.first];
+    return glyph.height;
+}
+
+uint8_t gfx_getCapHeight(fontSize_t size)
+{
+    GFXfont f = fonts[size];
+    if ('H' < f.first || 'H' > f.last)
+        return gfx_getFontHeight(size);
+    GFXglyph glyph = f.glyph['H' - f.first];
     return glyph.height;
 }
 
@@ -952,13 +1174,14 @@ point_t gfx_printLine(uint8_t cur, uint8_t tot, int16_t startY, int16_t endY,
     return gfx_printBuffer(start, size, alignment, color, text);
 }
 
-// Print an error message to the center of the screen, surronded by a red (when possible) box
+// Print an error message to the center of the screen, in a rounded red
+// (when possible) frame
 void gfx_printError(const char *text, fontSize_t size)
 {
-    // 3 px box padding
+    // 16 px box padding
     uint16_t box_padding = 16;
-    color_t white = { 255, 255, 255, 255 };
-    color_t red = { 255, 0, 0, 255 };
+    color_t white = { 236, 240, 245, 255 };
+    color_t red = { 246, 84, 76, 255 };
     point_t start = { 0, CONFIG_SCREEN_HEIGHT / 2 + 5 };
 
     // Print the error message
@@ -969,7 +1192,7 @@ void gfx_printError(const char *text, fontSize_t size)
     box_start.x = (CONFIG_SCREEN_WIDTH / 2) - (text_size.x / 2);
     box_start.y = (CONFIG_SCREEN_HEIGHT / 2) - (text_size.y / 2);
     // Draw the error box
-    gfx_drawRect(box_start, text_size.x, text_size.y, red, false);
+    gfx_drawRoundRect(box_start, text_size.x, text_size.y, 3, red, false);
 }
 
 point_t gfx_drawSymbol(point_t start, symbolSize_t size, textAlign_t alignment,
@@ -1017,15 +1240,15 @@ void gfx_drawBattery(point_t start, uint16_t width, uint16_t height,
                      uint8_t percentage)
 {
     color_t white = { 255, 255, 255, 255 };
-    color_t black = { 0, 0, 0, 255 };
+    color_t black = GFX_COLOR_BG;
 
     // Cap percentage to 1
     percentage = (percentage > 100) ? 100 : percentage;
 
 #ifdef CONFIG_PIX_FMT_RGB565
-    color_t green = { 0, 255, 0, 255 };
-    color_t yellow = { 250, 180, 19, 255 };
-    color_t red = { 255, 0, 0, 255 };
+    color_t green = { 64, 214, 150, 255 };
+    color_t yellow = { 250, 190, 50, 255 };
+    color_t red = { 246, 84, 76, 255 };
 
     // Select color according to percentage
     color_t bat_color = yellow;
@@ -1315,7 +1538,7 @@ void gfx_drawGPSgraph(point_t start, uint16_t width, uint16_t height,
 void gfx_drawGPScompass(point_t start, uint16_t radius, float deg, bool active)
 {
     color_t white = { 255, 255, 255, 255 };
-    color_t black = { 0, 0, 0, 255 };
+    color_t black = GFX_COLOR_BG;
     color_t yellow = { 250, 180, 19, 255 };
 
     // Compass circle
