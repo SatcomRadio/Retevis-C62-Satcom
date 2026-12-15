@@ -4,10 +4,10 @@
  - SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# Ultra 62 v2.4 First-Flash Checklist
+# Ultra 62 v2.5 First-Flash Checklist
 
 A practical walk-through to verify your Retevis C62 after flashing **Ultra 62
-v2.4** for the first time.
+v2.5** for the first time.
 
 ## First 10 Minutes (Quickstart)
 
@@ -40,7 +40,7 @@ Flash with either the **[Ultra 62 Browser Suite](https://ralfstingervip.github.i
 
 Keys in this checklist use OpenRTX names: **Green** = Enter / Menu, **Red** =
 ESC / Back, **Up / Down** = round rocker, **Side key** = lower side button
-below PTT, **P1** = Torch, **P2** = Instant Replay.
+below PTT, **P1** = Torch, **P2** = Zone Scan (hold: Instant Replay).
 
 ## 0. Backup & Flash
 

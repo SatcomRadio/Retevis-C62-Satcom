@@ -1826,7 +1826,8 @@ export function parseChannelListHeader(text) {
       let restArgs = yargs.slice(2);
       if (restArgs.length > 0) {
         const s0 = restArgs[0].trim();
-        if (TX_WRAP_RE.test(s0) || s0.startsWith("+") || s0.startsWith("-")) {
+        const isSignedShift = (s0.startsWith("+") || s0.startsWith("-")) && evalNum(s0, line) !== -1;
+        if (TX_WRAP_RE.test(s0) || isSignedShift) {
           txHz = parseTxFreqArg(s0, freq, line);
           restArgs = restArgs.slice(1);
         } else {
@@ -2002,7 +2003,8 @@ export function parseChannelListHeader(text) {
       let restArgs = posArgs.slice(2);
       if (restArgs.length > 0) {
         const s0 = restArgs[0].trim();
-        if (TX_WRAP_RE.test(s0) || s0.startsWith("+") || s0.startsWith("-")) {
+        const isSignedShift = (s0.startsWith("+") || s0.startsWith("-")) && evalNum(s0, line) !== -1;
+        if (TX_WRAP_RE.test(s0) || isSignedShift) {
           txHz = parseTxFreqArg(s0, freq, line);
           restArgs = restArgs.slice(1);
         } else {

@@ -10,6 +10,24 @@ All notable releases of **Ultra 62** firmware and Web Tools for the Retevis C62.
 
 ---
 
+## v2.5.0 (2026-12-16)
+
+- **DSP changed?** No (`dsp_firmware.bin` unchanged).
+- **Channel-list format changed?** No.
+
+### Updated UI (Ultra 62 Design System)
+- **Unified dark theme across every screen:** deep obsidian background, slate surface bars and cards, 1 px hairline dividers, rounded corners, and a single cyan focus accent with tinted semantic badges (`RX` green, `TX` red, `WARN` amber, `BRAND` gold). Monochrome displays automatically fall back to clean black-and-white contrast.
+- **New startup splash screen:** anti-aliased gold beacon emblem with fading radio waves, letter-spaced two-tone `ULTRA 62` wordmark, accent rule, and version footer.
+- **Refreshed main and mode screens:** redesigned top bar with vector battery, signal-bar and padlock icons plus right-aligned context badges (zone, NAC, DG-ID, etc.), segmented signal/RSSI/quality meters with squelch tick across FM, DMR, P25, YSF, D-STAR, TETRA, NXDN, M17, APRS, Pager, and Band Scope.
+- **Redesigned menus, lists, and dialogs:** rounded selected-row highlights with left cyan accent rail (amber outline while editing), automatic label truncation so labels and values never overlap, thin scrollbars, bottom key-hint bars, and dimmed modal dialogs.
+
+### Firmware & Web Suite Audit Fixes
+- **Pager & TETRA:** fixed inverted protocol check in `Menu > Pager > Speed` and prevented an infinite loop / `NaN` demodulator poison in `TetraDemod` on low-variance audio; fixed 8-byte `flex_t` alignment and 1-word FLEX long-address pages.
+- **RF, Audio & Core:** clamped TX power safely to 5000 mW with 64-bit PWM math and clamped out-of-range zone fields on load; refined VHF LNA/PA band routing and railed RSSI filtering; hardened voice codec locking (`mbe_openrtxLock`), audio codec/stream waits, FM VOX latch on TX disable, M17 brief-PTT RX recovery, APRS CSMA/abort handling, and `LOW_BAT` tool teardown.
+- **PC Link & Web Suite:** added a 1500 ms passive PC-Link pre-sync refusal in `docs/cskburn.js` (prevents keying PTT when flashing a normal-mode radio) and protected `0x3B0000` calibration against accidental overwrites; fixed multi-packet settings merge, NXDN Auto-RAN (`-1`) channel list encoding in both `chlist.js` and `chlist.py`, `0x2C0000` 64 KiB padding, and PC Link APRS/Pager mode reporting.
+
+---
+
 ## v2.4.0 (2026-12-15)
 
 - **DSP changed?** No (`dsp_firmware.bin` unchanged).

@@ -115,7 +115,7 @@ export function decodeRecord(b, o) {
     rxHz: dv.getUint32(o + 16, true),
     txHz: dv.getUint32(o + 20, true),
     wide: Boolean(flags & F_WIDE),
-    power: b[o + 27],
+    power: Math.min(50, b[o + 27]),
     rxOnly: Boolean(m0 & M_RX_ONLY),
   });
 
@@ -129,24 +129,27 @@ export function decodeRecord(b, o) {
       ch.dmrRxCc = m1 & 0x0F;
       ch.dmrTxCc = m1 >> 4;
       ch.dmrCcSet = legacy || Boolean(flags & F_RX_TONE);
-      ch.dmrTs = legacy || (flags & F_RX_DCS) ? m2 : 0;
+      const rawTs = legacy || (flags & F_RX_DCS) ? m2 : 0;
+      ch.dmrTs = rawTs <= 2 ? rawTs : 0;
       ch.dmrPrivate = Boolean(flags & F_TX_TONE);
       ch.dmrTg = rxTone | (txTone << 8) | (m3 << 16);
       break;
     }
     case OPMODE.NXDN:
-      ch.nxdnRan = minus1(m1);
+      ch.nxdnRan = m1 <= 64 ? minus1(m1) : null;
       ch.nxdnTg = m2 | (m3 << 8);
       ch.nxdnLcn = rxTone | (txTone << 8);
       break;
-    case OPMODE.P25:
-      ch.p25Nac = minus1(m1 | (m2 << 8));
+    case OPMODE.P25: {
+      const rawNac = m1 | (m2 << 8);
+      ch.p25Nac = rawNac <= 4096 ? minus1(rawNac) : null;
       ch.p25Flags = m3;
       ch.p25TxTg = rxTone | (txTone << 8);
       break;
+    }
     case OPMODE.YSF:
-      ch.ysfRxDg = m1;
-      ch.ysfTxDg = minus1(m2);
+      ch.ysfRxDg = m1 <= 99 ? m1 : 0;
+      ch.ysfTxDg = m2 <= 100 ? minus1(m2) : null;
       break;
     case OPMODE.M17:
       ch.m17RxCan = m1 & 0x0F;
@@ -193,33 +196,45 @@ export function encodeRecord(ch, b, o, ctx = 'channel') {
       txTone = t.idx;
       break;
     }
-    case OPMODE.DMR:
+    case OPMODE.DMR: {
       m1 = (ch.dmrRxCc & 0x0F) | ((ch.dmrTxCc & 0x0F) << 4);
-      if (ch.dmrTs) { m2 = u8(ch.dmrTs); flags |= F_RX_DCS; }
+      const ts = Number(ch.dmrTs) || 0;
+      if (ts === 1 || ts === 2) { m2 = ts; flags |= F_RX_DCS; }
       if (ch.dmrCcSet) flags |= F_RX_TONE;
       if (ch.dmrPrivate) flags |= F_TX_TONE;
       rxTone = u8(ch.dmrTg);
       txTone = u8(ch.dmrTg >> 8);
       m3 = u8(ch.dmrTg >> 16);
       break;
-    case OPMODE.NXDN:
-      m1 = u8(plus1(ch.nxdnRan));
+    }
+    case OPMODE.NXDN: {
+      const ran = ch.nxdnRan === null || ch.nxdnRan === undefined || ch.nxdnRan === ''
+        ? null : Math.max(0, Math.min(63, Number(ch.nxdnRan) || 0));
+      m1 = u8(plus1(ran));
       m2 = u8(ch.nxdnTg);
       m3 = u8(ch.nxdnTg >> 8);
       rxTone = u8(ch.nxdnLcn);
       txTone = u8(ch.nxdnLcn >> 8);
       break;
-    case OPMODE.P25:
-      m1 = u8(plus1(ch.p25Nac));
-      m2 = u8(plus1(ch.p25Nac) >> 8);
+    }
+    case OPMODE.P25: {
+      const nac = ch.p25Nac === null || ch.p25Nac === undefined || ch.p25Nac === ''
+        ? null : Math.max(0, Math.min(0xFFF, Number(ch.p25Nac) || 0));
+      m1 = u8(plus1(nac));
+      m2 = u8(plus1(nac) >> 8);
       m3 = u8(ch.p25Flags);
       rxTone = u8(ch.p25TxTg);
       txTone = u8(ch.p25TxTg >> 8);
       break;
-    case OPMODE.YSF:
-      m1 = u8(ch.ysfRxDg);
-      m2 = u8(plus1(ch.ysfTxDg));
+    }
+    case OPMODE.YSF: {
+      const rxDg = Math.max(0, Math.min(99, Number(ch.ysfRxDg) || 0));
+      const txDg = ch.ysfTxDg === null || ch.ysfTxDg === undefined || ch.ysfTxDg === ''
+        ? null : Math.max(0, Math.min(99, Number(ch.ysfTxDg) || 0));
+      m1 = u8(rxDg);
+      m2 = u8(plus1(txDg));
       break;
+    }
     case OPMODE.M17:
       m1 = (ch.m17RxCan & 0x0F) | ((ch.m17TxCan & 0x0F) << 4);
       break;
@@ -230,7 +245,7 @@ export function encodeRecord(ch, b, o, ctx = 'channel') {
   b[o + 24] = flags;
   b[o + 25] = rxTone;
   b[o + 26] = txTone;
-  b[o + 27] = Math.min(255, Math.max(0, Math.round(Number(ch.power) || 0)));
+  b[o + 27] = Math.min(50, Math.max(0, Math.round(Number(ch.power) || 0)));
   b[o + 28] = (ch.mode & 0x7F) | (ch.rxOnly ? M_RX_ONLY : 0);
   b[o + 29] = m1;
   b[o + 30] = m2;
@@ -272,7 +287,8 @@ export function parseZoneRegion(bytes) {
     }
   }
   const off = pickBank(bytes, [NAMES_OFF, NAMES_OFF + SECTOR], (dv, o) =>
-    dv.getUint32(o, true) === NAMES_MAGIC && bytes[o + 4] === 1 && bytes[o + 5] === ZONE_COUNT, NAMES_BODY);
+    dv.getUint32(o, true) === NAMES_MAGIC && bytes[o + 4] === 1 && bytes[o + 5] === ZONE_COUNT
+    && dv.getUint16(o + 6, true) === 0, NAMES_BODY);
   if (off >= 0) {
     region.current = bytes[off + 16] < ZONE_COUNT ? bytes[off + 16] : 0;
     for (let z = 0; z < ZONE_COUNT; z++) region.zones[z].name = ascii(bytes, off + 32 + z * 16, ZONE_NAME_MAX); // byte 15 is NUL, as memch_init()

@@ -154,7 +154,23 @@ const MODE_LETTER_NAME = Object.freeze({
   P: 'P25',
   Y: 'YSF',
   S: 'D-STAR',
+  G: 'PAGER',
+  ' ': 'APRS',
 });
+
+function padChannelsTo64K(bytes) {
+  if (bytes.length > FLASH_LIMITS.CHANNELS_MAX) {
+    throw new BurnError(
+      `Channel list is ${bytes.length.toLocaleString()} bytes (max ${FLASH_LIMITS.CHANNELS_MAX.toLocaleString()}).`,
+      'TOO_LARGE'
+    );
+  }
+  if (bytes.length === FLASH_LIMITS.CHANNELS_MAX) return new Uint8Array(bytes);
+  const padded = new Uint8Array(FLASH_LIMITS.CHANNELS_MAX);
+  padded.fill(0xFF);
+  padded.set(bytes, 0);
+  return padded;
+}
 
 // ---------------------------------------------------------------------------
 // DOM References
@@ -934,6 +950,22 @@ async function handleRestoreSettingsFileChange(e) {
   }
 
   const bytes = new Uint8Array(await file.arrayBuffer());
+  const head4 = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
+  const looksLikeCalName = /calibrat/i.test(file.name);
+  const isWrongMagic = head4 === 'OCHL' || head4 === 'CHLS' || head4 === 'OZCH' || head4 === 'OZNM';
+  const allSame = bytes.every((b) => b === 0xFF) || bytes.every((b) => b === 0x00);
+  if (looksLikeCalName || isWrongMagic || allSame) {
+    state.restoreSettingsFile = null;
+    els.restoreSettingsMeta.textContent = looksLikeCalName
+      ? 'This looks like a factory calibration backup (0x3B0000), not a settings backup (0x2B0000).'
+      : isWrongMagic
+        ? `Wrong file type (${head4}) \u2014 this is a channel list or zones file, not a 64 KB settings backup.`
+        : 'File is blank (all 0xFF or 0x00) and does not look like a valid settings backup.';
+    els.restoreSettingsMeta.className = 'file-meta invalid';
+    updateActionButtons();
+    return;
+  }
+
   state.restoreSettingsFile = { name: file.name, bytes };
   els.restoreSettingsMeta.textContent = `${file.name} (64.0 KB) \u2014 Ready to restore`;
   els.restoreSettingsMeta.className = 'file-meta valid';
@@ -1119,7 +1151,8 @@ async function runRestore() {
       },
     });
 
-    // WEB-10: Compare factory calibration MD5 at 0x3B0000..0x3C0000 before overwriting
+    // WEB-10: Compare factory calibration MD5 at 0x3B0000..0x3C0000 before writing.
+    // Never overwrite factory calibration silently; Cancel/Esc aborts safely.
     progress.update({ status: 'Checking factory calibration (0x3B0000)...', current: 0, total: 100, showEta: false });
     const fileBytes = state.restoreFile.bytes;
     const calAddr = FLASH_ADDR.CALIBRATION;
@@ -1127,59 +1160,51 @@ async function runRestore() {
     const radioCalMd5 = toHex(await burner.flashMd5(calAddr, calSize));
     const fileCalMd5 = toHex(md5Bytes(fileBytes.subarray(calAddr, calAddr + calSize)));
 
-    let preserveCal = false;
-    if (radioCalMd5 !== fileCalMd5) {
+    const calMatches = radioCalMd5 === fileCalMd5;
+    if (!calMatches) {
       appendLog(`Calibration MD5 differs at 0x3B0000 (radio ${radioCalMd5} vs file ${fileCalMd5}).`);
-      preserveCal = window.confirm(
-        `Factory Calibration Mismatch (0x3B0000)!\n\nThis backup's calibration differs from the radio currently connected (likely backed up from a different C62 unit).\n\nClick OK to PRESERVE this radio's calibration (writes 0x000000..0x3AFFFF and 0x3C0000..0x3FFFFF — recommended).\nClick Cancel to overwrite the entire 4 MB flash including calibration.`
+      const proceedPreserve = window.confirm(
+        `Factory Calibration Mismatch (0x3B0000)!\n\nThis backup's calibration differs from the radio currently connected (likely backed up from a different C62 unit).\n\nClick OK to restore while PRESERVING this radio's factory calibration (writes 0x000000..0x3AFFFF and 0x3C0000..0x3FFFFF — recommended).\nClick Cancel to ABORT the restore safely.`
       );
+      if (!proceedPreserve) {
+        throw new BurnError('Restore aborted by user due to factory calibration mismatch at 0x3B0000.', 'ABORTED');
+      }
     }
 
     progress.startTimer();
     const hashLines = [];
-    if (preserveCal) {
-      appendLog('Preserving radio calibration at 0x3B0000..0x3BFFFF.');
-      const seg1 = fileBytes.subarray(0, calAddr);
-      const seg2Addr = calAddr + calSize;
-      const seg2 = fileBytes.subarray(seg2Addr);
-      const totalBytes = seg1.length + seg2.length;
+    // Always skip erasing/rewriting 0x3B0000..0x3BFFFF: either it differs (preserved)
+    // or it is already byte-identical on this radio (no need to risk erasing calibration).
+    appendLog(
+      calMatches
+        ? 'Calibration at 0x3B0000..0x3BFFFF already matches; skipping calibration sector erase.'
+        : 'Preserving radio calibration at 0x3B0000..0x3BFFFF.'
+    );
+    const seg1 = fileBytes.subarray(0, calAddr);
+    const seg2Addr = calAddr + calSize;
+    const seg2 = fileBytes.subarray(seg2Addr);
+    const totalBytes = seg1.length + seg2.length;
 
-      const r1 = await burner.writeAndVerify(0, seg1, {
-        onProgress: (sent) => {
-          progress.update({ status: 'Restoring 0x000000..0x3AFFFF (preserving calibration)...', current: sent, total: totalBytes, showEta: true });
-        },
-        onVerifyStart: () => {
-          progress.update({ status: 'Verifying 0x000000..0x3AFFFF MD5...', current: seg1.length, total: totalBytes, showEta: false });
-        },
-      });
-      hashLines.push(`0x000000 - 0x3AFFFF  MD5: ${r1.md5}`);
+    const r1 = await burner.writeAndVerify(0, seg1, {
+      onProgress: (sent) => {
+        progress.update({ status: 'Restoring 0x000000..0x3AFFFF (calibration protected)...', current: sent, total: totalBytes, showEta: true });
+      },
+      onVerifyStart: () => {
+        progress.update({ status: 'Verifying 0x000000..0x3AFFFF MD5...', current: seg1.length, total: totalBytes, showEta: false });
+      },
+    });
+    hashLines.push(`0x000000 - 0x3AFFFF  MD5: ${r1.md5}`);
 
-      const r2 = await burner.writeAndVerify(seg2Addr, seg2, {
-        onProgress: (sent) => {
-          progress.update({ status: 'Restoring 0x3C0000..0x3FFFFF...', current: seg1.length + sent, total: totalBytes, showEta: true });
-        },
-        onVerifyStart: () => {
-          progress.update({ status: 'Verifying 0x3C0000..0x3FFFFF MD5...', current: totalBytes, total: totalBytes, showEta: false });
-        },
-      });
-      hashLines.push(`0x3B0000 - 0x3BFFFF  PRESERVED (MD5: ${radioCalMd5})`);
-      hashLines.push(`0x3C0000 - 0x3FFFFF  MD5: ${r2.md5}`);
-    } else {
-      const { md5 } = await burner.writeAndVerify(FLASH_ADDR.FULL, fileBytes, {
-        onProgress: (sent, total) => {
-          progress.update({ status: 'Restoring 4 MB backup to flash...', current: sent, total, showEta: true });
-        },
-        onVerifyStart: () => {
-          progress.update({
-            status: 'Verifying restored 4 MB flash MD5...',
-            current: FLASH_LIMITS.FULL_SIZE,
-            total: FLASH_LIMITS.FULL_SIZE,
-            showEta: false,
-          });
-        },
-      });
-      hashLines.push(`MD5 (0x000000 - 0x3FFFFF): ${md5}`);
-    }
+    const r2 = await burner.writeAndVerify(seg2Addr, seg2, {
+      onProgress: (sent) => {
+        progress.update({ status: 'Restoring 0x3C0000..0x3FFFFF...', current: seg1.length + sent, total: totalBytes, showEta: true });
+      },
+      onVerifyStart: () => {
+        progress.update({ status: 'Verifying 0x3C0000..0x3FFFFF MD5...', current: totalBytes, total: totalBytes, showEta: false });
+      },
+    });
+    hashLines.push(`0x3B0000 - 0x3BFFFF  ${calMatches ? 'UNCHANGED' : 'PRESERVED'} (MD5: ${radioCalMd5})`);
+    hashLines.push(`0x3C0000 - 0x3FFFFF  MD5: ${r2.md5}`);
 
     progress.complete('Stock backup restored & verified!');
     appendLog('Restore complete.');
@@ -1249,6 +1274,15 @@ async function runSettingsRestore() {
         progress.update({ status: 'Loading RAM burner...', current: sent, total, showEta: false });
       },
     });
+
+    const radioCalMd5 = toHex(await burner.flashMd5(FLASH_ADDR.CALIBRATION, FLASH_LIMITS.CALIBRATION_SIZE));
+    const fileMd5 = toHex(md5Bytes(state.restoreSettingsFile.bytes));
+    if (fileMd5 === radioCalMd5) {
+      throw new BurnError(
+        'Selected file matches this radio\'s factory calibration (0x3B0000), not settings (0x2B0000). Refusing to write calibration into settings.',
+        'WRONG_PARTITION'
+      );
+    }
 
     progress.startTimer();
     const { md5 } = await burner.writeAndVerify(FLASH_ADDR.SETTINGS, state.restoreSettingsFile.bytes, {
@@ -1368,7 +1402,7 @@ async function runFlash() {
       writeQueue.push({
         label: `Channel List (${state.channelsFile.name})`,
         addr: FLASH_ADDR.CHANNELS,
-        bytes: state.channelsFile.bytes,
+        bytes: padChannelsTo64K(state.channelsFile.bytes),
       });
     }
 
@@ -2219,7 +2253,7 @@ function handleChannelTableEvent(e) {
         delete ch._ccsInvalid;
         const ccsInput = tr.querySelector('[data-field="siteCcs"]');
         if (ccsInput) ccsInput.value = ch.siteCcs.map(formatFreqMhz).join(', ');
-      } else {
+      } else if (ch.txHz === prevRx || !Number.isInteger(ch.txHz)) {
         ch.txHz = hz;
       }
     }
@@ -3157,8 +3191,14 @@ async function runChannelListFlash() {
   if (!state.serialSupported || state.busy || !chState.compiledBytes) return;
   if (monitor.connected) await disconnectMonitor();
 
+  const chCount = chState.model.channels.length;
+  const confirmMsg = chCount === 0
+    ? 'Your channel list has 0 channels. Flashing erases the channel list partition at 0x2C0000 on the radio. Continue?'
+    : `Flash ${chCount} channel${chCount === 1 ? '' : 's'} to 0x2C0000 on your radio? Make sure your radio is in Burn Mode.`;
+  if (!window.confirm(confirmMsg)) return;
+
   hideResult(els.chResult);
-  const bytesToFlash = new Uint8Array(chState.compiledBytes);
+  const bytesToFlash = padChannelsTo64K(chState.compiledBytes);
 
   let port;
   try {
@@ -3358,7 +3398,12 @@ function zoneInt(text, max, label) {
 const zoneOptInt = (text, max, label) => (String(text).trim() === '' ? null : zoneInt(text, max, label));
 
 function zonePair(text, max, label) {
-  const parts = String(text).trim().split('/');
+  const trimmed = String(text).trim();
+  const parts = trimmed.split('/');
+  if (parts.length > 2) throw new Error(`${label} must be N or RX/TX.`);
+  if (parts.length === 2 && (parts[0].trim() === '' || parts[1].trim() === '')) {
+    throw new Error(`${label} must be N or RX/TX (both sides required when using '/').`);
+  }
   const a = zoneInt(parts[0], max, label);
   return [a, parts.length > 1 ? zoneInt(parts[1], max, label) : a];
 }
@@ -3391,7 +3436,12 @@ function handleZoneTableChange(e) {
   try {
     switch (f) {
       case 'name': ch.name = t.value = v.replace(/[^\x20-\x7E]/g, ''); break; // radio font is ASCII
-      case 'mode': ch.mode = Number(v); break;
+      case 'mode': {
+        const nextMode = Number(v);
+        if (nextMode !== OPMODE.FM) ch.wide = false;
+        ch.mode = nextMode;
+        break;
+      }
       case 'rxHz':
       case 'txHz': {
         const hz = parseFreqMhz(v);
@@ -3405,10 +3455,18 @@ function handleZoneTableChange(e) {
       case 'rxOnly': ch.rxOnly = v; break;
       case 'rxTone':
       case 'txTone': ch[f] = v; break;
-      case 'dmrCc':
-        ch.dmrCcSet = String(v).trim() !== '';
-        if (ch.dmrCcSet) [ch.dmrRxCc, ch.dmrTxCc] = zonePair(v, 15, 'CC');
+      case 'dmrCc': {
+        const trimmed = String(v).trim();
+        if (trimmed === '') {
+          ch.dmrCcSet = false;
+        } else {
+          const [rxCc, txCc] = zonePair(trimmed, 15, 'CC');
+          ch.dmrRxCc = rxCc;
+          ch.dmrTxCc = txCc;
+          ch.dmrCcSet = true;
+        }
         break;
+      }
       case 'dmrTs': ch.dmrTs = Number(v); break;
       case 'dmrTg': ch.dmrTg = zoneInt(v, 16777215, 'TG'); break;
       case 'dmrPrivate': ch.dmrPrivate = v; break;
@@ -3550,7 +3608,11 @@ function runZoneRead() {
 function runZoneFlash() {
   const bytes = buildZoneBytesOrShowError();
   if (!bytes) return;
-  if (!regionHasChannels() && !window.confirm('The editor has no zones. Flashing erases every memory channel and zone name on the radio. Continue?')) return;
+  const total = znState.region.zones.reduce((n, _, i) => n + zoneUsed(i), 0);
+  const msg = !regionHasChannels()
+    ? 'The editor has no zones. Flashing erases every memory channel and zone name at 0x380000 on the radio. Continue?'
+    : `Flash ${total} channel${total === 1 ? '' : 's'} across 20 zones (192 KB) to 0x380000?\n\nNote: Zones at 0x380000 require Ultra 62 v2.4.0 or newer. Make sure your radio is in Burn Mode.`;
+  if (!window.confirm(msg)) return;
   return runZoneBurn('Flash Zones (0x380000, 192 KB)', async (burner, progress) => {
     const { md5 } = await burner.writeAndVerify(ZONE_ADDR, bytes, {
       onProgress: (sent, total) => progress.update({ status: 'Writing Zones (0x380000)...', current: sent, total }),
@@ -3572,8 +3634,14 @@ function initZoneEditor() {
     renderZoneEditor();
   });
   els.znZoneName.addEventListener('input', () => {
-    znState.region.zones[znState.zone].name = els.znZoneName.value.replace(/[^\x20-\x7E]/g, '');
-    renderZoneEditor();
+    const clean = els.znZoneName.value.replace(/[^\x20-\x7E]/g, '');
+    if (els.znZoneName.value !== clean) els.znZoneName.value = clean;
+    const z = znState.zone;
+    znState.region.zones[z].name = clean;
+    const opt = els.znZoneSelect.options[z];
+    if (opt) {
+      opt.textContent = `${z + 1}. ${zoneLabel(znState.region, z)} (${zoneUsed(z)})${z === znState.region.current ? ' *' : ''}`;
+    }
   });
   els.btnZnClearZone.addEventListener('click', () => {
     if (!zoneUsed(znState.zone) || window.confirm(`Clear all channels in ${zoneLabel(znState.region, znState.zone)}?`)) {
@@ -3992,10 +4060,10 @@ const SETTINGS_GROUPS = [
       { key: 'bcl', label: 'FM Busy Channel Lockout', type: 'select', options: [['0', 'Off'], ['1', 'Carrier'], ['2', 'Diff Tone']] },
       { key: 'kbeep', label: 'Key Beep', type: 'check' },
       { key: 'ssnd', label: 'Mute Startup Sound', type: 'check' },
-      { key: 'tp', label: 'Talk Permit Tone (style)', type: 'number', min: 0, max: 5 },
-      { key: 'rog', label: 'Roger Beep (style)', type: 'number', min: 0, max: 5 },
+      { key: 'tp', label: 'Talk Permit Tone (style)', type: 'number', min: 0, max: 6 },
+      { key: 'rog', label: 'Roger Beep (style)', type: 'number', min: 0, max: 8 },
       { key: 'vox', label: 'VOX Level (0=Off)', type: 'number', min: 0, max: 10 },
-      { key: 'voxd', label: 'VOX Delay (index)', type: 'number', min: 0, max: 5 },
+      { key: 'voxd', label: 'VOX Delay (index)', type: 'number', min: 0, max: 4 },
       { key: 'scanr', label: 'Scan Resume', type: 'select', options: [['0', 'Carrier'], ['3', 'Time 2 s'], ['1', 'Time 5 s'], ['4', 'Time 10 s'], ['5', 'Time 15 s'], ['6', 'Time 30 s'], ['2', 'Stop']] },
       { key: 'scansp', label: 'Scan Speed', type: 'select', options: [['0', 'Fast'], ['1', 'Normal'], ['2', 'Slow']] },
       { key: 'scanall', label: 'Scan All Modes', type: 'check' },
@@ -4009,8 +4077,8 @@ const SETTINGS_GROUPS = [
       { key: 'call', label: 'Callsign (shared M17/APRS)', type: 'text', maxLen: 9 },
       { key: 'assid', label: 'APRS SSID (0=Default 7, 1-16)', type: 'number', min: 0, max: 16 },
       { key: 'amsg', label: 'Beacon Message Preset', type: 'select', options: [['0', 'Preset 0'], ['1', 'Preset 1'], ['2', 'Preset 2'], ['3', 'Preset 3'], ['4', 'Preset 4'], ['5', 'Preset 5']] },
-      { key: 'aint', label: 'Auto Beacon Interval', type: 'select', options: [['0', 'Off'], ['1', '1 min'], ['2', '5 min'], ['3', '10 min'], ['4', '15 min']] },
-      { key: 'asym', label: 'APRS Symbol Preset', type: 'select', options: [['0', '/[ Jogger'], ['1', '/> Car'], ['2', '/- House'], ['3', '/b Bike'], ['4', '/k Truck'], ['5', '/s Boat'], ['6', '/Y Yacht'], ['7', '/# Digi']] },
+      { key: 'aint', label: 'Auto Beacon Interval', type: 'select', options: [['0', 'Off'], ['1', '10 min'], ['2', '20 min'], ['3', '30 min'], ['4', '60 min']] },
+      { key: 'asym', label: 'APRS Symbol Preset', type: 'select', options: [['0', 'Walker'], ['1', 'Car'], ['2', 'House'], ['3', 'Truck'], ['4', 'Bike'], ['5', 'Moto'], ['6', 'Camp'], ['7', 'Digi']] },
       { key: 'apath', label: 'APRS Path Preset', type: 'select', options: [['0', 'WIDE1-1'], ['1', 'WIDE1-1,WIDE2-1'], ['2', 'WIDE2-1'], ['3', 'ARISS'], ['4', 'Direct (none)']] },
       { key: 'alat', label: 'Latitude (deg, e.g. -34.9285)', type: 'coord', min: -90, max: 90 },
       { key: 'alon', label: 'Longitude (deg, e.g. 138.6007)', type: 'coord', min: -180, max: 180 },
@@ -4031,7 +4099,7 @@ const SETTINGS_GROUPS = [
     items: [
       { key: 'slot', label: 'RX Timeslot Filter', type: 'select', options: [['0', 'Both'], ['1', 'TS1'], ['2', 'TS2']] },
       { key: 'cc', label: 'RX Colour Code (0=Any, 1-16=CC0-15)', type: 'number', min: 0, max: 16 },
-      { key: 'dtxcc', label: 'TX Colour Code (0=CC1, 1-16=CC0-15)', type: 'number', min: 0, max: 16 },
+      { key: 'dtxcc', label: 'TX Colour Code (0=Follow RX CC, 1-16=CC0-15)', type: 'number', min: 0, max: 16 },
       { key: 'dtxtg', label: 'TX Talkgroup (0=Default)', type: 'number', min: 0, max: 16777215 },
       { key: 'dtxid', label: 'TX Radio ID (0=Default)', type: 'number', min: 0, max: 16777215 },
       { key: 'dsave', label: 'Save DMR Calls', type: 'check' },
@@ -4043,7 +4111,6 @@ const SETTINGS_GROUPS = [
       { key: 'nran', label: 'RX RAN (0=Any, 1-64=RAN0-63)', type: 'number', min: 0, max: 64 },
       { key: 'nfol', label: 'Follow Trunked Grants', type: 'check' },
       { key: 'nhide', label: 'Hide Encrypted Calls', type: 'check' },
-      { key: 'ntxran', label: 'TX RAN (0=RAN1, 1-64=RAN0-63)', type: 'number', min: 0, max: 64 },
       { key: 'ntxtg', label: 'TX Talkgroup (0=1)', type: 'number', min: 0, max: 65535 },
       { key: 'ntxid', label: 'TX Unit ID (0=1)', type: 'number', min: 0, max: 65535 },
       { key: 'nsave', label: 'Save NXDN Calls', type: 'check' },
@@ -4097,6 +4164,24 @@ function sendSettingDebounced(key, value, immediate = false) {
   }
 }
 
+function createSettingRow(it) {
+  const row = document.createElement('label');
+  row.className = it.type === 'check' ? 'setting-row setting-row-check' : 'setting-row';
+  if (it.type === 'check') {
+    row.innerHTML = `<input type="checkbox" data-skey="${it.key}" data-stype="check"><span>${escapeHtml(it.label)}</span>`;
+  } else if (it.type === 'select') {
+    const opts = it.options.map(([v, lbl]) => `<option value="${v}">${escapeHtml(lbl)}</option>`).join('');
+    row.innerHTML = `<span>${escapeHtml(it.label)}</span><select class="ch-select" data-skey="${it.key}" data-stype="select">${opts}</select>`;
+  } else if (it.type === 'coord') {
+    row.innerHTML = `<span>${escapeHtml(it.label)}</span><input type="number" step="0.0001" min="${it.min}" max="${it.max}" class="ch-input mono" data-skey="${it.key}" data-stype="coord">`;
+  } else if (it.type === 'number') {
+    row.innerHTML = `<span>${escapeHtml(it.label)}</span><input type="number" min="${it.min}" max="${it.max}" class="ch-input mono" data-skey="${it.key}" data-stype="number">`;
+  } else {
+    row.innerHTML = `<span>${escapeHtml(it.label)}</span><input type="text" maxlength="${it.maxLen || 32}" class="ch-input mono" data-skey="${it.key}" data-stype="text">`;
+  }
+  return row;
+}
+
 function renderRadioSettingsPanel(settings) {
   if (!els.monitorSettingsBody) return;
   if (!settings || Object.keys(settings).length === 0) {
@@ -4105,45 +4190,40 @@ function renderRadioSettingsPanel(settings) {
     return;
   }
 
-  const existing = els.monitorSettingsBody.querySelector('.settings-groups');
-  if (!existing) {
-    const groupsWrap = document.createElement('div');
+  let groupsWrap = els.monitorSettingsBody.querySelector('.settings-groups');
+  if (!groupsWrap) {
+    groupsWrap = document.createElement('div');
     groupsWrap.className = 'settings-groups';
-
-    for (const grp of SETTINGS_GROUPS) {
-      const present = grp.items.filter((it) => Object.prototype.hasOwnProperty.call(settings, it.key));
-      if (present.length === 0) continue;
-
-      const sec = document.createElement('div');
-      sec.className = 'settings-group';
-      sec.innerHTML = `<h4 class="settings-group-title">${escapeHtml(grp.title)}</h4>`;
-      const grid = document.createElement('div');
-      grid.className = 'settings-grid';
-
-      for (const it of present) {
-        const row = document.createElement('label');
-        row.className = it.type === 'check' ? 'setting-row setting-row-check' : 'setting-row';
-        if (it.type === 'check') {
-          row.innerHTML = `<input type="checkbox" data-skey="${it.key}" data-stype="check"><span>${escapeHtml(it.label)}</span>`;
-        } else if (it.type === 'select') {
-          const opts = it.options.map(([v, lbl]) => `<option value="${v}">${escapeHtml(lbl)}</option>`).join('');
-          row.innerHTML = `<span>${escapeHtml(it.label)}</span><select class="ch-select" data-skey="${it.key}" data-stype="select">${opts}</select>`;
-        } else if (it.type === 'coord') {
-          row.innerHTML = `<span>${escapeHtml(it.label)}</span><input type="number" step="0.0001" min="${it.min}" max="${it.max}" class="ch-input mono" data-skey="${it.key}" data-stype="coord">`;
-        } else if (it.type === 'number') {
-          row.innerHTML = `<span>${escapeHtml(it.label)}</span><input type="number" min="${it.min}" max="${it.max}" class="ch-input mono" data-skey="${it.key}" data-stype="number">`;
-        } else {
-          row.innerHTML = `<span>${escapeHtml(it.label)}</span><input type="text" maxlength="${it.maxLen || 32}" class="ch-input mono" data-skey="${it.key}" data-stype="text">`;
-        }
-        grid.appendChild(row);
-      }
-
-      sec.appendChild(grid);
-      groupsWrap.appendChild(sec);
-    }
-
     els.monitorSettingsBody.innerHTML = '';
     els.monitorSettingsBody.appendChild(groupsWrap);
+  }
+
+  // Dynamically append any groups/controls that arrived in later multi-packet PCLINK_SETTINGS chunks.
+  for (let gi = 0; gi < SETTINGS_GROUPS.length; gi++) {
+    const grp = SETTINGS_GROUPS[gi];
+    const present = grp.items.filter((it) => Object.prototype.hasOwnProperty.call(settings, it.key));
+    if (present.length === 0) continue;
+
+    let sec = groupsWrap.querySelector(`.settings-group[data-sgroup="${gi}"]`);
+    let grid;
+    if (!sec) {
+      sec = document.createElement('div');
+      sec.className = 'settings-group';
+      sec.dataset.sgroup = String(gi);
+      sec.innerHTML = `<h4 class="settings-group-title">${escapeHtml(grp.title)}</h4>`;
+      grid = document.createElement('div');
+      grid.className = 'settings-grid';
+      sec.appendChild(grid);
+      groupsWrap.appendChild(sec);
+    } else {
+      grid = sec.querySelector('.settings-grid');
+    }
+
+    for (const it of present) {
+      if (!grid.querySelector(`[data-skey="${it.key}"]`)) {
+        grid.appendChild(createSettingRow(it));
+      }
+    }
   }
 
   // Update field values without clobbering the currently focused input!
@@ -4171,8 +4251,8 @@ function renderRadioSettingsPanel(settings) {
 
 function handleMonitorSettings(settings) {
   markMonitorPacketSeen();
-  monitor.lastSettings = settings;
-  renderRadioSettingsPanel(settings);
+  monitor.lastSettings = { ...(monitor.lastSettings || {}), ...settings };
+  renderRadioSettingsPanel(monitor.lastSettings);
 }
 
 // --- WEB-17: 4x Nearest-Neighbor PNG Screenshot & 8 kHz 16-bit WAV Recorder ---
@@ -4461,12 +4541,15 @@ function initMonitorObjects() {
 async function connectMonitor() {
   if (!state.serialSupported || state.busy || monitor.connected) return;
   setMonitorError('');
+  setBusy(true);
   try {
     const port = await requestRadioPort();
     await monitor.client.connect(port);
   } catch (err) {
     if (err && err.name === 'NotFoundError') return; // User cancelled port picker
     setMonitorError(formatSerialError(err));
+  } finally {
+    setBusy(false);
   }
 }
 
@@ -4526,7 +4609,14 @@ function init() {
     }
   };
   window.addEventListener('hashchange', followHash);
-  followHash();
+  for (const link of document.querySelectorAll('a[href="#zones"]')) {
+    link.addEventListener('click', (e) => {
+      if (window.location.hash.toLowerCase() === '#zones') {
+        e.preventDefault();
+        followHash();
+      }
+    });
+  }
 
   // Quick disconnect monitor buttons in Flash & Channel Editor serial-lock bars
   els.btnFlashDisconnectMonitor.addEventListener('click', disconnectMonitor);
@@ -4988,6 +5078,7 @@ function init() {
   // Initial renders
   renderAllChannelEditor();
   initZoneEditor();
+  followHash();
   updateVariantSelectionUI();
   updateMonitorControlsEnabled();
   updateActionButtons();

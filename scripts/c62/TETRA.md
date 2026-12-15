@@ -53,7 +53,7 @@ type-1 repeater or gateway display the repeater/gateway address.
 | **\*** | **Short press:** previous talkgroup filter · **Long press:** toggle demodulator figures on Line 1 |
 | **0** | **Short press:** open Calls list (recent + flash-saved calls) · **Long press:** best-signal cell search across neighbours and channel list |
 | **Up / Down** | VFO: step frequency · Memory: previous / next TETRA channel |
-| **P2** | **Instant Replay** of the last **15 seconds** of received audio (press again for older clips; hold to stop) |
+| **P2** | Short press: **Zone Scan** · Hold: **Instant Replay** of the last **15 seconds** of received audio |
 | **Green** (`Enter`) | Open Menu (`Channels`, `Band scope`, `Settings > TETRA`, …) |
 
 ### Idle & Active Call Screen
@@ -171,7 +171,7 @@ start **On** by default):
 | **Alarm beep** | Alarm calls beep three times and turn the screen red | Red screen only |
 | **Keep filter** | Remember your selected talkgroup filter across power cycles | Always start on `TG All` |
 | **Last call** | Show last call heard and age on Line 1 | Leave Line 1 blank (SDS & long **\*** figures still work) |
-| **Save calls** | **All**, **Marked** (`TF_SAVE` or radio-marked TGs), or **Filter** (filtered TGs); alarms saved in all three | **Off** (15 s Instant Replay via **P2** still works) |
+| **Save calls** | **All**, **Marked** (`TF_SAVE` or radio-marked TGs), or **Filter** (filtered TGs); alarms saved in all three | **Off** (15 s Instant Replay via hold **P2** still works) |
 | **Freq. correct** | Automatic frequency correction (AFC): learns and remembers C62 crystal/IF offset (~1.6 kHz) across channels and power cycles | Tune nominal channel frequency without AFC offset |
 
 ---
@@ -179,11 +179,11 @@ start **On** by default):
 ## Saved Calls, Instant Replay & Messages
 
 ### Saved Calls & 15 s Instant Replay
-- **Instant Replay (`P2`):** Replays the last **15 seconds** of received audio
+- **Instant Replay (hold `P2`):** Replays the last **15 seconds** of received audio
   from RAM in any mode, even with *Save calls* off.
 - **Flash-Saved Calls (`0`, Calls list):** When *Save calls* is
   enabled, clear speech calls (1 s to 3 min) are stored compressed (~38 KB/min)
-  in a 512 KB flash ring after the channel list (~13 minutes of audio, oldest
+  in a 320 KB flash ring (`0x330000–0x37FFFF`, ~8.5 minutes of audio, oldest
   evicted automatically). Press **Green** to inspect, **Green** again to play,
   or hold **Green** twice to delete. Incoming alarm calls preempt playback.
 

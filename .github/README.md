@@ -15,7 +15,7 @@
 > **[GitHub Repo](https://github.com/ralfstingervip/Retevis-C62-Ultra62)** ·
 > OpenRTX README: [README.md](../README.md) · Source: [scripts/c62/README.md](../scripts/c62/README.md)
 
-# Ultra 62 v2.4 for the Retevis C62
+# Ultra 62 v2.5 for the Retevis C62
 
 Open-source firmware that turns the Retevis C62 into an 8-mode analog and
 digital radio and scanner. Based on [Super62](https://github.com/jkzh0u/Super62)
@@ -36,6 +36,9 @@ Nothing to install.
 
 ### Radio
 
+- Redesigned dark UI across all screens: rounded cards, cyan focus accent,
+  tinted status badges, vector battery/signal/lock icons, segmented meters,
+  and a new animated-style beacon splash screen.
 - FM receive and transmit, CTCSS / DCS tones, repeater shift, 12.5 / 25 kHz.
 - Monitor (open squelch) and Reverse (listen on the repeater input).
 - Time-out timer (60 / 120 / 180 s), busy channel lockout (carrier or tone).

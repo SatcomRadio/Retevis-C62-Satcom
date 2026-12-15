@@ -196,7 +196,7 @@ export class SlipDecoder {
     for (let i = 0; i < chunk.length; i++) {
       const b = chunk[i];
       if (b === SLIP_END) {
-        if (this._inFrame && this._buf.length > 0) {
+        if (this._inFrame && !this._escaped && this._buf.length > 0) {
           frames.push(Uint8Array.from(this._buf));
         }
         this._buf = [];
@@ -410,6 +410,12 @@ export function formatSerialError(err) {
 // CskBurner Web Serial Client
 // ---------------------------------------------------------------------------
 
+const PCLINK_MAGIC = [0xDA, 0xA5, 0xBE, 0xC3];
+const NORMAL_MODE_MSG =
+  'Radio is running normally (PC Link detected), not in Burn Mode! ' +
+  'Turn the radio OFF, hold the lower side key (below PTT), turn it ON ' +
+  '(screen must stay dark), release after 1 second, and try again.';
+
 export class CskBurner {
   /**
    * @param {{ onLog?: (msg: string) => void }} [options]
@@ -425,10 +431,64 @@ export class CskBurner {
     this._waiter = null;
     this._closed = true;
     this._fatalError = null;
+    this._pclinkMatch = 0;
+    this._pclinkDetected = false;
+    this._pclinkOnDetect = null;
   }
 
   _log(msg) {
     this._onLog(msg);
+  }
+
+  _sniffPclink(chunk) {
+    for (let i = 0; i < chunk.length; i++) {
+      const b = chunk[i];
+      if ((b & 0x80) === 0) continue;
+      if (b === PCLINK_MAGIC[this._pclinkMatch]) {
+        this._pclinkMatch++;
+        if (this._pclinkMatch === PCLINK_MAGIC.length) {
+          this._pclinkMatch = 0;
+          this._pclinkDetected = true;
+          if (this._pclinkOnDetect) {
+            const cb = this._pclinkOnDetect;
+            this._pclinkOnDetect = null;
+            cb();
+          }
+          return;
+        }
+      } else {
+        this._pclinkMatch = b === PCLINK_MAGIC[0] ? 1 : 0;
+      }
+    }
+  }
+
+  async _refuseNormalMode(listenMs = 1500) {
+    if (this._pclinkDetected) {
+      throw new BurnError(NORMAL_MODE_MSG, 'NORMAL_MODE');
+    }
+    this._log('Checking that radio is in Burn Mode (listening passively)...');
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (this._pclinkOnDetect === wake) this._pclinkOnDetect = null;
+        resolve();
+      }, listenMs);
+      const wake = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      this._pclinkOnDetect = wake;
+      if (this._pclinkDetected || this._fatalError || this._closed) {
+        this._pclinkOnDetect = null;
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    if (this._fatalError) {
+      throw this._fatalError;
+    }
+    if (this._pclinkDetected) {
+      throw new BurnError(NORMAL_MODE_MSG, 'NORMAL_MODE');
+    }
   }
 
   /**
@@ -446,6 +506,9 @@ export class CskBurner {
     this._waiter = null;
     this._fatalError = null;
     this._closed = false;
+    this._pclinkMatch = 0;
+    this._pclinkDetected = false;
+    this._pclinkOnDetect = null;
 
     this._log(`Opening serial port at ${DEFAULT_BAUD} baud...`);
     await port.open({ baudRate: DEFAULT_BAUD });
@@ -459,10 +522,12 @@ export class CskBurner {
     this._writer = port.writable.getWriter();
     this._readLoopPromise = this._startReadLoop();
 
-    this._log('Waiting for radio in Burn Mode...');
     try {
+      await this._refuseNormalMode(1500);
+      this._log('Waiting for radio in Burn Mode...');
       await this.sync(10000);
     } catch (err) {
+      await this.disconnect();
       if (err instanceof BurnError && err.code === 'SYNC_TIMEOUT') {
         throw new BurnError(
           'Radio did not respond in Burn Mode. Turn the radio OFF, hold the lower side key (below PTT), turn it ON (screen must stay dark), release after 1 second, and try again.',
@@ -481,6 +546,7 @@ export class CskBurner {
         if (done) break;
         if (!value || value.length === 0) continue;
 
+        this._sniffPclink(value);
         const frames = this._decoder.feed(value);
         for (const frame of frames) {
           if (this._waiter) {
@@ -623,7 +689,13 @@ export class CskBurner {
 
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
+      if (this._pclinkDetected) {
+        throw new BurnError(NORMAL_MODE_MSG, 'NORMAL_MODE');
+      }
       const resp = await this._sendCommandRaw(CMD.SYNC, syncPayload, 0, 100);
+      if (this._pclinkDetected) {
+        throw new BurnError(NORMAL_MODE_MSG, 'NORMAL_MODE');
+      }
       if (resp && resp.data.length >= 2 && resp.data[0] === 0) {
         await sleep(50);
         this._clearFrames();
@@ -685,11 +757,13 @@ export class CskBurner {
 
   /**
    * Write a buffer to flash at a 4096-byte-aligned address.
+   * Refuses writes overlapping factory calibration (0x3B0000..0x3C0000) unless
+   * `allowCalibrationOverwrite` is explicitly set to `true`.
    * @param {number} addr
    * @param {Uint8Array} data
-   * @param {{ onProgress?: (sent: number, total: number) => void }} [opts]
+   * @param {{ onProgress?: (sent: number, total: number) => void, allowCalibrationOverwrite?: boolean }} [opts]
    */
-  async flashWrite(addr, data, { onProgress } = {}) {
+  async flashWrite(addr, data, { onProgress, allowCalibrationOverwrite = false } = {}) {
     if (!Number.isInteger(addr) || addr < 0) {
       throw new BurnError(`Invalid flash address: ${addr}.`, 'INVALID_ARG');
     }
@@ -706,6 +780,14 @@ export class CskBurner {
       throw new BurnError(
         `Write at 0x${addr.toString(16)} (${data.length.toLocaleString()} bytes) exceeds 4 MB flash boundary.`,
         'TOO_LARGE'
+      );
+    }
+    const calStart = FLASH_ADDR.CALIBRATION;
+    const calEnd = calStart + FLASH_LIMITS.CALIBRATION_SIZE;
+    if (!allowCalibrationOverwrite && addr < calEnd && addr + data.length > calStart) {
+      throw new BurnError(
+        `Refusing write overlapping factory calibration partition (0x3B0000..0x3C0000).`,
+        'CALIBRATION_PROTECTED'
       );
     }
 
@@ -730,7 +812,7 @@ export class CskBurner {
 
       let written = false;
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-        const resp = await this._sendCommandRaw(CMD.FLASH_DATA, payload, chk, 1000);
+        const resp = await this._sendCommandRaw(CMD.FLASH_DATA, payload, chk, 2000);
         if (resp && resp.data.length >= 2 && resp.data[0] === 0) {
           written = true;
           break;
@@ -777,6 +859,9 @@ export class CskBurner {
    * @returns {Promise<Uint8Array>} 16-byte MD5 digest
    */
   async flashMd5(addr, len) {
+    if (!Number.isInteger(addr) || addr < 0 || !Number.isInteger(len) || len <= 0 || addr + len > FLASH_LIMITS.FULL_SIZE) {
+      throw new BurnError(`Invalid MD5 flash range (0x${addr.toString(16)} + ${len}).`, 'INVALID_ARG');
+    }
     const timeoutMs = Math.max(1, Math.ceil(len / 1048576)) * 1500;
     const resp = await this._command(
       CMD.FLASH_MD5,
@@ -802,8 +887,8 @@ export class CskBurner {
    * @returns {Promise<Uint8Array>}
    */
   async flashRead(addr, len, { onProgress } = {}) {
-    if (len <= 0) {
-      throw new BurnError('Read length must be positive.', 'INVALID_ARG');
+    if (!Number.isInteger(addr) || addr < 0 || !Number.isInteger(len) || len <= 0 || addr + len > FLASH_LIMITS.FULL_SIZE) {
+      throw new BurnError(`Invalid flash read range (0x${addr.toString(16)} + ${len}).`, 'INVALID_ARG');
     }
 
     const out = new Uint8Array(len);
@@ -864,8 +949,8 @@ export class CskBurner {
    * @param {{ onProgress?: (sent: number, total: number) => void, onVerifyStart?: () => void }} [opts]
    * @returns {Promise<{ md5: string, bytes: number }>}
    */
-  async writeAndVerify(addr, data, { onProgress, onVerifyStart } = {}) {
-    await this.flashWrite(addr, data, { onProgress });
+  async writeAndVerify(addr, data, { onProgress, onVerifyStart, allowCalibrationOverwrite = false } = {}) {
+    await this.flashWrite(addr, data, { onProgress, allowCalibrationOverwrite });
     if (onVerifyStart) onVerifyStart();
 
     this._log(`Verifying MD5 at 0x${addr.toString(16).padStart(6, '0')}...`);

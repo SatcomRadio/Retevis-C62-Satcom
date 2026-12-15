@@ -91,6 +91,18 @@ assert.equal(bin[rec4(4) + 29], 0);
 assert.equal(bin[rec4(5) + 29], 1);
 assert.equal(bin[rec4(6) + 30], 1);
 
+// 5b. edge clamping & OZNM header validation
+const rClamp = makeEmptyRegion();
+rClamp.zones[0].slots[0] = makeZoneChannel({ name: 'HI PWR', power: 99, mode: OPMODE.DMR, dmrTs: 9 });
+const binClamp = buildZoneRegion(rClamp);
+const pClamp = parseZoneRegion(binClamp);
+assert.equal(pClamp.zones[0].slots[0].power, 50, 'power clamped to 5.0 W');
+assert.equal(pClamp.zones[0].slots[0].dmrTs, 0, 'invalid dmrTs clamped to Auto');
+// Non-zero count field in OZNM header must be rejected
+const badNames = new Uint8Array(bin);
+new DataView(badNames.buffer).setUint16(0x28000 + 6, 1, true);
+assert.equal(parseZoneRegion(badNames).zones[0].name, '', 'OZNM non-zero count ignored');
+
 // 6. the C62 Programmer's fixture: decoded values and a byte-identical rebuild
 const fixture = process.argv[2] || 'G:/Retevis C62/20261212 Retevis C62 Programmer/assets/zones_test.bin';
 if (fs.existsSync(fixture)) {

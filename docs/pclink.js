@@ -319,20 +319,6 @@ export class PclinkDemux {
 
     this._wireBuf.push(b);
 
-    // If a fresh 4-byte sync magic arrives mid-frame (e.g. truncated frame / UART drop),
-    // resync immediately so the following packet is recovered without delay.
-    const wl = this._wireBuf.length;
-    if (
-      wl >= 4
-      && this._wireBuf[wl - 4] === MAGIC[0]
-      && this._wireBuf[wl - 3] === MAGIC[1]
-      && this._wireBuf[wl - 2] === MAGIC[2]
-      && this._wireBuf[wl - 1] === MAGIC[3]
-    ) {
-      this._startPacket();
-      return;
-    }
-
     this._acc |= (b & 0x7F) << this._bits;
     this._bits += 7;
 
@@ -430,6 +416,8 @@ export class RadioScreenRenderer {
   setCanvas(canvas) {
     this.canvas = canvas;
     this.ctx = canvas ? canvas.getContext("2d") : null;
+    this._offscreen = null;
+    this._offCtx = null;
     this._imageData = null;
     this.flush();
   }
@@ -885,7 +873,9 @@ export class WebAudioPlayer {
 
   setMuted(muted) {
     this._muted = Boolean(muted);
-    if (!this._muted) {
+    if (this._muted) {
+      this.reset();
+    } else {
       this._nextTime = 0;
     }
     if (this.gainNode && this.ctx) {
@@ -903,10 +893,16 @@ export class WebAudioPlayer {
 
   reset() {
     for (const src of this._activeSources) {
+      src.onended = null;
       try {
         src.stop();
       } catch {
         // already stopped
+      }
+      try {
+        src.disconnect();
+      } catch {
+        // already disconnected
       }
     }
     this._activeSources.clear();
@@ -929,11 +925,12 @@ export class WebAudioPlayer {
     if (ctx.state !== "running") return;
 
     const now = ctx.currentTime;
+    if (restart || this._nextTime > now + this.maxLatencySec) {
+      this.reset();
+    }
     if (
-      restart
-      || this._nextTime === 0
+      this._nextTime === 0
       || this._nextTime < now - 0.04
-      || this._nextTime > now + this.maxLatencySec
     ) {
       this._nextTime = now + this.jitterSec;
     }
@@ -947,6 +944,11 @@ export class WebAudioPlayer {
     this._activeSources.add(src);
     src.onended = () => {
       this._activeSources.delete(src);
+      try {
+        src.disconnect();
+      } catch {
+        // ignore
+      }
     };
 
     const startAt = Math.max(now, this._nextTime);
@@ -1015,6 +1017,7 @@ export class PclinkClient {
     this.port = null;
     this._reader = null;
     this._connected = false;
+    this._connecting = false;
     this._closing = false;
     this._writeQueue = Promise.resolve();
 
@@ -1034,26 +1037,31 @@ export class PclinkClient {
    * @param {SerialPort} [existingPort]
    */
   async connect(existingPort = null) {
-    if (this._connected) return;
+    if (this._connected || this._connecting) return;
     if (!existingPort && (!navigator?.serial)) {
       throw new Error("Web Serial API is not supported in this browser (use Chrome or Edge).");
     }
 
-    const port = existingPort ?? await navigator.serial.requestPort();
-    if (!port.readable || !port.writable) {
-      await port.open({ baudRate: this.baudRate });
-    }
-    this.port = port;
-    this._closing = false;
-    this._connected = true;
-    this.demux.reset();
-    this.onConnect?.(port);
-
-    this._readLoopPromise = this._readLoop().catch((err) => {
-      if (!this._closing) {
-        this.onError?.(err);
+    this._connecting = true;
+    try {
+      const port = existingPort ?? await navigator.serial.requestPort();
+      if (!port.readable || !port.writable) {
+        await port.open({ baudRate: this.baudRate });
       }
-    });
+      this.port = port;
+      this._closing = false;
+      this._connected = true;
+      this.demux.reset();
+      this.onConnect?.(port);
+
+      this._readLoopPromise = this._readLoop().catch((err) => {
+        if (!this._closing) {
+          this.onError?.(err);
+        }
+      });
+    } finally {
+      this._connecting = false;
+    }
   }
 
   async _readLoop() {
@@ -1062,10 +1070,14 @@ export class PclinkClient {
       while (this._connected && this.port?.readable && !this._closing) {
         const reader = this.port.readable.getReader();
         this._reader = reader;
+        let streamDone = false;
         try {
           while (!this._closing) {
             const { value, done } = await reader.read();
-            if (done) break;
+            if (done) {
+              streamDone = true;
+              break;
+            }
             if (value && value.length > 0) {
               this.demux.feed(value);
             }
@@ -1074,6 +1086,7 @@ export class PclinkClient {
           reader.releaseLock();
           if (this._reader === reader) this._reader = null;
         }
+        if (streamDone) break;
       }
     } catch (err) {
       if (!this._closing) {
@@ -1192,10 +1205,12 @@ export class PclinkClient {
   sendCommand(line) {
     const raw = String(line ?? "");
     const prefixed = raw.startsWith("@") ? raw : `@${raw}`;
-    const bytes = [];
+    // Prepend LF to flush any UART line noise, allow strictly printable ASCII (0x20..0x7E)
+    // so 0x00 (which keys PTT) and control/high-bit bytes can never reach the radio.
+    const bytes = [0x0A];
     for (let i = 0; i < prefixed.length; i++) {
-      const code = prefixed.charCodeAt(i) & 0x7F;
-      if (code === 0x00 || code === 0x0A || code === 0x0D) continue;
+      const code = prefixed.charCodeAt(i);
+      if (code < 0x20 || code > 0x7E) continue;
       bytes.push(code);
     }
     bytes.push(0x0A); // LF
@@ -1211,7 +1226,14 @@ export class PclinkClient {
       }
       const writer = this.port.writable.getWriter();
       try {
-        await writer.write(payload);
+        // Chunk writes to 16 bytes with a short pace delay so the CSK6 UART RX FIFO never overflows.
+        const CHUNK = 16;
+        for (let off = 0; off < payload.length; off += CHUNK) {
+          await writer.write(payload.subarray(off, Math.min(off + CHUNK, payload.length)));
+          if (off + CHUNK < payload.length) {
+            await new Promise((r) => setTimeout(r, 2));
+          }
+        }
       } finally {
         writer.releaseLock();
       }
