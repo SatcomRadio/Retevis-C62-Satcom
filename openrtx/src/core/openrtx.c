@@ -38,13 +38,10 @@ void openrtx_init()
 
     gfx_init();         // Initialize display and graphics driver
     kbd_init();         // Initialize keyboard driver
-    ui_init();          // Initialize user interface
-    vp_init();          // Initialize voice prompts
-    #ifdef CONFIG_SCREEN_CONTRAST
-    display_setContrast(state.settings.contrast);
-    #endif
 
     // Load codeplug from nonvolatile memory, create a new one in case of failure.
+    // Opened before ui_init() so memory-channel restore sees the codeplug
+    // count.
     if(cps_open(NULL) < 0)
     {
         cps_create(NULL);
@@ -59,6 +56,12 @@ void openrtx_init()
             #endif
         }
     }
+
+    ui_init();          // Initialize user interface
+    vp_init();          // Initialize voice prompts
+    #ifdef CONFIG_SCREEN_CONTRAST
+    display_setContrast(state.settings.contrast);
+    #endif
 
     // Display splash screen, turn on backlight after a suitable time to
     // hide random pixels during render process

@@ -28,6 +28,10 @@ static char taggedSrc[10];
 #endif
 
 static bool m17SkipReq;
+static freq_t lastRxFreq;
+static uint8_t lastCan;
+static uint8_t lastCanRxEn;
+static bool lastInvertRxPhase;
 
 extern "C" void m17_skipCall(void)
 {
@@ -71,6 +75,10 @@ void OpMode_M17::enable()
     txFailed      = false;
     streamSkipped = false;
     __atomic_store_n(&m17SkipReq, false, __ATOMIC_RELEASE);
+    lastRxFreq        = 0;
+    lastCan           = 0;
+    lastCanRxEn       = 0;
+    lastInvertRxPhase = false;
     startRx       = true;
     startTx       = false;
 }
@@ -83,6 +91,10 @@ void OpMode_M17::disable()
     txFailed      = false;
     streamSkipped = false;
     __atomic_store_n(&m17SkipReq, false, __ATOMIC_RELEASE);
+    lastRxFreq        = 0;
+    lastCan           = 0;
+    lastCanRxEn       = 0;
+    lastInvertRxPhase = false;
     #if defined(CONFIG_VOX) && defined(CONFIG_DMR_TX)
     dmrTxVoxOff();
     #endif
@@ -139,7 +151,45 @@ bool OpMode_M17::txAllowed(const rtxStatus_t *status)
 
 void OpMode_M17::update(rtxStatus_t *const status, const bool newCfg)
 {
-    (void) newCfg;
+    if(newCfg)
+    {
+        bool rxChanged = (status->rxFrequency != lastRxFreq)
+                      || (status->can != lastCan)
+                      || (status->canRxEn != lastCanRxEn)
+                      || (status->invertRxPhase != lastInvertRxPhase);
+        lastRxFreq        = status->rxFrequency;
+        lastCan           = status->can;
+        lastCanRxEn       = status->canRxEn;
+        lastInvertRxPhase = status->invertRxPhase;
+
+        if(rxChanged && (status->opStatus == RX))
+        {
+            if(!startRx)
+            {
+                demodulator.stopBasebandSampling();
+                startRx = true;
+            }
+            decoder.reset();
+            locked           = false;
+            status->lsfOk    = false;
+            status->m17Enc   = 0;
+            status->m17BitErr = 0;
+            #ifdef CONFIG_REPLAY
+            taggedSrc[0] = '\0';
+            #endif
+            dataValid        = false;
+            extendedCall     = false;
+            decodeFailed     = false;
+            streamSkipped    = false;
+            status->M17_meta_text[0] = '\0';
+            status->M17_link[0]      = '\0';
+            status->M17_refl[0]      = '\0';
+            metaText.reset();
+            codec_stop(rxAudioPath);
+            audioPath_release(rxAudioPath);
+            rxAudioPath = -1;
+        }
+    }
     #if defined(PLATFORM_MD3x0) || defined(PLATFORM_MDUV3x0)
     //
     // Invert TX phase for all MDx models.

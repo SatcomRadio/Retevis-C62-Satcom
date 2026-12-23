@@ -749,6 +749,9 @@ void OpMode_DSTAR::pollControls(long long now)
 
 void OpMode_DSTAR::update(rtxStatus_t *const rtx, const bool newCfg)
 {
+#ifndef CONFIG_DSTAR_TX
+    (void)newCfg;
+#endif
     switch (rtx->opStatus) {
         case OFF:
             radio_disableRtx();

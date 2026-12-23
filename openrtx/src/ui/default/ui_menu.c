@@ -226,10 +226,10 @@ static void _ui_drawChevron(int16_t right, int16_t top, color_t color)
     }
 }
 
+#if CONFIG_SCREEN_HEIGHT > 127
 /** Compact numbered keycap badge ('1'..'9') or subtle dot in the badge gutter. */
 static void _ui_drawKeyBadge(int16_t x, int16_t top, char digit, bool selected)
 {
-#if CONFIG_SCREEN_HEIGHT > 127
     const uint16_t size = 12;
     int16_t y = (int16_t)(top + (UI_ROW_H - size) / 2);
 
@@ -257,13 +257,8 @@ static void _ui_drawKeyBadge(int16_t x, int16_t top, char digit, bool selected)
         (int16_t)(y + (size - cap) / 2 + cap - 1)
     };
     gfx_printBuffer(tp, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, ink, s);
-#else
-    (void)x;
-    (void)top;
-    (void)digit;
-    (void)selected;
-#endif
 }
+#endif
 
 /** Check if a setting value should render as a semantic pill badge. */
 static bool _ui_valueBadgeKind(const char *val, bool editing, uint8_t *kind)
@@ -401,10 +396,7 @@ uint16_t _ui_listFirst(uint16_t sel, uint16_t rows, uint16_t count)
 
 /* Forward declarations for O(1) list-length lookup in menu chrome */
 static int _ui_getChannelModeEntry(char *buf, uint8_t max_len, uint8_t index);
-static int _ui_getChannelOfModeName(char *buf, uint8_t max_len, uint8_t index);
 static uint8_t _ui_channelModeCount(void);
-static int _ui_channelCountOfMode(uint8_t mode);
-static uint8_t listedMode;
 #ifdef CONFIG_MEMCH
 static int _ui_cheditListEntry(char *buf, uint8_t max_len, uint8_t index);
 #endif
@@ -413,10 +405,6 @@ static uint8_t _ui_probeMenuCount(int (*getCurrentEntry)(char *buf, uint8_t max_
 {
     if (getCurrentEntry == _ui_getChannelModeEntry)
         return _ui_channelModeCount();
-    if (getCurrentEntry == _ui_getChannelOfModeName) {
-        int c = _ui_channelCountOfMode(listedMode);
-        return (c > 255) ? 255 : (c > 0 ? (uint8_t)c : 0);
-    }
 #ifdef CONFIG_MEMCH
     if (getCurrentEntry == _ui_cheditListEntry)
         return MEMCH_ZONE_SLOTS;
@@ -2087,7 +2075,7 @@ static uint8_t _ui_channelModeCount(void)
     return n;
 }
 
-int _ui_channelOfMode(uint8_t mode, uint8_t n)
+int _ui_channelOfMode(uint8_t mode, uint16_t n)
 {
     channel_t ch;
     unsigned seen = 0;
@@ -2146,19 +2134,6 @@ static int _ui_getChannelModeValue(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-static int _ui_getChannelOfModeName(char *buf, uint8_t max_len, uint8_t index)
-{
-    int i = _ui_channelOfMode(listedMode, index);
-    if (i < 0)
-        return -1;
-    /* With the number memory mode shows for it: its place in the mode */
-    channel_t ch;
-    if (cps_readChannel(&ch, i) == -1)
-        return -1;
-    sniprintf(buf, max_len, "%u  %s", (unsigned)index + 1, ch.name);
-    return 0;
-}
-
 void _ui_drawMenuTop(ui_state_t* ui_state)
 {
     _ui_drawHeader(currentLanguage->menu, ui_state->menu_selected, menu_num);
@@ -2192,23 +2167,60 @@ void _ui_drawMenuChannel(ui_state_t* ui_state)
                               _ui_getChannelModeValue);
         return;
     }
-    // The channels of the mode picked
-    listedMode = ui_state->channel_mode - 1;
-    int count = _ui_channelCountOfMode(listedMode);
+    // The channels of the mode picked (16-bit index: supports > 255 channels)
+    uint8_t mode = (uint8_t)(ui_state->channel_mode - 1u);
+    int count = _ui_channelCountOfMode(mode);
+    uint16_t total = (count > 0) ? (uint16_t)count : 0;
+    uint16_t sel = ui_state->channel_selected;
+    if (total > 0 && sel >= total)
+        sel = (uint16_t)(total - 1u);
     char title[32];
-    snprintf(title, sizeof(title), "%s %s", _ui_channelModeName(listedMode),
+    snprintf(title, sizeof(title), "%s %s", _ui_channelModeName(mode),
              currentLanguage->channels);
-    _ui_drawHeader(title, ui_state->menu_selected,
-                   (count > 0) ? (uint16_t)count : 0);
-    if (count <= 0) {
+    _ui_drawHeader(title, sel, total);
+    if (total == 0) {
         point_t p = { 0, (int16_t)(UI_CONTENT_Y
                           + (UI_SCREEN_H - UI_CONTENT_Y) / 2) };
         gfx_print(p, layout.menu_font, TEXT_ALIGN_CENTER, UI_COLOR_TEXT_3,
                   "No channels");
         return;
     }
-    _ui_drawMenuListStyled(ui_state->menu_selected, _ui_getChannelOfModeName,
-                           false, false);
+    uint8_t rows = UI_LIST_ROWS(UI_SCREEN_H);
+    if (rows == 0)
+        rows = 1;
+    uint16_t scroll = _ui_listFirst(sel, rows, total);
+    bool hasScroll = (total > rows);
+    char entry_buf[MAX_ENTRY_LEN] = "";
+
+    for (uint8_t item = 0; item < rows; item++) {
+        uint16_t idx = (uint16_t)(scroll + item);
+        if (idx >= total)
+            break;
+        int chIdx = _ui_channelOfMode(mode, idx);
+        if (chIdx < 0)
+            break;
+        channel_t ch;
+        if (cps_readChannel(&ch, (uint16_t)chIdx) == -1)
+            break;
+        // Up to 5 digits and 2 spaces leave 13 characters of the name
+        sniprintf(entry_buf, sizeof(entry_buf), "%u  %.13s",
+                  (unsigned)(idx + 1u), ch.name);
+
+        bool isSel = (idx == sel);
+        int16_t top = (int16_t)(UI_LIST_Y + item * UI_ROW_H);
+        if (isSel)
+            announceMenuItemIfNeeded(entry_buf, NULL, false);
+
+        color_t ink = _ui_drawListRow(top, isSel, false, hasScroll);
+        int16_t left = UI_MARGIN + ((UI_ROW_H > 12) ? 2 : 0);
+        int16_t right = UI_SCREEN_W - UI_MARGIN
+                      - (hasScroll ? UI_SCROLLBAR_W : 0);
+        uint16_t maxW = (right > left) ? (uint16_t)(right - left) : 0;
+        _ui_fitMenuText(entry_buf, layout.menu_font, maxW);
+        point_t lp = { left, (int16_t)(top + UI_ROW_BASELINE) };
+        gfx_printBuffer(lp, layout.menu_font, TEXT_ALIGN_LEFT, ink, entry_buf);
+    }
+    _ui_drawScrollbar(scroll, rows, total, UI_SCREEN_H);
 }
 
 #ifdef CONFIG_GPS
@@ -3516,9 +3528,11 @@ static int _ui_cheditActionEntry(char *buf, uint8_t max_len, uint8_t index)
             if (cheditUi->chedit_overwrite_armed) {
                 char label[12];
                 _ui_slotLabel(label, sizeof(label), cheditUi->chedit_slot);
-                sniprintf(buf, max_len, "Overwrite %s? OK", label);
+                sniprintf(buf, max_len, "Replace %s? OK", label);
             } else
-                sniprintf(buf, max_len, "Save VFO here");
+                sniprintf(buf, max_len, "%s",
+                          (cheditUi->last_main_state == MAIN_MEM)
+                              ? "Save current here" : "Save VFO here");
             break;
         case CHEDIT_ACT_GOTO:
             sniprintf(buf, max_len, "Go to channel");
@@ -3710,7 +3724,7 @@ static int _ui_cheditFormValue(char *buf, uint8_t max_len, uint8_t index)
             break;
         case CHEDIT_F_YSF_TX_DGID:
             if (ui_chedit_ch.ysf.txDgId == 0)
-                sniprintf(buf, max_len, "00");
+                sniprintf(buf, max_len, "Default");
             else
                 sniprintf(buf, max_len, "%02u",
                           (unsigned)(ui_chedit_ch.ysf.txDgId - 1u));

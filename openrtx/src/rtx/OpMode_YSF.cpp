@@ -596,12 +596,21 @@ void OpMode_YSF::disable()
     ysf_statusReset(0u);
 }
 
-void OpMode_YSF::startSampling()
+bool OpMode_YSF::startSampling()
 {
+    if (basebandId >= 0 || basebandPath >= 0)
+        stopSampling();
     basebandPath = audioPath_request(SOURCE_RTX, SINK_MCU, PRIO_RX);
+    if (basebandPath < 0)
+        return false;
     basebandId = audioStream_start(basebandPath, baseband, 2 * HALF_SAMPLES,
                                    YSF_SAMPLE_RATE,
                                    STREAM_INPUT | BUF_CIRC_DOUBLE);
+    if (basebandId < 0) {
+        stopSampling();
+        return false;
+    }
+    return true;
 }
 
 void OpMode_YSF::stopSampling()
@@ -631,6 +640,9 @@ void OpMode_YSF::pollControls(long long now)
 
 void OpMode_YSF::update(rtxStatus_t *const rtx, const bool newCfg)
 {
+#ifndef CONFIG_YSF_TX
+    (void)newCfg;
+#endif
     switch (rtx->opStatus) {
         case OFF:
             radio_disableRtx();
@@ -666,6 +678,20 @@ void OpMode_YSF::update(rtxStatus_t *const rtx, const bool newCfg)
 
 #ifdef CONFIG_YSF_TX
         case TX:
+            if (rtx->txDisable
+                || (!startTx && newCfg && rtx->txFrequency != txFreq)) {
+                startTx = false;
+                txFailed = true;
+                if (txActive) {
+                    txEnd();
+                    ysfSpeech_start();
+                    platform_ledOff(RED);
+                }
+                rtx->opStatus = OFF;
+                startRx = true;
+                settle = SETTLE_SAMPLES;
+                return;
+            }
             if (startTx) {
                 startTx = false;
 #if defined(CONFIG_ROGER_BEEP) && defined(CONFIG_DMR_TX)
@@ -686,16 +712,6 @@ void OpMode_YSF::update(rtxStatus_t *const rtx, const bool newCfg)
                     return;
                 }
             }
-            if (rtx->txDisable || (newCfg && rtx->txFrequency != txFreq)) {
-                txFailed = true;
-                txEnd();
-                ysfSpeech_start();
-                platform_ledOff(RED);
-                rtx->opStatus = OFF;
-                startRx = true;
-                settle = SETTLE_SAMPLES;
-                return;
-            }
             if (!txNext(rtx)) {
                 txEnd();
                 ysfSpeech_start();
@@ -714,7 +730,10 @@ void OpMode_YSF::update(rtxStatus_t *const rtx, const bool newCfg)
     }
 
     if (startRx) {
-        startSampling();
+        if (!startSampling()) {
+            sleepFor(0, 10);
+            return;
+        }
         radio_enableRx();
         startRx = false;
     }

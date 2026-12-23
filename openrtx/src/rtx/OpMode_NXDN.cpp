@@ -750,12 +750,21 @@ void OpMode_NXDN::disable()
     nxdnStatus_reset(0);
 }
 
-void OpMode_NXDN::startSampling()
+bool OpMode_NXDN::startSampling()
 {
+    if (basebandId >= 0 || basebandPath >= 0)
+        stopSampling();
     basebandPath = audioPath_request(SOURCE_RTX, SINK_MCU, PRIO_RX);
+    if (basebandPath < 0)
+        return false;
     basebandId = audioStream_start(basebandPath, baseband, 2 * HALF_SAMPLES,
                                    NXDN_DEMOD_IN_RATE,
                                    STREAM_INPUT | BUF_CIRC_DOUBLE);
+    if (basebandId < 0) {
+        stopSampling();
+        return false;
+    }
+    return true;
 }
 
 void OpMode_NXDN::stopSampling()
@@ -975,6 +984,21 @@ void OpMode_NXDN::update(rtxStatus_t *const rtx, const bool newCfg)
 
 #ifdef CONFIG_NXDN_TX
         case TX:
+            if (rtx->txDisable
+                || (!startTx && newCfg && rtx->txFrequency != txFreq)) {
+                bool wasActive = !startTx;
+                startTx = false;
+                txFailed = true;
+                if (wasActive) {
+                    txEnd();
+                    dmrSpeech_setMode(OPMODE_NXDN);
+                    dmrSpeech_start();
+                    platform_ledOff(RED);
+                }
+                rtx->opStatus = OFF;
+                startRx = true;
+                return;
+            }
             if (startTx) {
                 startTx = false;
 #ifdef CONFIG_ROGER_BEEP
@@ -995,16 +1019,6 @@ void OpMode_NXDN::update(rtxStatus_t *const rtx, const bool newCfg)
                     return;
                 }
             }
-            if (rtx->txDisable || (newCfg && rtx->txFrequency != txFreq)) {
-                txFailed = true;
-                txEnd();
-                dmrSpeech_setMode(OPMODE_NXDN);
-                dmrSpeech_start();
-                platform_ledOff(RED);
-                rtx->opStatus = OFF;
-                startRx = true;
-                return;
-            }
             if (!txNext(rtx)) {
                 txEnd();
                 dmrSpeech_setMode(OPMODE_NXDN);
@@ -1024,7 +1038,10 @@ void OpMode_NXDN::update(rtxStatus_t *const rtx, const bool newCfg)
     }
 
     if (startRx) {
-        startSampling();
+        if (!startSampling()) {
+            sleepFor(0, 10);
+            return;
+        }
         radio_enableRx();
         startRx = false;
     }

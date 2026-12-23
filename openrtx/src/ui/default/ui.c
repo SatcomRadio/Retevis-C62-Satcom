@@ -152,7 +152,7 @@ extern void _ui_drawMenuTop(ui_state_t* ui_state);
 extern void _ui_drawMenuBank(ui_state_t* ui_state);
 extern void _ui_drawMenuChannel(ui_state_t* ui_state);
 /* In ui_menu.c: Menu > Channels by mode */
-extern int _ui_channelOfMode(uint8_t mode, uint8_t n);
+extern int _ui_channelOfMode(uint8_t mode, uint16_t n);
 extern int _ui_channelModeAt(uint8_t n);
 extern int _ui_channelModeIndex(uint8_t mode);
 #ifdef CONFIG_GPS
@@ -1628,6 +1628,7 @@ static void _ui_calculateLayout(layout_t *layout)
     memcpy(layout, &new_layout, sizeof(layout_t));
 }
 
+#if CONFIG_SCREEN_HEIGHT > 127
 /** Print a line centred on the screen, cut short with ".." if too long. */
 static void _ui_printCentered(int16_t baseline, fontSize_t font, color_t ink,
                               const char *text)
@@ -1638,6 +1639,7 @@ static void _ui_printCentered(int16_t baseline, fontSize_t font, color_t ink,
     point_t p = { (int16_t)((UI_SCREEN_W - w) / 2), baseline };
     gfx_printBuffer(p, font, TEXT_ALIGN_LEFT, ink, buf);
 }
+#endif
 
 static void _ui_drawLowBatteryScreen()
 {
@@ -1761,10 +1763,25 @@ static bool _ui_freq_check_limits(freq_t freq)
     return valid;
 }
 
-static bool _ui_channel_valid(channel_t* channel)
+static bool _ui_freq_check_rx_limits(freq_t freq)
 {
-return _ui_freq_check_limits(channel->rx_frequency) &&
-       _ui_freq_check_limits(channel->tx_frequency);
+    if(_ui_freq_check_limits(freq))
+        return true;
+#if defined(TARGET_C62) || defined(PLATFORM_LINUX)
+    // BK4819 wideband RX (e.g. 380-400 MHz TETRA, Fast Copy RX-only)
+    if((freq >= 18000000u) && (freq <= 1300000000u))
+        return true;
+#endif
+    return false;
+}
+
+static bool _ui_channel_valid(const channel_t *channel)
+{
+    if(channel->rx_only || (channel->mode == OPMODE_TETRA))
+        return _ui_freq_check_rx_limits(channel->rx_frequency);
+
+    return _ui_freq_check_limits(channel->rx_frequency)
+        && _ui_freq_check_limits(channel->tx_frequency);
 }
 
 static bool _ui_drawDarkOverlay()
@@ -1883,7 +1900,7 @@ static void _ui_applyChannelFilters(void)
  * @return the memory mode index of the current zone's first channel: after
  * the channel list's (core/memch.h).
  */
-static int32_t _ui_zoneBase(void)
+int32_t _ui_zoneBase(void)
 {
 #ifdef CONFIG_CHLIST
     return (int32_t)chlist_channelCount();
@@ -1901,14 +1918,18 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
 {
     channel_t channel;
     int32_t selected_channel = channel_index;
+    if(channel_index < 0)
+        return -1;
     // If a bank is active, get index from current bank
     if(state.bank_enabled)
     {
         bankHdr_t bank = { 0 };
         cps_readBankHeader(&bank, state.bank);
-        if((channel_index < 0) || (channel_index >= bank.ch_count))
+        if(channel_index >= bank.ch_count)
             return -1;
         channel_index = cps_readBankData(state.bank, channel_index);
+        if(channel_index < 0)
+            return -1;
     }
 
     int result = cps_readChannel(&channel, channel_index);
@@ -1916,8 +1937,11 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
     if((result != -1) && _ui_channel_valid(&channel))
     {
 #ifdef CONFIG_CHEDITS
-        // What was changed of it in the settings (core/chedits.h)
-        chedits_apply((uint16_t)channel_index, &channel);
+        // What was changed of a list channel in the settings (core/chedits.h)
+#ifdef CONFIG_MEMCH
+        if(channel_index < _ui_zoneBase())
+#endif
+            chedits_apply((uint16_t)channel_index, &channel);
         editedIndex = channel_index;
         editedChannel = channel;
 #endif
@@ -1954,8 +1978,12 @@ static void _ui_noteChannelEdit(void)
 
     channel_t base;
     size_t zoneBase = 0;
-#ifdef CONFIG_CHLIST
+#ifdef CONFIG_MEMCH
+    int32_t zb = _ui_zoneBase();
+    zoneBase = (zb > 0) ? (size_t)zb : 0;
+#elif defined(CONFIG_CHLIST)
     zoneBase = chlist_channelCount();
+#endif
     if((size_t)editedIndex < zoneBase)
     {
         if(cps_readChannel(&base, editedIndex) != -1)
@@ -1965,7 +1993,6 @@ static void _ui_noteChannelEdit(void)
         }
     }
     else
-#endif
     {
 #ifdef CONFIG_MEMCH
         int slot = memch_nth((uint16_t)(editedIndex - zoneBase));
@@ -4039,7 +4066,8 @@ static int32_t _ui_memoryChannelOfMode(int32_t from, int dir, uint8_t mode)
     for(uint16_t tries = 0; tries < count; tries++)
     {
         int32_t idx = ((from + dir * (int32_t)tries) % count + count) % count;
-        if((_ui_readMemoryChannel(idx, &ch) != -1) && (ch.mode == mode))
+        if((_ui_readMemoryChannel(idx, &ch) != -1) && (ch.mode == mode)
+           && _ui_channel_valid(&ch))
             return idx;
     }
 
@@ -4340,17 +4368,14 @@ static void _ui_fsm_stepMemory(int dir, bool *sync_rtx)
 {
     int32_t idx = _ui_memoryChannelOfMode(state.channel_index + dir, dir,
                                           state.channel.mode);
-    if(idx < 0)
-        idx = state.channel_index + dir;
-    _ui_fsm_loadChannel((int16_t)idx, sync_rtx);
+    if(idx >= 0)
+        _ui_fsm_loadChannel((int16_t)idx, sync_rtx);
 }
 #endif /* UI_MEMORY_BY_MODE */
 
-/** @return true for a mode whose channels the scan goes through */
-static bool _ui_scanModeOk(uint8_t mode)
+/** @return true if memory scan supports this mode (not TETRA) */
+static bool _ui_scanModeSupported(uint8_t mode)
 {
-    if(state.ui_screen != MAIN_MEM)
-        return mode == OPMODE_FM;
     switch(mode)
     {
         case OPMODE_FM:
@@ -4372,10 +4397,20 @@ static bool _ui_scanModeOk(uint8_t mode)
         #ifdef CONFIG_DSTAR
         case OPMODE_DSTAR:
         #endif
-            return state.settings.scanAllModes || (mode == ui_state.scan_mode);
+            return true;
         default:
             return false;
     }
+}
+
+/** @return true for a mode whose channels the scan goes through */
+static bool _ui_scanModeOk(uint8_t mode)
+{
+    if(state.ui_screen != MAIN_MEM)
+        return mode == OPMODE_FM;
+    if(!_ui_scanModeSupported(mode))
+        return false;
+    return state.settings.scanAllModes || (mode == ui_state.scan_mode);
 }
 
 /**
@@ -4509,8 +4544,16 @@ static void _ui_scanStop(void)
 static void _ui_scanStart(bool *sync_rtx)
 {
     ui_state.scan_mode = state.channel.mode;
+    if(state.ui_screen != MAIN_MEM)
+    {
+        if(!_ui_scanModeOk(ui_state.scan_mode))
+        {
+            ui_toast("VFO scan: FM only", 2000, UI_TOAST_INFO);
+            return;
+        }
+    }
 #ifdef CONFIG_MEMCH
-    // The zone scan: its channels' mode, when started on a list channel
+    // The zone scan: current zone's valid scannable slots
     // (a bank, emulator only, is scanned whole)
     if((state.ui_screen == MAIN_MEM) && !state.bank_enabled)
     {
@@ -4520,33 +4563,78 @@ static void _ui_scanStart(bool *sync_rtx)
             ui_toast("Zone: 2 channels min", 2000, UI_TOAST_INFO);
             return;
         }
-        // Pick first scannable channel's mode when starting from a list channel
-        if(state.channel_index < _ui_zoneBase())
+        uint16_t match = 0;
+        if(state.settings.scanAllModes)
         {
-            uint8_t savedAll = state.settings.scanAllModes;
-            state.settings.scanAllModes = 1;
+            uint8_t firstMode = ui_state.scan_mode;
+            bool picked = _ui_scanModeSupported(firstMode);
             for(uint16_t k = 0; k < ui_state.scan_count; k++)
             {
                 channel_t ch;
                 int slot = memch_nth(k);
                 if((slot >= 0) && memch_read((uint16_t)slot, &ch)
-                   && _ui_scanModeOk(ch.mode))
+                   && _ui_channel_valid(&ch)
+                   && _ui_scanModeSupported(ch.mode))
                 {
-                    ui_state.scan_mode = ch.mode;
-                    break;
+                    if(!picked)
+                    {
+                        firstMode = ch.mode;
+                        picked = true;
+                    }
+                    match++;
                 }
             }
-            state.settings.scanAllModes = savedAll;
+            ui_state.scan_mode = firstMode;
         }
-        // Require at least 2 scannable channels in this zone
-        uint16_t match = 0;
-        for(uint16_t k = 0; k < ui_state.scan_count; k++)
+        else
         {
-            channel_t ch;
-            int slot = memch_nth(k);
-            if((slot >= 0) && memch_read((uint16_t)slot, &ch)
-               && _ui_scanModeOk(ch.mode))
-                match++;
+            if(_ui_scanModeSupported(ui_state.scan_mode))
+            {
+                for(uint16_t k = 0; k < ui_state.scan_count; k++)
+                {
+                    channel_t ch;
+                    int slot = memch_nth(k);
+                    if((slot >= 0) && memch_read((uint16_t)slot, &ch)
+                       && _ui_channel_valid(&ch)
+                       && (ch.mode == ui_state.scan_mode))
+                        match++;
+                }
+            }
+            // Started on a list channel or non-scannable mode (e.g. TETRA):
+            // pick the first scannable mode that has >= 2 valid zone channels
+            if((match < 2)
+               && ((state.channel_index < _ui_zoneBase())
+                   || !_ui_scanModeSupported(ui_state.scan_mode)))
+            {
+                uint16_t perMode[OPMODE_DSTAR + 1] = { 0 };
+                for(uint16_t k = 0; k < ui_state.scan_count; k++)
+                {
+                    channel_t ch;
+                    int slot = memch_nth(k);
+                    if((slot >= 0) && memch_read((uint16_t)slot, &ch)
+                       && _ui_channel_valid(&ch)
+                       && _ui_scanModeSupported(ch.mode)
+                       && (ch.mode <= OPMODE_DSTAR))
+                    {
+                        perMode[ch.mode]++;
+                    }
+                }
+                for(uint16_t k = 0; k < ui_state.scan_count; k++)
+                {
+                    channel_t ch;
+                    int slot = memch_nth(k);
+                    if((slot >= 0) && memch_read((uint16_t)slot, &ch)
+                       && _ui_channel_valid(&ch)
+                       && _ui_scanModeSupported(ch.mode)
+                       && (ch.mode <= OPMODE_DSTAR)
+                       && (perMode[ch.mode] >= 2))
+                    {
+                        ui_state.scan_mode = ch.mode;
+                        match = perMode[ch.mode];
+                        break;
+                    }
+                }
+            }
         }
         if(match < 2)
         {
@@ -4556,7 +4644,10 @@ static void _ui_scanStart(bool *sync_rtx)
     }
 #endif
     if(!_ui_scanModeOk(ui_state.scan_mode))
+    {
+        ui_toast("Scan: mode unsupported", 2000, UI_TOAST_INFO);
         return;
+    }
 
 #ifdef CONFIG_MEMCH
     if((state.ui_screen == MAIN_MEM) && state.bank_enabled)
@@ -4566,19 +4657,21 @@ static void _ui_scanStart(bool *sync_rtx)
     {
         ui_state.scan_count = _ui_scanChannelCount();
         if(ui_state.scan_count < 2)
+        {
+            ui_toast("Need 2 channels min", 2000, UI_TOAST_INFO);
             return;
+        }
     }
-
-    if((state.channel.mode == OPMODE_FM)
-       && spectrum_sqlOnNoise(state_sqlLevel(&state),
-                              state.channel.rx_frequency))
-        ui_toast("SQL raised for scan", 2000, UI_TOAST_INFO);
 
     ui_state.scan_from_index = (int16_t)state.channel_index;
     ui_state.scan_from = state.channel;
     ui_state.scan_on = true;
     ui_state.scan_dir = 1;
     _ui_scanHop(getTick(), sync_rtx);
+    if((state.channel.mode == OPMODE_FM)
+       && spectrum_sqlOnNoise(state_sqlLevel(&state),
+                              state.channel.rx_frequency))
+        ui_toast("SQL raised for scan", 2000, UI_TOAST_INFO);
 }
 
 /** Stopped on the keypad: back on the channel it started from */
@@ -4944,7 +5037,7 @@ bool ui_scanActive(void)
  * new_rx_frequency, green takes it into *hz if the radio can tune it,
  * red drops it.
  */
-static void _ui_freqTypeKey(kbd_msg_t msg, uint32_t *hz)
+static void _ui_freqTypeKeyEx(kbd_msg_t msg, uint32_t *hz, bool rxOnly)
 {
     if(input_isNumberPressed(msg) && (ui_state.input_position < FREQ_DIGITS))
     {
@@ -4954,13 +5047,19 @@ static void _ui_freqTypeKey(kbd_msg_t msg, uint32_t *hz)
             input_getPressedNumber(msg));
     }
     else if((msg.keys & KEY_ENTER)
-            && _ui_freq_check_limits(ui_state.new_rx_frequency))
+            && (rxOnly ? _ui_freq_check_rx_limits(ui_state.new_rx_frequency)
+                       : _ui_freq_check_limits(ui_state.new_rx_frequency)))
     {
         *hz = ui_state.new_rx_frequency;
         ui_state.edit_mode = false;
     }
     else if(msg.keys & KEY_ESC)
         ui_state.edit_mode = false;
+}
+
+static void _ui_freqTypeKey(kbd_msg_t msg, uint32_t *hz)
+{
+    _ui_freqTypeKeyEx(msg, hz, false);
 }
 
 #ifdef CONFIG_APRS
@@ -7966,7 +8065,8 @@ channel_t ui_chedit_ch;
 static uint8_t _ui_cheditBuildFields(uint8_t out[14])
 {
     uint8_t n = 0;
-    out[n++] = CHEDIT_F_NAME;
+    if(!ui_state.chedit_vfo)
+        out[n++] = CHEDIT_F_NAME;
     out[n++] = CHEDIT_F_MODE;
     out[n++] = CHEDIT_F_RX_FREQ;
     out[n++] = CHEDIT_F_TX_FREQ;
@@ -8083,9 +8183,72 @@ static void _ui_cheditKeepVfo(void)
 #endif
 }
 
+/** Active zone slot (0..1999) if in MAIN_MEM on a zone channel, else -1 */
+static int _ui_activeZoneSlot(void)
+{
+    bool onMem = (state.ui_screen == MAIN_MEM)
+              || ((ui_state.last_main_state == MAIN_MEM)
+                  && (state.ui_screen != MAIN_VFO));
+    if(!onMem || state.bank_enabled)
+        return -1;
+    int32_t base = _ui_zoneBase();
+    if((int32_t)state.channel_index < base)
+        return -1;
+    return memch_nth((uint16_t)(state.channel_index - base));
+}
+
 /**
- * Make a zone the current one: memory mode on its first channel (the
- * list's first if it is empty).
+ * Sync memory-mode indices and active channel after a successful memch_save().
+ * prevSlot is the active zone slot captured BEFORE the save (-1 if not on one).
+ */
+static void _ui_afterZoneSave(int prevSlot, uint16_t savedSlot, bool *sync_rtx)
+{
+    _ui_channelCacheInvalidate();
+#ifdef UI_MEMORY_BY_MODE
+    _ui_memoryIndicesInvalidate();
+#endif
+#ifdef CONFIG_CHEDITS
+    editedIndex = -1;
+#endif
+    if(prevSlot < 0)
+        return;
+
+    int newN = memch_indexOf((uint16_t)prevSlot);
+    if(newN < 0)
+        return;
+
+    int32_t newIdx = _ui_zoneBase() + newN;
+    if((uint16_t)prevSlot == savedSlot)
+    {
+        /* Active slot overwritten: reload channel and re-sync RTX */
+        _ui_fsm_loadChannel((int16_t)newIdx, sync_rtx);
+    }
+    else if((int32_t)state.channel_index != newIdx)
+    {
+        /* Earlier slot inserted: keep active channel, shift index/number */
+        state.channel_index = (uint16_t)newIdx;
+        state.channel_number = _ui_numberInMode(newIdx, state.channel.mode);
+#ifdef CONFIG_CHEDITS
+        editedIndex = newIdx;
+        editedChannel = state.channel;
+#endif
+        state.settings.memChannel = (uint16_t)(newIdx + 1);
+#ifdef CONFIG_NVM_SAVE_ON_CHANGE
+        state_requestQuickSave();
+#endif
+    }
+    else
+    {
+#ifdef CONFIG_CHEDITS
+        editedIndex = newIdx;
+        editedChannel = state.channel;
+#endif
+    }
+}
+
+/**
+ * Make a zone the current one: memory mode on its first valid channel (the
+ * list's first valid channel if the zone is empty).
  */
 static void _ui_zoneUse(uint8_t zone, bool *sync_rtx)
 {
@@ -8094,6 +8257,7 @@ static void _ui_zoneUse(uint8_t zone, bool *sync_rtx)
         ui_toast("Write failed", 2000, UI_TOAST_ERR);
         return;
     }
+    state.bank_enabled = false;
     _ui_channelCacheInvalidate();
 #ifdef UI_MEMORY_BY_MODE
     _ui_memoryIndicesInvalidate();
@@ -8102,36 +8266,75 @@ static void _ui_zoneUse(uint8_t zone, bool *sync_rtx)
     editedIndex = -1;
 #endif
     _ui_cheditKeepVfo();
-    int32_t first = (memch_count() > 0) ? _ui_zoneBase() : 0;
-    if(_ui_fsm_loadChannel((int16_t)first, sync_rtx) != -1)
+
+    uint16_t zCount = memch_count();
+    int32_t base = _ui_zoneBase();
+    bool loaded = false;
+    if(zCount > 0)
+    {
+        for(uint16_t k = 0; k < zCount; k++)
+        {
+            if(_ui_fsm_loadChannel((int16_t)(base + k), sync_rtx) != -1)
+            {
+                loaded = true;
+                break;
+            }
+        }
+    }
+    else
+    {
+        for(int32_t i = 0; i < base; i++)
+        {
+            if(_ui_fsm_loadChannel((int16_t)i, sync_rtx) != -1)
+            {
+                loaded = true;
+                break;
+            }
+        }
+    }
+
+    if(loaded)
     {
         ui_state.last_main_state = MAIN_MEM;
         state.ui_screen = MAIN_MEM;
+        state.settings.memChannel = (uint16_t)(state.channel_index + 1);
     }
     else if(ui_state.last_main_state == MAIN_MEM)
     {
-        // Memory mode is empty now: the VFO, as red does, not a channel
-        // of the zone left
-#ifdef UI_MEMORY_BY_MODE
-        _ui_fsm_vfoOfMode();
-#endif
+        // Memory mode has no loadable channel: restore the saved VFO
         state.channel = state.vfo_channel;
         state.reverse = false;
         _ui_applyChannelFilters();
         *sync_rtx = true;
         ui_state.last_main_state = MAIN_VFO;
         state.ui_screen = MAIN_VFO;
+        state.settings.memChannel = 0;
     }
     else
     {
         state.ui_screen = ui_state.last_main_state;
     }
+#ifdef CONFIG_NVM_SAVE_ON_CHANGE
+    state_requestQuickSave();
+#endif
 
     char name[MEMCH_NAME_LEN + 1], buf[32];
     memch_zoneName(zone, name, sizeof(name));
-    snprintf(buf, sizeof(buf), (memch_count() > 0) ? "%s" : "%s: empty",
-             name);
-    ui_toast(buf, 1500, UI_TOAST_INFO);
+    if(zCount == 0)
+    {
+        snprintf(buf, sizeof(buf), "%s: empty", name);
+        ui_toast(buf, 1500, UI_TOAST_INFO);
+    }
+    else if(!loaded)
+    {
+        snprintf(buf, sizeof(buf), "%s: no valid ch", name);
+        ui_toast(buf, 2000, UI_TOAST_ERR);
+    }
+    else
+    {
+        snprintf(buf, sizeof(buf), "%s", name);
+        ui_toast(buf, 1500, UI_TOAST_INFO);
+    }
 }
 
 /* The zones: Menu > Zone picks one, Menu > Channel edit opens one */
@@ -8527,26 +8730,25 @@ static void _ui_cheditActionKeys(kbd_msg_t msg, bool *sync_rtx)
                     char msgBuf[28], label[12];
                     ui_state.chedit_overwrite_armed = true;
                     _ui_slotLabel(label, sizeof(label), slot);
-                    snprintf(msgBuf, sizeof(msgBuf), "Overwrite %s? OK",
+                    snprintf(msgBuf, sizeof(msgBuf), "Replace %s? OK",
                              label);
                     ui_toast(msgBuf, 2500, UI_TOAST_WARN);
                     break;
                 }
                 ui_state.chedit_overwrite_armed = false;
-#ifdef CONFIG_CHEDITS
-                chedits_cancelSaved(slot);
-                editedIndex = -1;
-#endif
-                if(memch_save(slot, &state.channel) == 0)
                 {
-                    _ui_channelCacheInvalidate();
-#ifdef UI_MEMORY_BY_MODE
-                    _ui_memoryIndicesInvalidate();
+                    int prevSlot = _ui_activeZoneSlot();
+#ifdef CONFIG_CHEDITS
+                    chedits_cancelSaved(slot);
 #endif
-                    _ui_cheditSetStatus("Saved", (int)slot, UI_TOAST_OK);
+                    if(memch_save(slot, &state.channel) == 0)
+                    {
+                        _ui_afterZoneSave(prevSlot, slot, sync_rtx);
+                        _ui_cheditSetStatus("Saved", (int)slot, UI_TOAST_OK);
+                    }
+                    else
+                        _ui_cheditSetStatus("Write failed", -1, UI_TOAST_ERR);
                 }
-                else
-                    _ui_cheditSetStatus("Write failed", -1, UI_TOAST_ERR);
                 state.ui_screen = CHEDIT_LIST;
                 break;
 
@@ -8570,6 +8772,7 @@ static void _ui_cheditActionKeys(kbd_msg_t msg, bool *sync_rtx)
                         editedIndex = -1;
 #endif
                     }
+                    state.bank_enabled = false;
                     _ui_cheditKeepVfo();
                     int n = memch_indexOf(slot);
                     if((n >= 0)
@@ -8606,6 +8809,10 @@ static void _ui_cheditActionKeys(kbd_msg_t msg, bool *sync_rtx)
                             state.ui_screen = MAIN_VFO;
                             *sync_rtx = true;
                         }
+                        else
+                        {
+                            ui_toast("Channel invalid", 2000, UI_TOAST_ERR);
+                        }
                     }
                 }
                 break;
@@ -8618,33 +8825,102 @@ static void _ui_cheditActionKeys(kbd_msg_t msg, bool *sync_rtx)
                     ui_state.chedit_delete_armed = true;
                     break;
                 }
-#ifdef CONFIG_CHEDITS
-                chedits_cancelSaved(slot);
-                editedIndex = -1;
-#endif
-                if(memch_delete(slot) == 0)
                 {
-                    _ui_channelCacheInvalidate();
-#ifdef UI_MEMORY_BY_MODE
-                    _ui_memoryIndicesInvalidate();
+                    int prevSlot = _ui_activeZoneSlot();
+                    bool inCurZone =
+                        ((uint8_t)(slot / MEMCH_ZONE_SLOTS) == memch_zone());
+#ifdef CONFIG_CHEDITS
+                    chedits_cancelSaved(slot);
+                    editedIndex = -1;
 #endif
-                    if(ui_state.last_main_state == MAIN_MEM
-                       && state.channel_index >= (int16_t)_ui_zoneBase())
+                    if(memch_delete(slot) == 0)
                     {
-                        int32_t first = (memch_count() > 0) ? _ui_zoneBase() : 0;
-                        if(_ui_fsm_loadChannel((int16_t)first, sync_rtx) == -1)
+                        _ui_channelCacheInvalidate();
+#ifdef UI_MEMORY_BY_MODE
+                        _ui_memoryIndicesInvalidate();
+#endif
+                        if(inCurZone && (ui_state.last_main_state == MAIN_MEM)
+                           && (prevSlot >= 0))
                         {
-                            state.channel = state.vfo_channel;
-                            state.reverse = false;
-                            _ui_applyChannelFilters();
-                            *sync_rtx = true;
-                            ui_state.last_main_state = MAIN_VFO;
+                            state.bank_enabled = false;
+                            if((uint16_t)prevSlot != slot)
+                            {
+                                int newN = memch_indexOf((uint16_t)prevSlot);
+                                if(newN >= 0)
+                                {
+                                    int32_t newIdx = _ui_zoneBase() + newN;
+                                    state.channel_index = (uint16_t)newIdx;
+                                    state.channel_number = _ui_numberInMode(
+                                        newIdx, state.channel.mode);
+#ifdef CONFIG_CHEDITS
+                                    editedIndex = newIdx;
+                                    editedChannel = state.channel;
+#endif
+                                    state.settings.memChannel =
+                                        (uint16_t)(newIdx + 1);
+#ifdef CONFIG_NVM_SAVE_ON_CHANGE
+                                    state_requestQuickSave();
+#endif
+                                }
+                            }
+                            else
+                            {
+                                uint16_t zCount = memch_count();
+                                int32_t base = _ui_zoneBase();
+                                bool loaded = false;
+                                if(zCount > 0)
+                                {
+                                    for(uint16_t k = 0; k < zCount; k++)
+                                    {
+                                        if(_ui_fsm_loadChannel(
+                                               (int16_t)(base + k), sync_rtx)
+                                           != -1)
+                                        {
+                                            loaded = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                else
+                                {
+                                    for(int32_t i = 0; i < base; i++)
+                                    {
+                                        if(_ui_fsm_loadChannel((int16_t)i,
+                                                               sync_rtx)
+                                           != -1)
+                                        {
+                                            loaded = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if(loaded)
+                                {
+                                    state.settings.memChannel =
+                                        (uint16_t)(state.channel_index + 1);
+                                }
+                                else
+                                {
+#ifdef UI_MEMORY_BY_MODE
+                                    _ui_fsm_vfoOfMode();
+#endif
+                                    state.channel = state.vfo_channel;
+                                    state.reverse = false;
+                                    _ui_applyChannelFilters();
+                                    *sync_rtx = true;
+                                    ui_state.last_main_state = MAIN_VFO;
+                                    state.settings.memChannel = 0;
+                                }
+#ifdef CONFIG_NVM_SAVE_ON_CHANGE
+                                state_requestQuickSave();
+#endif
+                            }
                         }
+                        _ui_cheditSetStatus("Cleared", (int)slot, UI_TOAST_OK);
                     }
-                    _ui_cheditSetStatus("Cleared", (int)slot, UI_TOAST_OK);
+                    else
+                        _ui_cheditSetStatus("Write failed", -1, UI_TOAST_ERR);
                 }
-                else
-                    _ui_cheditSetStatus("Write failed", -1, UI_TOAST_ERR);
                 ui_state.chedit_delete_armed = false;
                 state.ui_screen = CHEDIT_LIST;
                 break;
@@ -8732,7 +9008,9 @@ static void _ui_cheditFormKeys(kbd_msg_t msg, bool *sync_rtx)
         uint32_t oldRx = ui_chedit_ch.rx_frequency;
         bool wasSimplex = (ui_chedit_ch.tx_frequency == oldRx);
         uint32_t hz = oldRx;
-        _ui_freqTypeKey(msg, &hz);
+        bool rxOnly = (ui_chedit_ch.rx_only != 0)
+                   || (ui_chedit_ch.mode == OPMODE_TETRA);
+        _ui_freqTypeKeyEx(msg, &hz, rxOnly);
         ui_chedit_ch.rx_frequency = hz;
         if(wasSimplex && (hz != oldRx))
             ui_chedit_ch.tx_frequency = hz;
@@ -8823,7 +9101,10 @@ static void _ui_cheditFormKeys(kbd_msg_t msg, bool *sync_rtx)
         }
         else if(field == CHEDIT_F_SAVE)
         {
-            if(!_ui_freq_check_limits(ui_chedit_ch.rx_frequency))
+            bool rxOnly = (ui_chedit_ch.rx_only != 0)
+                       || (ui_chedit_ch.mode == OPMODE_TETRA);
+            if(!(rxOnly ? _ui_freq_check_rx_limits(ui_chedit_ch.rx_frequency)
+                        : _ui_freq_check_limits(ui_chedit_ch.rx_frequency)))
             {
                 for(uint8_t r = 0; r < count; r++)
                     if(_ui_cheditFormField(r) == CHEDIT_F_RX_FREQ)
@@ -8831,7 +9112,7 @@ static void _ui_cheditFormKeys(kbd_msg_t msg, bool *sync_rtx)
                 ui_toast("RX out of band", 2000, UI_TOAST_ERR);
                 return;
             }
-            if(!_ui_freq_check_limits(ui_chedit_ch.tx_frequency))
+            if(!rxOnly && !_ui_freq_check_limits(ui_chedit_ch.tx_frequency))
             {
                 for(uint8_t r = 0; r < count; r++)
                     if(_ui_cheditFormField(r) == CHEDIT_F_TX_FREQ)
@@ -8858,27 +9139,14 @@ static void _ui_cheditFormKeys(kbd_msg_t msg, bool *sync_rtx)
                 state.ui_screen = CHEDIT_LIST;
                 return;
             }
-            bool wasUsed = memch_used(slot);
+            int prevSlot = _ui_activeZoneSlot();
 #ifdef CONFIG_CHEDITS
             chedits_cancelSaved(slot);
-            editedIndex = -1;
 #endif
             if(memch_save(slot, &ui_chedit_ch) == 0)
             {
-                _ui_channelCacheInvalidate();
-#ifdef UI_MEMORY_BY_MODE
-                _ui_memoryIndicesInvalidate();
-#endif
+                _ui_afterZoneSave(prevSlot, slot, sync_rtx);
                 _ui_cheditSetStatus("Saved", (int)slot, UI_TOAST_OK);
-                /* The memory channel in use: loaded again, as saved */
-                int n = memch_indexOf(slot);
-                if(wasUsed && (ui_state.last_main_state == MAIN_MEM)
-                   && (n >= 0))
-                {
-                    int idx = (int)_ui_zoneBase() + n;
-                    if(state.channel_index == idx)
-                        _ui_fsm_loadChannel((int16_t)idx, sync_rtx);
-                }
             }
             else
                 _ui_cheditSetStatus("Write failed", -1, UI_TOAST_ERR);
@@ -9346,6 +9614,15 @@ static bool _ui_menuNumberKey(kbd_msg_t msg, bool *sync_rtx)
 
 void ui_updateFSM(bool *sync_rtx)
 {
+    // Clear expired toast and trigger a redraw even when the UI is idle
+    if((toastMsg[0] != '\0') && (getTick() >= toastUntil))
+    {
+        toastMsg[0] = '\0';
+        toastUntil = 0;
+        if(!standby)
+            redraw_needed = true;
+    }
+
     // Check for events
     if(evQueue_wrPos == evQueue_rdPos) return;
 
@@ -11167,9 +11444,14 @@ void ui_updateFSM(bool *sync_rtx)
                                      (unsigned long)((hz / 1000u) % 1000u));
                             _ui_rscanApplyToneToChannel(&ch,
                                                         r.toneFound ? r.tone : 0);
+                            int prevSlot = _ui_activeZoneSlot();
+#ifdef CONFIG_CHEDITS
+                            chedits_cancelSaved((uint16_t)freeSlot);
+#endif
                             if(memch_save((uint16_t)freeSlot, &ch) == 0)
                             {
-                                _ui_channelCacheInvalidate();
+                                _ui_afterZoneSave(prevSlot, (uint16_t)freeSlot,
+                                                  sync_rtx);
                                 _ui_cheditSetStatus("Saved", freeSlot,
                                                     UI_TOAST_OK);
                             }
@@ -11310,8 +11592,20 @@ void ui_updateFSM(bool *sync_rtx)
             // Channel menu screen
             case MENU_CHANNEL:
                 if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
-                    // Using 1 as parameter disables menu wrap around
-                    _ui_menuUp(1);
+                {
+                    if((state.ui_screen == MENU_CHANNEL)
+                       && (ui_state.channel_mode != 0))
+                    {
+                        if(ui_state.channel_selected > 0)
+                            ui_state.channel_selected--;
+                        vp_playMenuBeepIfNeeded(ui_state.channel_selected == 0);
+                    }
+                    else
+                    {
+                        // Using 1 as parameter disables menu wrap around
+                        _ui_menuUp(1);
+                    }
+                }
                 else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
                 {
                     if(state.ui_screen == MENU_BANK)
@@ -11325,14 +11619,21 @@ void ui_updateFSM(bool *sync_rtx)
                     }
                     else if(state.ui_screen == MENU_CHANNEL)
                     {
-                        // The next mode, or the next channel of the mode
-                        uint8_t next = ui_state.menu_selected + 1;
-                        bool more = (ui_state.channel_mode == 0)
-                                  ? (_ui_channelModeAt(next) >= 0)
-                                  : (_ui_channelOfMode(ui_state.channel_mode - 1,
-                                                       next) >= 0);
-                        if(more)
-                            ui_state.menu_selected = next;
+                        if(ui_state.channel_mode == 0)
+                        {
+                            uint8_t next =
+                                (uint8_t)(ui_state.menu_selected + 1u);
+                            if(_ui_channelModeAt(next) >= 0)
+                                ui_state.menu_selected = next;
+                        }
+                        else if(ui_state.channel_selected < 4095u)
+                        {
+                            uint16_t next =
+                                (uint16_t)(ui_state.channel_selected + 1u);
+                            if(_ui_channelOfMode(ui_state.channel_mode - 1,
+                                                 next) >= 0)
+                                ui_state.channel_selected = next;
+                        }
                     }
                 }
                 else if((state.ui_screen == MENU_CHANNEL)
@@ -11344,16 +11645,17 @@ void ui_updateFSM(bool *sync_rtx)
                     static long long typedAt;
                     long long now = getTick();
                     uint16_t digit = input_getPressedNumber(msg);
-                    uint16_t n = (uint16_t)(typed * 10 + digit);
-                    if((now - typedAt > 1500) || (n == 0) || (n > 255)
+                    uint32_t next = (uint32_t)typed * 10u + digit;
+                    uint16_t n = (next <= 4096u) ? (uint16_t)next : 0u;
+                    if((now - typedAt > 1500) || (n == 0)
                        || (_ui_channelOfMode(ui_state.channel_mode - 1,
-                                             (uint8_t)(n - 1)) < 0))
+                                             (uint16_t)(n - 1u)) < 0))
                         n = digit;
                     typedAt = now;
                     typed = n;
                     if((n > 0) && (_ui_channelOfMode(ui_state.channel_mode - 1,
-                                                     (uint8_t)(n - 1)) >= 0))
-                        ui_state.menu_selected = (uint8_t)(n - 1);
+                                                     (uint16_t)(n - 1u)) >= 0))
+                        ui_state.channel_selected = (uint16_t)(n - 1u);
                 }
                 else if(msg.keys & KEY_ENTER)
                 {
@@ -11361,6 +11663,9 @@ void ui_updateFSM(bool *sync_rtx)
                     {
                         bankHdr_t newbank;
                         int result = 0;
+                        bool prevBankEn = state.bank_enabled;
+                        uint16_t prevBank = state.bank;
+                        channel_t prevCh = state.channel;
                         // If "All channels" is selected, load default bank
                         if(ui_state.menu_selected == 0)
                             state.bank_enabled = false;
@@ -11372,13 +11677,34 @@ void ui_updateFSM(bool *sync_rtx)
                         if(result != -1)
                         {
                             state.bank = ui_state.menu_selected - 1;
-                            // If we were in VFO mode, save VFO channel
-                            if(ui_state.last_main_state == MAIN_VFO)
-                                state.vfo_channel = state.channel;
-                            // Load bank first channel
-                            _ui_fsm_loadChannel(0, sync_rtx);
-                            // Switch to MEM screen
-                            state.ui_screen = MAIN_MEM;
+                            if(_ui_fsm_loadChannel(0, sync_rtx) != -1)
+                            {
+                                // If we were in VFO mode, save VFO channel
+                                if(ui_state.last_main_state == MAIN_VFO)
+                                {
+                                    state.vfo_channel = prevCh;
+#ifdef UI_MEMORY_BY_MODE
+                                    if(prevCh.mode < ARRAY_SIZE(vfoOfMode))
+                                    {
+                                        vfoOfMode[prevCh.mode] = prevCh;
+                                        vfoOfModeSet[prevCh.mode] = true;
+                                    }
+#endif
+                                }
+                                ui_state.last_main_state = MAIN_MEM;
+                                state.ui_screen = MAIN_MEM;
+                            }
+                            else
+                            {
+                                state.bank_enabled = prevBankEn;
+                                state.bank = prevBank;
+                                ui_toast("Bank empty/invalid", 2000,
+                                         UI_TOAST_ERR);
+                            }
+                        }
+                        else
+                        {
+                            state.bank_enabled = prevBankEn;
                         }
                     }
                     if(state.ui_screen == MENU_CHANNEL
@@ -11389,21 +11715,41 @@ void ui_updateFSM(bool *sync_rtx)
                         if(mode >= 0)
                         {
                             ui_state.channel_mode = (uint8_t)mode + 1;
-                            ui_state.menu_selected = 0;
+                            ui_state.channel_selected = 0;
                         }
                     }
                     else if(state.ui_screen == MENU_CHANNEL)
                     {
                         int idx = _ui_channelOfMode(ui_state.channel_mode - 1,
-                                                    ui_state.menu_selected);
+                                                    ui_state.channel_selected);
                         if(idx >= 0)
                         {
-                            // If we were in VFO mode, save VFO channel
-                            if(ui_state.last_main_state == MAIN_VFO)
-                                state.vfo_channel = state.channel;
-                            _ui_fsm_loadChannel(idx, sync_rtx);
-                            // Switch to MEM screen
-                            state.ui_screen = MAIN_MEM;
+                            bool prevBankEn = state.bank_enabled;
+                            channel_t prevCh = state.channel;
+                            state.bank_enabled = false;
+                            if(_ui_fsm_loadChannel((int16_t)idx, sync_rtx)
+                               != -1)
+                            {
+                                // If we were in VFO mode, save VFO channel
+                                if(ui_state.last_main_state == MAIN_VFO)
+                                {
+                                    state.vfo_channel = prevCh;
+#ifdef UI_MEMORY_BY_MODE
+                                    if(prevCh.mode < ARRAY_SIZE(vfoOfMode))
+                                    {
+                                        vfoOfMode[prevCh.mode] = prevCh;
+                                        vfoOfModeSet[prevCh.mode] = true;
+                                    }
+#endif
+                                }
+                                ui_state.last_main_state = MAIN_MEM;
+                                state.ui_screen = MAIN_MEM;
+                            }
+                            else
+                            {
+                                state.bank_enabled = prevBankEn;
+                                ui_toast("Channel invalid", 2000, UI_TOAST_ERR);
+                            }
                         }
                     }
                 }

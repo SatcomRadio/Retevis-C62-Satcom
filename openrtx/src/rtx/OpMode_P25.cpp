@@ -90,6 +90,9 @@ static struct p25TrunkAction pendingAction;
 #endif
 
 static uint32_t rxHz;
+static uint16_t lastNac;
+static uint8_t lastP25Flags;
+static uint8_t lastSiteIdx;
 static rtxStatus_t *rtxCfg;
 static struct p25Filter activeFilter;
 static uint32_t stopsSeen;
@@ -880,6 +883,15 @@ void OpMode_P25::reset()
     emergencyAlerted = false;
     encLogged = false;
     trunkSeen = false;
+    if (state.channel.mode == OPMODE_P25) {
+        lastNac = state.channel.p25.rxNac;
+        lastP25Flags = state.channel.p25.flags;
+        lastSiteIdx = state.channel.p25.siteIdx;
+    } else {
+        lastNac = 0u;
+        lastP25Flags = 0u;
+        lastSiteIdx = 0xFFu;
+    }
 
 #ifdef CONFIG_P25_TRUNK
     memset(&pendingAction, 0, sizeof(pendingAction));
@@ -946,6 +958,9 @@ void OpMode_P25::enable()
 
     freq = 0u;
     homeFreq = 0u;
+    lastNac = 0u;
+    lastP25Flags = 0u;
+    lastSiteIdx = 0xFFu;
     cfgPending = false;
     reset();
     startRx = true;
@@ -1223,7 +1238,12 @@ void OpMode_P25::update(rtxStatus_t *const rtx, const bool newCfg)
     rtxCfg = rtx;
     bool applyCfg = cfgPending;
     cfgPending = false;
-    if ((applyCfg || homeFreq == 0u) && rtx->rxFrequency != homeFreq) {
+    bool chChanged = (rtx->rxFrequency != homeFreq)
+                  || (state.channel.mode == OPMODE_P25
+                      && (state.channel.p25.rxNac != lastNac
+                          || state.channel.p25.flags != lastP25Flags
+                          || state.channel.p25.siteIdx != lastSiteIdx));
+    if ((applyCfg || homeFreq == 0u) && chChanged) {
         homeFreq = rtx->rxFrequency;
         freq = homeFreq;
         reset();

@@ -52,6 +52,7 @@ static volatile int64_t lastAudio;
 static volatile bool audioCame; /* Some audio since the key-up */
 
 static volatile bool feeding;
+static volatile bool reading;
 static volatile bool stopFeed;
 static stream_sample_t txBuffer[2 * TX_HALF];
 
@@ -66,8 +67,10 @@ void pclink_txKey(bool on)
 {
     int64_t now = k_uptime_get();
     if (on && !keyed) {
-        if (!feeding)
-            __atomic_store_n(&ringTail, __atomic_load_n(&ringHead, __ATOMIC_ACQUIRE),
+        if (!__atomic_load_n(&feeding, __ATOMIC_ACQUIRE)
+            && !__atomic_load_n(&reading, __ATOMIC_ACQUIRE))
+            __atomic_store_n(&ringTail,
+                             __atomic_load_n(&ringHead, __ATOMIC_ACQUIRE),
                              __ATOMIC_RELEASE);
         readPrimed = false;
         keyStart = now;
@@ -142,24 +145,24 @@ void remoteAudio_startTx(void)
     if (!started)
         return;
     /* Wait for any previous feed() teardown to finish before re-arming */
-    if (feeding) {
+    if (__atomic_load_n(&feeding, __ATOMIC_ACQUIRE)) {
         if (!stopFeed)
             return;
         k_sem_take(&feedIdle, K_MSEC(500));
-        if (feeding)
+        if (__atomic_load_n(&feeding, __ATOMIC_ACQUIRE))
             return;
     } else {
         k_sem_take(&feedIdle, K_NO_WAIT);
     }
     stopFeed = false;
-    feeding = true;
+    __atomic_store_n(&feeding, true, __ATOMIC_RELEASE);
     k_sem_give(&feedStart);
 }
 
 void remoteAudio_stopTx(void)
 {
     stopFeed = true;
-    if (started && feeding) {
+    if (started && __atomic_load_n(&feeding, __ATOMIC_ACQUIRE)) {
         if (k_sem_take(&feedIdle, K_MSEC(500)) == 0)
             k_sem_give(&feedIdle);
     }
@@ -167,20 +170,23 @@ void remoteAudio_stopTx(void)
 
 void remoteAudio_read(int16_t *samples, size_t n)
 {
+    __atomic_store_n(&reading, true, __ATOMIC_RELEASE);
     int64_t deadline = k_uptime_get() + READ_WAIT_MS;
     size_t want = readPrimed ? n : TX_PREFILL;
     if (!readPrimed)
         deadline += TX_PREFILL * 1000 / TX_RATE;
-    while (ringHead - ringTail < want && k_uptime_get() < deadline)
+    uint32_t tail = __atomic_load_n(&ringTail, __ATOMIC_RELAXED);
+    while ((__atomic_load_n(&ringHead, __ATOMIC_ACQUIRE) - tail) < want
+           && k_uptime_get() < deadline)
         k_msleep(5);
-    if (ringHead - ringTail >= want)
+    if ((__atomic_load_n(&ringHead, __ATOMIC_ACQUIRE) - tail) >= want)
         readPrimed = true;
 
     size_t got = 0;
-    uint32_t tail = __atomic_load_n(&ringTail, __ATOMIC_RELAXED);
     while (got < n && __atomic_load_n(&ringHead, __ATOMIC_ACQUIRE) != tail)
         samples[got++] = ring[tail++ % TX_RING];
     __atomic_store_n(&ringTail, tail, __ATOMIC_RELEASE);
+    __atomic_store_n(&reading, false, __ATOMIC_RELEASE);
     /* Ran dry: silence, and the prefill again before the next */
     if (got < n)
         readPrimed = false;
@@ -236,7 +242,7 @@ static void feederMain(void *a, void *b, void *c)
     for (;;) {
         k_sem_take(&feedStart, K_FOREVER);
         feed();
-        feeding = false;
+        __atomic_store_n(&feeding, false, __ATOMIC_RELEASE);
         k_sem_give(&feedIdle);
     }
 }

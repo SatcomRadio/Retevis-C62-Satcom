@@ -77,6 +77,12 @@ void chedits_cancelSaved(uint16_t slot);
  */
 void chedits_task(void);
 
+/**
+ * Flush any pending list edits or deferred saved-slot writes immediately
+ * (e.g. on clean shutdown in state_terminate()).
+ */
+void chedits_flush(void);
+
 #ifdef __cplusplus
 }
 #endif

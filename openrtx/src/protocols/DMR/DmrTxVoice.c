@@ -344,10 +344,11 @@ static void encodeRaw(bool quiet)
     else
 #endif
         rc = mbe_encodeAmbe2450Parms(encoder, in, f, &curMp, &prevMp);
+    if (rc >= 0)
+        mbe_moveMbeParms(&curMp, &prevMp);
     mbe_openrtxUnlock();
     if (rc < 0)
         return;
-    mbe_moveMbeParms(&curMp, &prevMp);
 #ifdef __ZEPHYR__
     uint32_t us = k_cyc_to_us_floor32(k_cycle_get_32() - start);
     if (us > statEncodeUs)
@@ -583,7 +584,9 @@ static bool startCommon(enum txVoiceCodec mode)
         default:
             return false;
     }
+    mbe_openrtxLock();
     mbe_initMbeParms(&curMp, &prevMp, &prevMpEnhanced);
+    mbe_openrtxUnlock();
 
     pthread_mutex_lock(&queueMutex);
     queueHead = queueCount = 0;

@@ -294,6 +294,10 @@ void state_terminate()
         state.settings.brightness = 5;
     }
 
+#ifdef CONFIG_CHEDITS
+    chedits_flush();
+#endif
+
     channel_t vfo = vfoToStore();
     nvm_writeSettingsAndVfo(&state.settings, &vfo);
     pthread_mutex_destroy(&state_mutex);

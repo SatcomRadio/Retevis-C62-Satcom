@@ -156,45 +156,48 @@ void *ui_threadFunc(void *arg)
         // If synchronization needed take mutex and update RTX configuration
         if(sync_rtx)
         {
-            pthread_mutex_lock(&rtx_mutex);
-            rtx_cfg.opMode      = state.channel.mode;
-            rtx_cfg.bandwidth   = state.channel.bandwidth;
-            rtx_cfg.rxFrequency = state.channel.rx_frequency;
-            rtx_cfg.txFrequency = state.channel.tx_frequency;
-            rtx_cfg.txPower     = state.channel.power;
-            rtx_cfg.rxToneEn    = state.channel.fm.rxToneEn;
-            rtx_cfg.rxTone      = toneConfig(state.channel.fm.rxTone,
-                                             state.channel.rxDcs,
-                                             state.channel.rxDcsInv);
-            rtx_cfg.txToneEn    = state.channel.fm.txToneEn;
-            rtx_cfg.txTone      = toneConfig(state.channel.fm.txTone,
-                                             state.channel.txDcs,
-                                             state.channel.txDcsInv);
-            rtx_cfg.toneEn      = state.tone_enabled;
-            rtx_cfg.monitor     = state.monitor ? 1u : 0u;
+            rtxStatus_t next_cfg = { 0 };
+            bool low_bat_scr = false;
+
+            pthread_mutex_lock(&state_mutex);
+            next_cfg.opMode      = state.channel.mode;
+            next_cfg.bandwidth   = state.channel.bandwidth;
+            next_cfg.rxFrequency = state.channel.rx_frequency;
+            next_cfg.txFrequency = state.channel.tx_frequency;
+            next_cfg.txPower     = state.channel.power;
+            next_cfg.rxToneEn    = state.channel.fm.rxToneEn;
+            next_cfg.rxTone      = toneConfig(state.channel.fm.rxTone,
+                                              state.channel.rxDcs,
+                                              state.channel.rxDcsInv);
+            next_cfg.txToneEn    = state.channel.fm.txToneEn;
+            next_cfg.txTone      = toneConfig(state.channel.fm.txTone,
+                                              state.channel.txDcs,
+                                              state.channel.txDcsInv);
+            next_cfg.toneEn      = state.tone_enabled;
+            next_cfg.monitor     = state.monitor ? 1u : 0u;
 
             // FM Reverse: swap RX/TX frequency and tones in rtx_cfg without
             // mutating state.channel.
             if(state.reverse && (state.channel.mode == OPMODE_FM)
                && (state.channel.rx_frequency != state.channel.tx_frequency))
             {
-                freq_t tmpF         = rtx_cfg.rxFrequency;
-                rtx_cfg.rxFrequency = rtx_cfg.txFrequency;
-                rtx_cfg.txFrequency = tmpF;
+                freq_t tmpF          = next_cfg.rxFrequency;
+                next_cfg.rxFrequency = next_cfg.txFrequency;
+                next_cfg.txFrequency = tmpF;
 
-                uint8_t  tmpEn   = rtx_cfg.rxToneEn;
-                uint16_t tmpTone = rtx_cfg.rxTone;
-                rtx_cfg.rxToneEn = rtx_cfg.txToneEn;
-                rtx_cfg.rxTone   = rtx_cfg.txTone;
-                rtx_cfg.txToneEn = tmpEn;
-                rtx_cfg.txTone   = tmpTone;
+                uint8_t  tmpEn    = next_cfg.rxToneEn;
+                uint16_t tmpTone  = next_cfg.rxTone;
+                next_cfg.rxToneEn = next_cfg.txToneEn;
+                next_cfg.rxTone   = next_cfg.txTone;
+                next_cfg.txToneEn = tmpEn;
+                next_cfg.txTone   = tmpTone;
             }
 
             // The squelch of the band received, reversed or watched
-            freq_t sqlFreq = rtx_cfg.rxFrequency;
+            freq_t sqlFreq = next_cfg.rxFrequency;
             if(ui_dwActive() && (state.settings.dwFreq != 0))
                 sqlFreq = state.settings.dwFreq;
-            rtx_cfg.sqlLevel = settings_sqlLevel(&state.settings, sqlFreq);
+            next_cfg.sqlLevel = settings_sqlLevel(&state.settings, sqlFreq);
 
             // Staged low battery (SYS-04): cap TX power to the lowest at <= 10%
 #ifdef PLATFORM_C62
@@ -203,35 +206,37 @@ void *ui_threadFunc(void *arg)
             const uint32_t lowPower = 1000u;
 #endif
             if(!state.charging && (state.charge <= 10u)
-               && (rtx_cfg.txPower > lowPower))
+               && (next_cfg.txPower > lowPower))
             {
-                rtx_cfg.txPower = lowPower;
+                next_cfg.txPower = lowPower;
             }
 
             // Enable Tx if channel allows it and we are in UI main screen
-            rtx_cfg.txDisable = state.channel.rx_only || state.txDisable;
+            next_cfg.txDisable = state.channel.rx_only || state.txDisable;
 
             // Dual-Watch priority peek: override RX frequency without mutating
             // state.channel, open carrier squelch, and lock out TX on dwFreq.
             if(ui_dwActive() && (state.settings.dwFreq != 0))
             {
-                rtx_cfg.rxFrequency = state.settings.dwFreq;
-                rtx_cfg.rxToneEn    = 0;
-                rtx_cfg.txDisable   = 1;
+                next_cfg.rxFrequency = state.settings.dwFreq;
+                next_cfg.rxToneEn    = 0;
+                next_cfg.txDisable   = 1;
             }
 
             // Copy new M17 CAN (the channel's: the rtx has one CAN for RX
             // and TX, the UI keeps rxCan = txCan), source and destination
 #ifdef PLATFORM_MOD17
-            rtx_cfg.can = state.settings.m17_can;
+            next_cfg.can = state.settings.m17_can;
 #else
-            rtx_cfg.can = (state.channel.mode == OPMODE_M17)
-                              ? state.channel.m17.rxCan
-                              : state.settings.m17_can;
+            next_cfg.can = (state.channel.mode == OPMODE_M17)
+                               ? state.channel.m17.rxCan
+                               : state.settings.m17_can;
 #endif
-            rtx_cfg.canRxEn = state.settings.m17_can_rx;
-            strncpy(rtx_cfg.source_address,      state.settings.callsign, 10);
-            strncpy(rtx_cfg.destination_address, state.settings.m17_dest, 10);
+            next_cfg.canRxEn = state.settings.m17_can_rx;
+            strncpy(next_cfg.source_address,      state.settings.callsign, 10);
+            strncpy(next_cfg.destination_address, state.settings.m17_dest, 10);
+            low_bat_scr = (state.ui_screen == LOW_BAT);
+            pthread_mutex_unlock(&state_mutex);
 
 #ifdef CONFIG_APRS
             // APRS has the radio: its own mode and frequency, FM without
@@ -239,17 +244,17 @@ void *ui_threadFunc(void *arg)
             // APRS is wide FM (+-3.5 kHz), which narrow would overdrive
             if(aprs_requested())
             {
-                rtx_cfg.opMode      = OPMODE_APRS;
-                rtx_cfg.bandwidth   = BW_25;
-                rtx_cfg.rxFrequency = aprs_frequency();
-                rtx_cfg.txFrequency = rtx_cfg.rxFrequency;
-                rtx_cfg.rxToneEn    = 0;
-                rtx_cfg.txToneEn    = 0;
-                rtx_cfg.toneEn      = false;
-                rtx_cfg.monitor     = 0;
+                next_cfg.opMode      = OPMODE_APRS;
+                next_cfg.bandwidth   = BW_25;
+                next_cfg.rxFrequency = aprs_frequency();
+                next_cfg.txFrequency = next_cfg.rxFrequency;
+                next_cfg.rxToneEn    = 0;
+                next_cfg.txToneEn    = 0;
+                next_cfg.toneEn      = false;
+                next_cfg.monitor     = 0;
                 // The UI's menu TX lock is for the PTT, which APRS ignores:
                 // it keys up only for the PC link's frames
-                rtx_cfg.txDisable   = 0;
+                next_cfg.txDisable   = 0;
             }
 #endif
 #ifdef CONFIG_PAGER
@@ -257,15 +262,15 @@ void *ui_threadFunc(void *arg)
             // without tones. 25 kHz: pagers deviate +-4.5 kHz
             if(pager_requested())
             {
-                rtx_cfg.opMode      = OPMODE_PAGER;
-                rtx_cfg.bandwidth   = BW_25;
-                rtx_cfg.rxFrequency = pager_frequency();
-                rtx_cfg.txFrequency = rtx_cfg.rxFrequency;
-                rtx_cfg.rxToneEn    = 0;
-                rtx_cfg.txToneEn    = 0;
-                rtx_cfg.toneEn      = false;
-                rtx_cfg.monitor     = 0;
-                rtx_cfg.txDisable   = 1;
+                next_cfg.opMode      = OPMODE_PAGER;
+                next_cfg.bandwidth   = BW_25;
+                next_cfg.rxFrequency = pager_frequency();
+                next_cfg.txFrequency = next_cfg.rxFrequency;
+                next_cfg.rxToneEn    = 0;
+                next_cfg.txToneEn    = 0;
+                next_cfg.toneEn      = false;
+                next_cfg.monitor     = 0;
+                next_cfg.txDisable   = 1;
             }
 #endif
 #ifdef CONFIG_SPECTRUM
@@ -273,21 +278,23 @@ void *ui_threadFunc(void *arg)
             // active mode; state.channel is kept intact for when it closes.
             if(spectrum_requested())
             {
-                rtx_cfg.opMode    = OPMODE_FM;
-                rtx_cfg.rxToneEn  = 0;
-                rtx_cfg.txToneEn  = 0;
-                rtx_cfg.toneEn    = false;
-                rtx_cfg.monitor   = 0;
-                rtx_cfg.txDisable = 1;
+                next_cfg.opMode    = OPMODE_FM;
+                next_cfg.rxToneEn  = 0;
+                next_cfg.txToneEn  = 0;
+                next_cfg.toneEn    = false;
+                next_cfg.monitor   = 0;
+                next_cfg.txDisable = 1;
             }
 #endif
 
             // Staged low battery (SYS-04): force TX disable on LOW_BAT screen
-            if(state.ui_screen == LOW_BAT)
+            if(low_bat_scr)
             {
-                rtx_cfg.txDisable = 1;
+                next_cfg.txDisable = 1;
             }
 
+            pthread_mutex_lock(&rtx_mutex);
+            rtx_cfg = next_cfg;
             pthread_mutex_unlock(&rtx_mutex);
 
             rtx_configure(&rtx_cfg);

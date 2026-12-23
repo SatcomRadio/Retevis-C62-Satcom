@@ -58,7 +58,7 @@ public:
 
 private:
     void reset();
-    void startSampling();
+    bool startSampling();
     void stopSampling();
 
     bool startRx;

@@ -233,6 +233,15 @@ static void decode(struct frame *fr, stream_sample_t *out)
         errs = mbe_processAmbe3600x2450SoftFramef(
             aout, &result, soft, ambeD, &curMp, &prevMp, &prevMpEnhanced);
     }
+    /*
+     * A tone frame with errors is speech garbled into one: it beeps. A tone
+     * sent (DTMF) decodes without errors on a usable signal; on a C62
+     * recording the beeps were tone frames with 3 and 5 errors. Muted.
+     */
+    if ((result.flags & MBE_PROCESS_FLAG_TONE) && result.total_errors >= 2)
+        memset(out, 0, FRAME_SAMPLES * sizeof(*out));
+    else
+        toPcm(&live, aout, out);
     mbe_openrtxUnlock();
 #ifdef __ZEPHYR__
     uint32_t us = k_cyc_to_us_floor32(k_cycle_get_32() - start);
@@ -247,14 +256,6 @@ static void decode(struct frame *fr, stream_sample_t *out)
     /* Saved as these 49 bits, decrypted: played again by mbelib alone */
     callRec_ambe(recMode, ambeD);
 #endif
-    /*
-     * A tone frame with errors is speech garbled into one: it beeps. A tone
-     * sent (DTMF) decodes without errors on a usable signal; on a C62
-     * recording the beeps were tone frames with 3 and 5 errors. Muted.
-     */
-    if ((result.flags & MBE_PROCESS_FLAG_TONE) && result.total_errors >= 2)
-        memset(aout, 0, sizeof(aout));
-    toPcm(&live, aout, out);
 }
 
 /**
@@ -484,7 +485,9 @@ static void playBurst(void)
         return;
     }
 
+    mbe_openrtxLock();
     mbe_initMbeParms(&curMp, &prevMp, &prevMpEnhanced);
+    mbe_openrtxUnlock();
     memset(&live, 0, sizeof(live));
     live.gain = GAIN_START;
     fifoHead = fifoTail = 0;

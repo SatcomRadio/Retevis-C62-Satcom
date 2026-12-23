@@ -546,12 +546,21 @@ void OpMode_DMR::disable()
     dmrStatus_reset(0);
 }
 
-void OpMode_DMR::startSampling()
+bool OpMode_DMR::startSampling()
 {
+    if (basebandId >= 0 || basebandPath >= 0)
+        stopSampling();
     basebandPath = audioPath_request(SOURCE_RTX, SINK_MCU, PRIO_RX);
+    if (basebandPath < 0)
+        return false;
     basebandId = audioStream_start(basebandPath, baseband, 2 * HALF_SAMPLES,
                                    DMR_DEMOD_IN_RATE,
                                    STREAM_INPUT | BUF_CIRC_DOUBLE);
+    if (basebandId < 0) {
+        stopSampling();
+        return false;
+    }
+    return true;
 }
 
 void OpMode_DMR::stopSampling()
@@ -998,6 +1007,9 @@ static bool txNext(const rtxStatus_t *rtx)
 
 void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
 {
+#ifndef CONFIG_DMR_TX
+    (void)newCfg;
+#endif
     switch (rtx->opStatus) {
         case OFF:
             radio_disableRtx();
@@ -1030,6 +1042,21 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
 
 #ifdef CONFIG_DMR_TX
         case TX:
+            if (rtx->txDisable
+                || (!startTx && newCfg && rtx->txFrequency != txFreq)) {
+                bool wasActive = !startTx;
+                startTx = false;
+                txFailed = true;
+                if (wasActive) {
+                    txEnd();
+                    dmrSpeech_setMode(OPMODE_DMR);
+                    dmrSpeech_start();
+                    platform_ledOff(RED);
+                }
+                rtx->opStatus = OFF;
+                startRx = true;
+                return;
+            }
             if (startTx) {
                 startTx = false;
 #ifdef CONFIG_ROGER_BEEP
@@ -1050,16 +1077,6 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
                     return;
                 }
             }
-            if (rtx->txDisable || (newCfg && rtx->txFrequency != txFreq)) {
-                txFailed = true;
-                txEnd();
-                dmrSpeech_setMode(OPMODE_DMR);
-                dmrSpeech_start();
-                platform_ledOff(RED);
-                rtx->opStatus = OFF;
-                startRx = true;
-                return;
-            }
             if (!txNext(rtx)) {
                 txEnd();
                 dmrSpeech_setMode(OPMODE_DMR);
@@ -1079,7 +1096,10 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
     }
 
     if (startRx) {
-        startSampling();
+        if (!startSampling()) {
+            sleepFor(0, 10);
+            return;
+        }
         radio_enableRx();
         startRx = false;
     }
