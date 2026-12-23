@@ -275,9 +275,9 @@ the signal.
   100 kHz), then **Start**.
 - 80-bar spectrum and a 16-colour waterfall. Up / Down move the listen
   cursor, `*` / `#` zoom, **Green** tunes the VFO to the cursor, **Red** exits.
-- Cursor audio follows squelch. The C62 noise floor is about -101 to
-  -104 dBm, so squelch 0–6 stays silent (`SQx MUTE`) and squelch 7 and up
-  (-97 dBm or more) plays the cursor's audio (green `RX`).
+- Cursor audio follows squelch (green `RX`), and is silent at squelch 0
+  (`SQx MUTE`). In the airband, which goes by signal alone, also at 1–6: the
+  C62 noise floor is about -101 to -104 dBm.
 
 ### APRS
 

@@ -54,17 +54,24 @@ struct sqlRecord {
 _Static_assert(sizeof(struct powerRecord) == 0x84, "power record layout");
 _Static_assert(sizeof(struct sqlRecord) == 0xEC, "squelch record layout");
 
-/* The squelch levels as they come, the same at every frequency */
+/*
+ * The squelch levels as they come, the same at every frequency. RSSI from
+ * -135 dBm (raw 50) in 5 dB steps to level 5, in 10 dB steps from there, as
+ * sql_levelToDbm() has it. The receiver's own noise reads -101 to -104 dBm:
+ * up to level 6 the RSSI holds nothing back on FM, and what tells a faint
+ * signal, such as a satellite's, is how much noise and how many glitches a
+ * level lets through. Level 1 lets nearly all; 7 is the default.
+ */
 static const struct noiseSquelch baseSql[NOISE_SQL_LEVELS] = {
-    {  54,  50, 64, 70, 240, 255 },
-    {  54,  50, 65, 71,  12,  28 },
-    {  54,  50, 65, 71,   5,  24 },
-    {  54,  50, 62, 71,   1,  20 },
-    {  80,  50, 54, 70,   1,  20 },
-    {  90,  65, 48, 70,   1,  20 },
+    {  50,  46, 64, 70, 240, 255 },
+    {  60,  50, 63, 70, 120, 200 },
+    {  70,  50, 62, 70,  60, 120 },
+    {  80,  50, 60, 70,  30,  60 },
+    {  90,  50, 56, 70,  12,  30 },
+    { 110,  65, 47, 70,   4,  24 },
     { 130,  80, 35, 69,   1,  20 },
-    { 170,  80, 33, 69,   1,  15 },
-    { 190, 160, 33, 68,   1,  15 },
+    { 150,  80, 33, 69,   1,  15 },
+    { 170, 140, 33, 68,   1,  15 },
 };
 
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -233,8 +240,14 @@ void rfCal_init(const uint8_t *journal, size_t size)
         ret = rfCal_load(SQL_ID + b, &r, sizeof(r));
         if (ret == 0 && sqlRecordOk(&r, b)) {
             sqlMask[b] = r.mask;
-            memcpy(sql[b * SQL_BLOCK_ROWS], r.lim,
-                   blockRows(b) * sizeof(r.lim[0]));
+            /* Those not changed are as they come in this firmware, not as
+             * they were in the one that saved the record */
+            for (unsigned n = 0; n < blockRows(b) * NOISE_SQL_LEVELS; n++) {
+                unsigned row = n / NOISE_SQL_LEVELS;
+                unsigned l = n % NOISE_SQL_LEVELS;
+                if ((r.mask >> n) & 1u)
+                    sql[b * SQL_BLOCK_ROWS + row][l] = r.lim[row][l];
+            }
         } else if (ret != -1) {
             sqlDamaged[b] = true;
         }

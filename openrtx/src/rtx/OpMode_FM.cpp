@@ -69,7 +69,7 @@ static long long rfSqlCloseTick;
 
 #ifdef CONFIG_NOISE_SQUELCH
 // Squelch of a scan when the one set would stop it on noise
-#define SCAN_SQL_FM 5
+#define SCAN_SQL_FM 6
 #define SCAN_SQL_AM 7
 #endif
 

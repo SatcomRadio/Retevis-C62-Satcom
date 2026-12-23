@@ -19,6 +19,7 @@
 #include "core/airband.h"
 #include "core/noise_squelch.h"
 #include "core/rx_nr.h"
+#include "core/crc.h"
 #include "rf_cal_c62.h"
 
 static const float pi = 3.14159265f;
@@ -132,6 +133,11 @@ TEST_CASE("Noise squelch: all three open it, any one closes it", "[squelch]")
     struct rxQuality am = { 300, 127, 255 };
     REQUIRE(noiseSquelch_opens(&lim, &am, true));
     REQUIRE_FALSE(noiseSquelch_closes(&lim, &am, true));
+    /* and 4 dB below the opening it closes */
+    am.rssi = 72;
+    REQUIRE_FALSE(noiseSquelch_closes(&lim, &am, true));
+    am.rssi = 71;
+    REQUIRE(noiseSquelch_closes(&lim, &am, true));
 }
 
 TEST_CASE("Airband limits", "[airband]")
@@ -324,11 +330,36 @@ TEST_CASE("Squelch calibration changed and kept", "[rf_cal]")
     struct noiseSquelch s;
     rfCal_squelch(174000000, 9, &s);
     REQUIRE(memcmp(&s, &good, sizeof(s)) == 0);
-    /* Half way to the next point, which has 190 */
+    /* Half way to the next point, which has 170 */
     rfCal_squelch(170000000, 9, &s);
-    REQUIRE(s.openRssi == 145);
+    REQUIRE(s.openRssi == 135);
     rfCal_squelch(174000000, 8, &s);
-    REQUIRE(s.openRssi == 170);
+    REQUIRE(s.openRssi == 150);
+
+    /* Each level asks for more than the one before; the first for -135 dBm */
+    struct noiseSquelch less;
+    rfCal_squelch(430000000, 1, &less);
+    REQUIRE(less.openRssi / 2 - 160 == -135);
+    for (uint8_t l = 2; l <= NOISE_SQL_LEVELS; l++) {
+        rfCal_squelch(430000000, l, &s);
+        REQUIRE(noiseSquelch_valid(&s));
+        REQUIRE(s.openRssi > less.openRssi);
+        REQUIRE(s.openNoise <= less.openNoise);
+        REQUIRE(s.openGlitch <= less.openGlitch);
+        less = s;
+    }
+
+    /* A level not changed is this firmware's, whatever the record has */
+    std::vector<uint8_t> &r = store[9];
+    r[0x12 + 54 + 7 * 6] = 160; /* Row 9, level 8, opening RSSI */
+    uint16_t crc = crc_ccitt(r.data(), r.size() - 2);
+    memcpy(&r[r.size() - 2], &crc, 2);
+    rfCal_init(flash.data(), flash.size());
+    REQUIRE(rfCal_squelchStatus() == RF_CAL_PARTIAL);
+    rfCal_squelch(174000000, 8, &s);
+    REQUIRE(s.openRssi == 150);
+    rfCal_squelch(174000000, 9, &s);
+    REQUIRE(memcmp(&s, &good, sizeof(s)) == 0);
 
     for (uint8_t p = 0; p < 10; p++)
         for (uint8_t l = 1; l <= 9; l++) {

@@ -151,8 +151,8 @@ static inline int32_t fixedPointToCoord(const int32_t value, const uint8_t unit)
 static inline rssi_t sql_levelToDbm(uint8_t level)
 {
 #ifdef TARGET_C62
-    static const int16_t dbm[] = { -160, -133, -133, -133, -133,
-                                   -120, -115, -95,  -75,  -65 };
+    static const int16_t dbm[] = { -160, -135, -130, -125, -120,
+                                   -115, -105, -95,  -85,  -75 };
     return (rssi_t)dbm[(level > 9u) ? 9u : level];
 #else
     if (level == 0u)

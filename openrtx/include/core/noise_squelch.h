@@ -58,11 +58,16 @@ static inline bool noiseSquelch_opens(const struct noiseSquelch *l,
             || ((q->noise <= l->openNoise) && (q->glitch <= l->openGlitch)));
 }
 
+/* By the RSSI alone it closes this far below the opening, half dB. The
+ * closing limits are too low for that: the noise would hold it open */
+#define NOISE_SQL_RSSI_ONLY_HYST 8
+
 /** @return true if an open squelch should close: any one is enough. */
 static inline bool noiseSquelch_closes(const struct noiseSquelch *l,
                                        const struct rxQuality *q, bool rssiOnly)
 {
     return (q->rssi < l->closeRssi)
+        || (rssiOnly && (q->rssi + NOISE_SQL_RSSI_ONLY_HYST < l->openRssi))
         || (!rssiOnly
             && ((q->noise > l->closeNoise) || (q->glitch > l->closeGlitch)));
 }

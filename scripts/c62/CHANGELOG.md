@@ -37,6 +37,8 @@ from the binary; the web tools' part comes from the CPS.
   Without a valid factory calibration, 5 W only.
 - **Squelch 0-9**, for VHF and UHF apart, on signal, noise and glitches; the
   airband goes by signal alone. The old level becomes the nearest new one.
+  Levels 1 to 6 are for faint signals, such as satellites': level 1 is at
+  -135 dBm and lets nearly all the noise through, 7 (-95 dBm) is the default.
 - **Calibration from the PC:** the power at 10 frequencies and the squelch at
   10 frequencies and 9 levels, kept on the radio and tied to its factory
   calibration.
