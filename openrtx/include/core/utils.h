@@ -7,6 +7,7 @@
 #ifndef UTILS_H
 #define UTILS_H
 
+#include "hwconfig.h" /* TARGET_C62, for sql_levelToDbm() */
 #include "core/datatypes.h"
 #include <stdint.h>
 #include <stddef.h>
