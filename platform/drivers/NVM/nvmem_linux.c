@@ -110,7 +110,8 @@ static FILE *zonesFile(void)
 int memch_flashRead(uint32_t off, void *buf, size_t len)
 {
     FILE *f = zonesFile();
-    if((f == NULL) || (off + len > ZONES_SIZE) || fseek(f, off, SEEK_SET))
+    if((f == NULL) || (off > ZONES_SIZE) || (len > (ZONES_SIZE - off))
+       || fseek(f, off, SEEK_SET))
         return -1;
     return (fread(buf, 1, len, f) == len) ? 0 : -1;
 }
@@ -118,7 +119,8 @@ int memch_flashRead(uint32_t off, void *buf, size_t len)
 int memch_flashWrite(uint32_t off, const void *buf, size_t len)
 {
     FILE *f = zonesFile();
-    if((f == NULL) || (off + len > ZONES_SIZE) || fseek(f, off, SEEK_SET))
+    if((f == NULL) || (off > ZONES_SIZE) || (len > (ZONES_SIZE - off))
+       || fseek(f, off, SEEK_SET))
         return -1;
     if(fwrite(buf, 1, len, f) != len)
         return -1;
@@ -127,9 +129,11 @@ int memch_flashWrite(uint32_t off, const void *buf, size_t len)
 
 int memch_flashErase(uint32_t off)
 {
+    if(((off % 4096u) != 0) || (off >= ZONES_SIZE))
+        return -1;
     uint8_t ff[4096];
     memset(ff, 0xFF, sizeof(ff));
-    return memch_flashWrite(off & ~0xFFFu, ff, sizeof(ff));
+    return memch_flashWrite(off, ff, sizeof(ff));
 }
 
 /* No old M1-M200 store here */
