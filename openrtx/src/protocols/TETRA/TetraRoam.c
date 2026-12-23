@@ -462,6 +462,16 @@ struct tetraRoamStep tetraRoam_mainCarrier(struct tetraRoam *r, uint32_t main,
     return tune(r, main);
 }
 
+bool tetraRoam_alone(const struct tetraRoam *r)
+{
+    for (unsigned i = 0; i < r->nScan; i++) {
+        if (r->scan[i] != r->serving)
+            return false;
+    }
+
+    return r->nNeighbours == 0;
+}
+
 bool tetraRoam_searching(const struct tetraRoam *r)
 {
     return r->state == TETRA_ROAM_SWEEP || r->state == TETRA_ROAM_TRY

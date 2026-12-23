@@ -25,6 +25,12 @@ static struct tetraStatus status; /* Under statusMutex */
 static long long lastCall;        /* Tick of the last call activity */
 static long long lastVoice;       /* Tick of the last traffic slot */
 static struct tetraFocus focus;   /* The call played and shown */
+/* tetraStatus_setCallee() */
+static struct {
+    uint16_t callId;
+    uint32_t dst;
+    bool group;
+} callee;
 /* Messages received, a ring: the next one goes at msgNext */
 #define MESSAGE_REPEAT_MS 30000
 static struct tetraMessage messages[TETRA_MESSAGES_KEPT];
@@ -277,21 +283,37 @@ static bool onTraffic(const struct tetra_traffic *t)
 
     /* On a followed call's carrier, all traffic is that call's */
     bool playable = !t->encrypted && t->circuit_type == 0;
-    if (status.followHz == 0
-        && !tetraFocus_offer(&focus, t->call_id, t->usage_marker, false,
-                             playable, now))
+    if (status.followHz != 0)
+        tetraFocus_hold(&focus, t->call_id, now);
+    else if (!tetraFocus_offer(&focus, t->call_id, t->usage_marker, false,
+                               playable, now))
         return false;
 
+    /* The setup of this call was missed: nothing of the last one stays */
+    uint16_t id = (t->call_id != 0) ? t->call_id : focus.callId;
+    bool newCall = !status.call
+                || (status.followHz == 0 && id != status.callId);
+    if (newCall) {
+        status.callId = id;
+        status.callDst = 0;
+        status.callGroup = false;
+        status.talker = 0;
+        status.callEncrypted = false;
+        status.callAlarm = false;
+    }
+    if (status.callDst == 0 && id != 0 && id == callee.callId) {
+        status.callDst = callee.dst;
+        status.callGroup = callee.group;
+    }
+
     /* A new transmission: after a pause, or another talker */
-    if (now - lastVoice >= VOICE_TIMEOUT_MS
+    if (newCall || now - lastVoice >= VOICE_TIMEOUT_MS
         || (t->talker_ssi != 0 && t->talker_ssi != status.talker))
         status.txStart = now;
 
     if (t->talker_ssi != 0)
         status.talker = t->talker_ssi;
     status.callEncrypted |= t->encrypted;
-    if (!status.call)
-        status.callId = t->call_id;
     status.call = true;
     lastCall = lastVoice = now;
 
@@ -449,6 +471,15 @@ void tetraStatus_select(uint16_t callId, uint32_t dst, uint32_t talker,
     status.callEncrypted = false;
     status.callAlarm = alarm;
     lastCall = now;
+    pthread_mutex_unlock(&statusMutex);
+}
+
+void tetraStatus_setCallee(uint16_t callId, uint32_t dst, bool group)
+{
+    pthread_mutex_lock(&statusMutex);
+    callee.callId = callId;
+    callee.dst = dst;
+    callee.group = group;
     pthread_mutex_unlock(&statusMutex);
 }
 

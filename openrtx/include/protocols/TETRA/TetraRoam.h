@@ -253,6 +253,13 @@ void tetraRoam_probed(struct tetraRoam *r, uint32_t freq, int rssi);
 
 /**
  * @param r: tracker.
+ * @return true if no carrier but the serving cell's is known: nowhere to
+ * search.
+ */
+bool tetraRoam_alone(const struct tetraRoam *r);
+
+/**
+ * @param r: tracker.
  * @return true while searching for a cell, after losing the lock or on
  * request.
  */

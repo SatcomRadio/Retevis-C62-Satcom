@@ -464,3 +464,30 @@ TEST_CASE("TETRA roaming checks a weak cell with no better neighbour less "
         REQUIRE(radio.tunes == std::vector<uint32_t>({ B }));
     }
 }
+
+TEST_CASE("TETRA roaming knows when there is nowhere to search",
+          "[tetra][roam]")
+{
+    tetraRoam r;
+    Radio radio = start(r, A);
+    REQUIRE(tetraRoam_alone(&r));
+    tetraRoam_addScan(&r, A); // the VFO's own frequency
+    REQUIRE(tetraRoam_alone(&r));
+
+    // A cell heard there names a neighbour: lost, the radio follows it
+    uint32_t nb[] = { B };
+    tetraRoam_setNeighbours(&r, nb, 1);
+    REQUIRE_FALSE(tetraRoam_alone(&r));
+    radio.lockable = { B };
+    radio.rssi = { { A, -120 }, { B, -80 }, { C, -60 } };
+    radio.run(r, TETRA_ROAM_LOST_MS + 1000);
+    REQUIRE(radio.tuned == B);
+    REQUIRE_FALSE(tetraRoam_alone(&r));
+
+    // and comes back to the VFO's frequency, never to others
+    radio.lockable = { A };
+    radio.rssi = { { A, -80 }, { B, -120 }, { C, -60 } };
+    radio.run(r, TETRA_ROAM_LOST_MS + 1000);
+    REQUIRE(radio.tuned == A);
+    REQUIRE(tetraRoam_alone(&r));
+}

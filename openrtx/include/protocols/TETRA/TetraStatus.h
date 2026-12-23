@@ -176,6 +176,16 @@ void tetraStatus_endCall(void);
 void tetraStatus_select(uint16_t callId, uint32_t dst, uint32_t talker,
                         bool group);
 
+/**
+ * Tell what was heard of the call of the next traffic: its setup is not
+ * always shown, as when another call had the focus.
+ *
+ * @param callId: call identifier.
+ * @param dst: called (group) SSI, 0 if unknown.
+ * @param group: true for a group call.
+ */
+void tetraStatus_setCallee(uint16_t callId, uint32_t dst, bool group);
+
 /** Messages (SDS) kept, newest first: the PC link reads only the newest */
 #define TETRA_MESSAGES_KEPT 1
 

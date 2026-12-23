@@ -87,3 +87,40 @@ TEST_CASE("TETRA focus prefers playable speech over encrypted/data calls",
     REQUIRE(tetraFocus_offer(&f, 11, 3, false, false, 200));
     REQUIRE(tetraFocus_offer(&f, 13, 5, false, true, 250));
 }
+
+TEST_CASE("TETRA focus is held by speech on a followed carrier",
+          "[tetra][focus]")
+{
+    tetraFocus f;
+    tetraFocus_init(&f);
+
+    // Nothing to hold
+    tetraFocus_hold(&f, 8, 0);
+    REQUIRE_FALSE(f.active);
+
+    REQUIRE(tetraFocus_offer(&f, 8, 3, false, true, 0));
+    tetraFocus_hold(&f, 8, 1500);
+    REQUIRE_FALSE(tetraFocus_offer(&f, 9, 4, false, true, 2500));
+    tetraFocus_hold(&f, 0, 3000);
+    REQUIRE_FALSE(tetraFocus_offer(&f, 9, 4, false, true, 4500));
+
+    // Not by another call's
+    tetraFocus_hold(&f, 7, 4500);
+    REQUIRE(tetraFocus_offer(&f, 9, 4, false, true,
+                             3000 + TETRA_FOCUS_HANG_MS));
+}
+
+TEST_CASE("TETRA focus keeps direct mode speech, which names no call",
+          "[tetra][focus]")
+{
+    tetraFocus f;
+    tetraFocus_init(&f);
+
+    for (long long t = 0; t < 5000; t += 60)
+        REQUIRE(tetraFocus_offer(&f, 0, 0, false, true, t));
+
+    // Not taken for a call that is named
+    tetraFocus_init(&f);
+    REQUIRE(tetraFocus_offer(&f, 8, 3, false, true, 0));
+    REQUIRE_FALSE(tetraFocus_offer(&f, 0, 0, false, true, 100));
+}

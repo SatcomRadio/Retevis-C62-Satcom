@@ -60,6 +60,17 @@ bool tetraFocus_offer(struct tetraFocus *f, uint16_t callId,
                       long long now);
 
 /**
+ * Speech on the carrier of a followed call: the call is not silent, so no
+ * other takes over.
+ *
+ * @param f: focus.
+ * @param callId: call identifier of the speech, 0 if not known. Another
+ * call's does not count.
+ * @param now: current time, ms.
+ */
+void tetraFocus_hold(struct tetraFocus *f, uint16_t callId, long long now);
+
+/**
  * A call ended: free the focus if it had it.
  *
  * @param f: focus.

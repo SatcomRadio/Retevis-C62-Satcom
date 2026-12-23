@@ -17,6 +17,9 @@ static bool same(const struct tetraFocus *f, uint16_t callId,
 {
     if (callId != 0 && f->callId != 0)
         return callId == f->callId;
+    /* Direct mode traffic has neither: one call at a time on its channel */
+    if (callId == 0 && usageMarker == 0)
+        return f->callId == 0 && f->usageMarker == 0;
     return usageMarker != 0 && usageMarker == f->usageMarker;
 }
 
@@ -67,6 +70,12 @@ bool tetraFocus_offer(struct tetraFocus *f, uint16_t callId,
     }
 
     return false;
+}
+
+void tetraFocus_hold(struct tetraFocus *f, uint16_t callId, long long now)
+{
+    if (f->active && (callId == 0 || callId == f->callId))
+        f->last = now;
 }
 
 void tetraFocus_release(struct tetraFocus *f, uint16_t callId)
