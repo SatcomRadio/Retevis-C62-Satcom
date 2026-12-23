@@ -22,13 +22,26 @@ protocol.registerSchemesAsPrivileged([{
   privileges: { standard: true, secure: true, supportFetchAPI: true },
 }]);
 
-function serveDocs(request) {
-  const name = decodeURIComponent(new URL(request.url).pathname);
+function docsFile(url) {
+  const name = decodeURIComponent(new URL(url).pathname);
   const file = path.normalize(path.join(DOCS, name === '/' ? 'index.html' : name));
-  if (!file.startsWith(DOCS + path.sep)) {
-    return new Response('Not found', { status: 404 });
+  return file.startsWith(DOCS + path.sep) ? file : null;
+}
+
+function serveDocs() {
+  // Electron 22, the last for Windows 7 and 8, has only the older way
+  if (!protocol.handle) {
+    protocol.registerFileProtocol('ultra62', (request, callback) => {
+      const file = docsFile(request.url);
+      callback(file ? { path: file } : { error: -6 }); // Not found
+    });
+    return;
   }
-  return net.fetch(pathToFileURL(file).toString());
+  protocol.handle('ultra62', (request) => {
+    const file = docsFile(request.url);
+    return file ? net.fetch(pathToFileURL(file).toString())
+      : new Response('Not found', { status: 404 });
+  });
 }
 
 function portName(p) {
@@ -107,7 +120,7 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
 ]));
 
 app.whenReady().then(() => {
-  protocol.handle('ultra62', serveDocs);
+  serveDocs();
   createWindow();
 });
 app.on('window-all-closed', () => app.quit());

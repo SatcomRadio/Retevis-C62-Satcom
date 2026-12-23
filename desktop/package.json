@@ -8,7 +8,8 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win portable --x64 --publish never"
+    "dist": "electron-builder --win portable --x64 --publish never",
+    "dist:win7": "electron-builder --win portable --ia32 --publish never --config win7.js"
   },
   "build": {
     "appId": "org.ultra62.tools",

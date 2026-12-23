@@ -822,6 +822,7 @@ function updateFlashPlanSummary() {
 function releaseRequiresDsp() {
   if (state.selectedVariant === 'custom') {
     const bytes = state.customFirmware?.bytes;
+    if (bytes && isCombinedSize(bytes.length)) return true;
     if (!bytes || bytes.length !== FLASH_LIMITS.FULL_SIZE) return false;
     return Boolean(getManifestVariant(state.manifest.full_image?.variant)?.requires_dsp);
   }
@@ -878,24 +879,24 @@ async function handleCustomFirmwareChange(e) {
     state.customFirmware = null;
     els.customFwMeta.textContent = 'No custom firmware selected';
     els.customFwMeta.className = 'file-meta';
-    els.variantCustomMeta.textContent = 'Max 1,048,576 bytes';
+    els.variantCustomMeta.textContent = 'Max 1,048,576 bytes, or 2 MB with the DSP';
     updateFlashPlanSummary();
     return;
   }
 
   if (file.size === 0 || (file.size > FLASH_LIMITS.FIRMWARE_MAX
-      && file.size !== FLASH_LIMITS.FULL_SIZE)) {
+      && file.size !== FLASH_LIMITS.FULL_SIZE && !isCombinedSize(file.size))) {
     state.customFirmware = null;
-    els.customFwMeta.textContent = `Invalid size (${file.size.toLocaleString()} bytes) \u2014 must be 1 to ${FLASH_LIMITS.FIRMWARE_MAX.toLocaleString()} bytes.`;
+    els.customFwMeta.textContent = `Invalid size (${file.size.toLocaleString()} bytes) \u2014 must be 1 to ${FLASH_LIMITS.FIRMWARE_MAX.toLocaleString()} bytes, or up to ${COMBINED_MAX.toLocaleString()} for firmware and DSP in one file.`;
     els.customFwMeta.className = 'file-meta invalid';
     updateFlashPlanSummary();
     return;
   }
 
   const bytes = new Uint8Array(await file.arrayBuffer());
-  if (bytes.length === FLASH_LIMITS.FULL_SIZE) {
+  if (bytes.length === FLASH_LIMITS.FULL_SIZE || isCombinedSize(bytes.length)) {
     try {
-      splitReleaseImage(bytes);
+      splitImage(bytes);
     } catch (err) {
       state.customFirmware = null;
       els.customFwMeta.textContent = err.message;
@@ -938,6 +939,40 @@ function splitReleaseImage(bytes) {
   };
 }
 
+// Firmware and DSP firmware in one file, from the start of the flash to at
+// most the end of the DSP's partition: what scripts/c62/nr_image.py makes. It
+// has no release to be checked against, but its DSP part must start with this
+// release's DSP program: a piece of a radio's dump does not.
+const COMBINED_MAX = FLASH_ADDR.DSP + FLASH_LIMITS.DSP_MAX;
+
+function isCombinedSize(size) {
+  return size > FLASH_LIMITS.FIRMWARE_MAX && size <= COMBINED_MAX;
+}
+
+function splitCombinedImage(bytes) {
+  const program = state.manifest.dsp;
+  const dsp = bytes.subarray(FLASH_ADDR.DSP);
+  if (!program || !Number.isInteger(program.size) || dsp.length < program.size
+      || toHex(md5Bytes(dsp.subarray(0, program.size))) !== program.md5) {
+    throw new BurnError('This file is larger than a firmware, and what follows is not the DSP firmware of Ultra 62. It was not made for this.', 'BAD_COMBINED');
+  }
+  // Without the padding up to the DSP's part, whole blocks
+  let end = FLASH_LIMITS.FIRMWARE_MAX;
+  while (end > 0 && bytes[end - 1] === 0xff) end--;
+  end = Math.min((end + 0xfff) & ~0xfff, FLASH_LIMITS.FIRMWARE_MAX);
+  // An Arm vector table: the stack in RAM, the reset vector in the flash
+  const view = new DataView(bytes.buffer, bytes.byteOffset, 8);
+  const reset = view.getUint32(4, true);
+  if (end === 0 || (reset & 1) !== 1 || reset < 0x18000000 || reset >= 0x18100000) {
+    throw new BurnError('This file does not start with a firmware.', 'BAD_COMBINED');
+  }
+  return { app: bytes.subarray(0, end), dsp };
+}
+
+function splitImage(bytes) {
+  return isCombinedSize(bytes.length) ? splitCombinedImage(bytes) : splitReleaseImage(bytes);
+}
+
 // Both write and read-only verification use exactly the same partition plan.
 async function buildFirmwareQueue() {
   const queue = [];
@@ -945,8 +980,9 @@ async function buildFirmwareQueue() {
   if (state.selectedVariant === 'custom' && !custom) {
     throw new BurnError('No custom firmware selected.', 'BAD_VARIANT');
   }
-  const full = custom && custom.bytes.length === FLASH_LIMITS.FULL_SIZE
-    ? splitReleaseImage(custom.bytes) : null;
+  const full = custom && (custom.bytes.length === FLASH_LIMITS.FULL_SIZE
+    || isCombinedSize(custom.bytes.length))
+    ? splitImage(custom.bytes) : null;
   if (els.chkIncludeDsp.checked || releaseRequiresDsp()) {
     const dsp = state.manifest.dsp;
     const bytes = full ? full.dsp
@@ -4382,6 +4418,12 @@ const SQL_LEVEL_OPTIONS = Array.from({ length: 10 }, (_, level) => [
   String(level), level === 0 ? '0 (open)' : `SQL ${level}`,
 ]);
 
+// 11 needs the data of the radio's factory firmware in its flash; without it
+// the radio uses level 10
+const DNS_LEVEL_OPTIONS = Array.from({ length: 12 }, (_, level) => [
+  String(level), level === 0 ? 'Off' : level === 11 ? 'Factory' : `Level ${level}`,
+]);
+
 const DNS_RUN_OPTIONS = [
   ['0', 'Off'], ['1', 'On, waiting for a signal'], ['2', 'Cleaning the audio'],
   ['3', 'Stopped: took too long, plain audio'],
@@ -4427,13 +4469,9 @@ const SETTINGS_GROUPS = [
       { key: 'sqlv', label: 'Squelch VHF (100-180 MHz)', type: 'select', options: SQL_LEVEL_OPTIONS },
       { key: 'sqlu', label: 'Squelch UHF (200-600 MHz)', type: 'select', options: SQL_LEVEL_OPTIONS },
       { key: 'aidns', label: 'DNS RX (FM noise reduction)', type: 'select',
-        options: Array.from({ length: 11 }, (_, level) => [
-          String(level), level === 0 ? 'Off' : `Level ${level}`,
-        ]) },
+        options: DNS_LEVEL_OPTIONS },
       { key: 'amdns', label: 'AM DNS RX (airband noise reduction)', type: 'select',
-        options: Array.from({ length: 11 }, (_, level) => [
-          String(level), level === 0 ? 'Off' : `Level ${level}`,
-        ]) },
+        options: DNS_LEVEL_OPTIONS },
       { key: 'aidnsrun', label: 'DNS RX Status (FM)', type: 'status', options: DNS_RUN_OPTIONS },
       { key: 'amdnsrun', label: 'AM DNS RX Status', type: 'status', options: DNS_RUN_OPTIONS },
       { key: 'tot', label: 'TX Timeout (TOT)', type: 'select', options: [['0', '180 s'], ['1', '60 s'], ['2', '120 s'], ['3', 'Off']] },

@@ -3796,8 +3796,13 @@ static void _ui_changeFmSetting(uint8_t item, int step)
         case FM_NR_AM:
         {
             bool am = (item == FM_NR_AM);
-            int level = (int)settings_rxNr(&state.settings, am) + step;
-            if((level >= 0) && (level <= RX_NR_LEVELS))
+            int most = audio_rxNrLevels();
+            int level = settings_rxNr(&state.settings, am);
+            // Set to one the radio no longer has the data of
+            if(level > most)
+                level = most;
+            level += step;
+            if((level >= 0) && (level <= most))
                 settings_setRxNr(&state.settings, am, (uint8_t)level);
             break;
         }
@@ -9382,7 +9387,7 @@ static bool _ui_menuNumberRange(uint32_t *min, uint32_t *max, bool *zero)
 #ifdef CONFIG_RX_NR
                 case FM_NR_FM:
                 case FM_NR_AM:
-                    *max = RX_NR_LEVELS;
+                    *max = audio_rxNrLevels();
                     return true;
 #endif
                 default:

@@ -194,10 +194,17 @@ void audio_setRxRecord(bool on);
  * Noise reduction of the received audio on its way from the radio to the
  * speaker (core/rx_nr.h). Implemented only by radios with CONFIG_RX_NR.
  *
- * @param level: 0 for off, to RX_NR_LEVELS.
+ * @param level: 0 for off, to audio_rxNrLevels().
  * @param am: the audio is airband AM.
  */
 void audio_setRxNr(uint8_t level, bool am);
+
+/**
+ * The highest level there is: RX_NR_LEVELS, or RX_NR_FACTORY if this radio
+ * has the data of its factory noise reduction. Implemented only by radios
+ * with CONFIG_RX_NR.
+ */
+uint8_t audio_rxNrLevels(void);
 
 /** What the noise reduction is doing, over the last second */
 struct rxNrStats

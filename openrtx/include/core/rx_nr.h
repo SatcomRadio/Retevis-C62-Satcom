@@ -24,6 +24,9 @@ extern "C" {
 
 /** Levels: 0 is off, RX_NR_LEVELS the strongest */
 #define RX_NR_LEVELS 10
+/** One more, on radios that can: the radio's factory noise reduction, which
+ * is not this one (audio_rxNrLevels()) */
+#define RX_NR_FACTORY (RX_NR_LEVELS + 1)
 
 /**
  * Forget the noise learned and the samples in progress: call when the

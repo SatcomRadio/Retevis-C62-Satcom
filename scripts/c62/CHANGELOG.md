@@ -31,6 +31,10 @@ from the binary; the web tools' part comes from the CPS.
 - **Noise reduction** for received FM and AM, 0-10 each (**Settings > FM >
   DNS RX** and **AM DNS RX**). Off by default. Adds 17 ms of delay. In FM a
   small neural network helps tell speech from noise.
+- **"Factory" noise reduction** (past 10 in **DNS RX** and **AM DNS RX**): the
+  factory firmware's own network, on the DSP. Only in images you make from a
+  4 MB dump of your own radio (see `README.md`); not in the releases, and such
+  an image is not to be shared. About 0.1 s of delay. Not tested on a radio.
 - **Transmit power 5 to 10 W** in steps of 1 W, from the factory's own
   calibration of the radio at `0x3B0000` (never written). 1 and 2.5 W are
   gone: channels saved with them become 5 W. So does the low battery limit.
@@ -55,6 +59,10 @@ from the binary; the web tools' part comes from the CPS.
   steadier frequency correction, and calls whose setup was missed.
 
 ### PC Tools
+- **Firmware and DSP in one file** (up to 2 MB) can be picked as custom
+  firmware; **Factory** is in the noise reduction settings.
+- **Web Tools in one `.html`**, offline: `scripts/c62/flasher_html.py`.
+- **Desktop app for Windows 7 and 8:** `Ultra62Tools-<version>-win7.exe`.
 - **Live Monitor:** power and squelch calibration, live RSSI, noise and glitch
   readings, noise reduction statistics, settings confirmed by the radio
   (`@S <token> <key> <value>`), and better diagnostics when nothing arrives.

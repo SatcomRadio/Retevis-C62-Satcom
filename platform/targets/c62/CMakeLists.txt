@@ -39,6 +39,7 @@ target_sources(app
     ${OPENRTX_ROOT}/platform/targets/c62/dsp.c
     ${OPENRTX_ROOT}/platform/targets/c62/lsf.c
     ${OPENRTX_ROOT}/platform/targets/c62/selftest_c62.c
+    ${OPENRTX_ROOT}/platform/targets/c62/factory_nr_c62.c
 )
 
 #
@@ -315,9 +316,37 @@ endif()
 target_sources(app PRIVATE
   ${OPENRTX_ROOT}/openrtx/src/core/rx_nr.c
   ${OPENRTX_ROOT}/openrtx/src/core/rx_nr_model.c)
+# And the factory firmware's: the stages around its network, which the DSP
+# runs. The network is not in this repository but in the user's own dump of
+# that firmware: with one at C62_FACTORY_DUMP the build also makes
+#   dsp_firmware_nr.bin  the DSP's program with the network, for 0x100000
+#   ultra62_nr.bin       the firmware and that, in one file for 0x0
+# in zephyr/ of the build directory: for that radio only, not to publish.
+target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/factory_nr.c)
+set(C62_FACTORY_DUMP "factory/factory_radio_2.bin" CACHE STRING
+    "Dump of the radio's factory firmware, 4 MB, if you have one")
+get_filename_component(C62_DUMP_PATH "${C62_FACTORY_DUMP}" ABSOLUTE
+                       BASE_DIR ${OPENRTX_ROOT})
+if(EXISTS "${C62_DUMP_PATH}" AND NOT IS_DIRECTORY "${C62_DUMP_PATH}")
+  message(STATUS "Factory noise reduction: network from ${C62_DUMP_PATH}")
+  set(C62_NR_FILES ${CMAKE_BINARY_DIR}/zephyr/dsp_firmware_nr.bin
+                   ${CMAKE_BINARY_DIR}/zephyr/ultra62_nr.bin)
+  add_custom_target(c62_nr_image ALL
+    COMMAND ${PYTHON_EXECUTABLE} ${OPENRTX_ROOT}/scripts/c62/nr_image.py
+            --dump ${C62_DUMP_PATH}
+            --addon ${OPENRTX_ROOT}/scripts/c62/nr_dsp.aot
+            --dsp ${CMAKE_BINARY_DIR}/zephyr/dsp_firmware.bin
+            --firmware ${CMAKE_BINARY_DIR}/zephyr/zephyr.bin
+            --out ${CMAKE_BINARY_DIR}/zephyr/dsp_firmware_nr.bin
+            --all ${CMAKE_BINARY_DIR}/zephyr/ultra62_nr.bin
+    BYPRODUCTS ${C62_NR_FILES}
+    VERBATIM)
+  add_dependencies(c62_nr_image zephyr_final)
+endif()
 # TARGET_DIRECTORY: app belongs to another folder, and without it the options
 # are ignored
 set_source_files_properties(${OPENRTX_ROOT}/openrtx/src/core/rx_nr.c
+  ${OPENRTX_ROOT}/openrtx/src/core/factory_nr.c
   TARGET_DIRECTORY app
   PROPERTIES COMPILE_OPTIONS "-O2;-ffp-contract=fast;-fno-math-errno")
 

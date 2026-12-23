@@ -20,6 +20,7 @@
 #include "drivers/audio/csk6_codec.h"
 #include "protocols/TETRA/TetraCallStore.h"
 #include "hwconfig.h"
+#include "factory_nr_c62.h"
 
 /* platform.c */
 extern int c62_dspResult;
@@ -149,6 +150,36 @@ size_t selftest_run(struct selftestItem *items, size_t max)
         } else {
             snprintf(it->value, sizeof(it->value), "running");
             it->result = SELFTEST_PASS;
+        }
+    }
+
+    {
+        ITEM("Factory NR");
+        struct facNrStatus nr;
+        c62_facNrStatus(&nr);
+        switch (nr.state) {
+            case FACNR_ABSENT:
+                snprintf(it->value, sizeof(it->value), "no data");
+                break;
+            case FACNR_IDLE:
+                snprintf(it->value, sizeof(it->value), "not used yet");
+                break;
+            case FACNR_LOADING:
+                snprintf(it->value, sizeof(it->value), "loading");
+                break;
+            case FACNR_READY:
+                /* A step: the DSP's time, the most of all, and those lost */
+                snprintf(it->value, sizeof(it->value), "%u/%u ms, %u late",
+                         (unsigned)(MIN(nr.dspUs, 999000u) / 1000),
+                         (unsigned)(MIN(nr.totalUs, 999000u) / 1000),
+                         (unsigned)MIN(nr.late, 999u));
+                it->result = (nr.late < 10) ? SELFTEST_PASS : SELFTEST_FAIL;
+                break;
+            case FACNR_FAILED:
+                snprintf(it->value, sizeof(it->value), "error %08lx",
+                         (unsigned long)nr.error);
+                it->result = SELFTEST_FAIL;
+                break;
         }
     }
 

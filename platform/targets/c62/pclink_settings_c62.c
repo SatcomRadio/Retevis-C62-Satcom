@@ -91,8 +91,8 @@ static const struct item items[] = {
     { "sqlv", NUMBER, 0, SETTINGS_SQL_MAX, 0 },
     { "sqlu", NUMBER, 0, SETTINGS_SQL_MAX, 0 },
     /* Noise reduction, FM and AM */
-    { "aidns", NUMBER, 0, RX_NR_LEVELS, 0 },
-    { "amdns", NUMBER, 0, RX_NR_LEVELS, 0 },
+    { "aidns", NUMBER, 0, RX_NR_FACTORY, 0 },
+    { "amdns", NUMBER, 0, RX_NR_FACTORY, 0 },
 #ifdef CONFIG_DTMF
     { "hash", NUMBER, 0, 1, 0 },
 #endif

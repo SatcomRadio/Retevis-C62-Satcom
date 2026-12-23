@@ -33,6 +33,9 @@
 #endif
 #include "protocols/TETRA/TetraCallRec.h"
 #include "interfaces/audio.h"
+#ifdef CONFIG_RX_NR
+#include "core/rx_nr.h"
+#endif
 #ifdef CONFIG_MEMCH
 #include "core/memch.h"
 #endif
@@ -1650,8 +1653,12 @@ int _ui_getFMValueName(char* buf, uint8_t max_len, uint8_t index)
                                           index == FM_NR_AM);
             if (level == 0)
                 sniprintf(buf, max_len, "%s", currentLanguage->off);
+            else if (level > RX_NR_LEVELS
+                     && audio_rxNrLevels() > RX_NR_LEVELS)
+                sniprintf(buf, max_len, "Factory");
             else
-                sniprintf(buf, max_len, "%u", (unsigned)level);
+                sniprintf(buf, max_len, "%u",
+                          (unsigned)MIN(level, RX_NR_LEVELS));
             break;
         }
 #endif

@@ -86,3 +86,6 @@ scripts/get_demod_log
 scripts/scope_captures/
 /.vs
 /out/build/x64-debug
+
+# Your own factory dump: its maker's, never to be published
+/factory/

@@ -27,6 +27,7 @@
 #endif
 #ifdef CONFIG_RX_NR
 #include "core/rx_nr.h"
+#include "factory_nr_c62.h"
 #include "interfaces/audio.h"
 #endif
 #ifdef C62_BASEBAND_DUMP
@@ -536,6 +537,8 @@ static volatile uint8_t nr_want;
 
 void csk6codec_setRxNr(uint8_t level, bool am)
 {
+    if (level == RX_NR_FACTORY)
+        c62_facNrLoad();
     nr_want = (level == 0) ? 0 : (uint8_t)(level | (am ? NR_AM : 0));
 }
 
@@ -569,8 +572,11 @@ static void nr_frame(int16_t *stereo, size_t frames)
 
     if (want != in_use) {
         /* Other level, same sound: keep what was learned */
-        if (want == 0 || in_use == 0 || ((want ^ in_use) & NR_AM)) {
+        if (want == 0 || in_use == 0 || ((want ^ in_use) & NR_AM)
+            || (in_use & 0x7f) == RX_NR_FACTORY
+            || (want & 0x7f) == RX_NR_FACTORY) {
             rxNr_reset();
+            c62_facNrReset();
             memset(&now, 0, sizeof(now));
             in_sum = out_sum = 0;
         }
@@ -587,7 +593,15 @@ static void nr_frame(int16_t *stereo, size_t frames)
         for (size_t n = 0; n < count; n++)
             before[n] = stereo[2 * n];
         uint32_t start = k_cycle_get_32();
-        rxNr_process(stereo, frames, 2, want & 0x7f, now.am);
+        uint8_t level = want & 0x7f;
+        bool factory = false;
+        if (level == RX_NR_FACTORY) {
+            /* Until it is ready, or if it can't, the strongest of the other */
+            factory = c62_facNrProcess(stereo, frames, 2);
+            level = RX_NR_LEVELS;
+        }
+        if (!factory)
+            rxNr_process(stereo, frames, 2, level, now.am);
         uint32_t us = k_cyc_to_us_ceil32(k_cycle_get_32() - start);
         /* At most half of the time the frame lasts */
         bool late = us > (uint32_t)(frames * 500000ull / DSP_SAMPLE_RATE);

@@ -299,22 +299,23 @@ static inline void settings_setSqlLevel(settings_t *s, uint32_t hz,
 
 #ifdef CONFIG_SETTINGS_NR_GAP
 /*
- * Noise reduction level (core/rx_nr.h), of FM or airband AM: 0 off, 1 to 10.
+ * Noise reduction level (core/rx_nr.h), of FM or airband AM: 0 off, 1 to 10,
+ * and 11 for the factory one (RX_NR_FACTORY).
  * Stored as 0xA0 (FM) or 0xB0 (AM) + level; any other value is off.
  */
 static inline uint8_t settings_rxNr(const settings_t *s, bool am)
 {
     uint8_t raw = am ? s->nrAmRaw : s->nrFmRaw;
     uint8_t level = raw & 0x0FU;
-    if(((raw & 0xF0U) != (am ? 0xB0U : 0xA0U)) || (level > 10U))
+    if(((raw & 0xF0U) != (am ? 0xB0U : 0xA0U)) || (level > 11U))
         return 0;
     return level;
 }
 
 static inline void settings_setRxNr(settings_t *s, bool am, uint8_t level)
 {
-    if(level > 10U)
-        level = 10U;
+    if(level > 11U)
+        level = 11U;
     uint8_t raw = (level == 0U) ? 0U
                                 : (uint8_t)((am ? 0xB0U : 0xA0U) | level);
     if(am)

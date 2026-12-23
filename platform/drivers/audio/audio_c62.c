@@ -12,6 +12,10 @@
 #include <hwconfig.h>
 #include <interfaces/radio.h>
 #include "csk6_codec.h"
+#ifdef CONFIG_RX_NR
+#include "core/rx_nr.h"
+#include "factory_nr_c62.h"
+#endif
 #ifdef C62_BASEBAND_DUMP
 #include "baseband_dump_c62.h"
 #ifdef C62_REMOTE
@@ -145,6 +149,11 @@ void audio_setRxRecord(bool on)
 void audio_setRxNr(uint8_t level, bool am)
 {
     csk6codec_setRxNr(level, am);
+}
+
+uint8_t audio_rxNrLevels(void)
+{
+    return c62_facNrPresent() ? RX_NR_FACTORY : RX_NR_LEVELS;
 }
 
 void audio_getRxNrStats(struct rxNrStats *s)

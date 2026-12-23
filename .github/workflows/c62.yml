@@ -173,6 +173,7 @@ jobs:
         run: |
           npm ci
           npm run dist
+          npm run dist:win7
 
       - name: Upload the app
         uses: actions/upload-artifact@v7

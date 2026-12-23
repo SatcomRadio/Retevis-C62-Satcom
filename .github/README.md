@@ -41,7 +41,8 @@ Nothing to install.
   and a new animated-style beacon splash screen.
 - FM receive and transmit, CTCSS / DCS tones, repeater shift, 12.5 / 25 kHz.
 - Airband AM receive, 118-137 MHz, tuned in FM mode.
-- Noise reduction for received FM and AM, 10 levels each.
+- Noise reduction for received FM and AM, 10 levels each, and the factory
+  firmware's own if you have a dump of it (see "Factory noise reduction").
 - Squelch 0-9 on signal, noise and glitches, set for VHF and UHF apart.
 - 5 to 10 W, from the radio's own factory calibration, adjustable from the PC.
 - Monitor (open squelch) and Reverse (listen on the repeater input).
@@ -495,6 +496,24 @@ Every push to GitHub also runs the **Build C62** workflow, which makes both
 variants and the Windows app ([`desktop/`](../desktop)) with them built in.
 They are on the run's page, under *Artifacts* (you have to be signed in). A
 `v*` or `ultra62-v*` tag also makes a draft release with the files.
+
+### Factory noise reduction
+
+The network of the factory firmware's noise reduction is the maker's and is not
+in this repository. Put a 4 MB dump of your own radio, made before the first
+flash, at `factory/factory_radio_2.bin` (git ignores `factory/`) and the build
+also makes, in `build_c62/zephyr/`:
+
+- `ultra62_nr.bin`: firmware and DSP in one file. In the Web Tools pick it as
+  **Custom Firmware (.bin)**.
+- `dsp_firmware_nr.bin`: the DSP's part alone, for `0x100000`.
+
+Then choose **Factory**, past 10, in **DNS RX** or **AM DNS RX**. The Self test
+shows its state. Such files are for that radio only: do not share them.
+
+`python3 scripts/c62/flasher_html.py [--image FILE.bin] OUT.html` puts the Web
+Tools and the firmware in one `.html` that works offline; the same applies to it
+with such an image inside. `nr_addon.py` compiles the DSP's part (`nr_dsp.c`).
 
 ### CMake options
 
