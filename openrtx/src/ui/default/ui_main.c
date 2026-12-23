@@ -16,6 +16,7 @@
 #include "ui/utils.h"
 #include "rtx/rtx.h"
 /* Their channel routing getters, in every build */
+#include "protocols/DMR/DmrTx.h"
 #include "protocols/NXDN/NxdnTx.h"
 #include "protocols/P25/P25Tx.h"
 #ifdef CONFIG_CHLIST
@@ -1821,9 +1822,9 @@ __attribute__((unused))
 static void _ui_topBadge(const char *prefix, const char *name, uint8_t kind)
 {
 #if CONFIG_SCREEN_HEIGHT > 127
-    const fontSize_t font = FONT_SIZE_6PT;
+    fontSize_t font = FONT_SIZE_6PT;
 #else
-    const fontSize_t font = FONT_SIZE_5PT;
+    fontSize_t font = FONT_SIZE_5PT;
 #endif
     int room = (int)topFreeRight - (int)topFreeLeft;
     char text[40];
@@ -1833,6 +1834,10 @@ static void _ui_topBadge(const char *prefix, const char *name, uint8_t kind)
     snprintf(text, sizeof(text), "%s%s", prefix, name);
     if ((int)_ui_pillWidth(font, text) > room)
         snprintf(text, sizeof(text), "%s", name);
+#if CONFIG_SCREEN_HEIGHT > 127
+    if ((int)_ui_pillWidth(font, text) > room)
+        font = FONT_SIZE_5PT;
+#endif
     size_t len = strlen(text);
     while (len > 2 && (int)_ui_pillWidth(font, text) > room) {
         text[--len] = '\0';
@@ -1841,6 +1846,29 @@ static void _ui_topBadge(const char *prefix, const char *name, uint8_t kind)
     }
     if ((int)_ui_pillWidth(font, text) > room)
         return;
+#if CONFIG_SCREEN_HEIGHT > 127
+    if (font == FONT_SIZE_5PT) {
+        uint16_t w = _ui_pillWidth(font, text);
+        uint16_t h = _ui_pillHeight(font);
+        point_t p = { (int16_t)(topFreeRight - w),
+                      (int16_t)((UI_TOPBAR_H - h) / 2) };
+        color_t ink = (kind == UI_BADGE_ACCENT) ? UI_COLOR_ACCENT
+                    : (kind == UI_BADGE_RX)     ? UI_COLOR_RX
+                    : (kind == UI_BADGE_TX)     ? UI_COLOR_TX
+                    : (kind == UI_BADGE_WARN)   ? UI_COLOR_WARN
+                    : (kind == UI_BADGE_BRAND)  ? UI_COLOR_BRAND
+                                                : UI_COLOR_TEXT_2;
+#ifdef CONFIG_PIX_FMT_RGB565
+        color_t fill = (kind == UI_BADGE_NEUTRAL) ? UI_COLOR_SURFACE_2
+                                                  : _ui_tint(ink, 48);
+        _ui_drawPill(p, font, text, ink, fill, false);
+#else
+        _ui_drawPill(p, font, text, ink, color_black, true);
+#endif
+        topFreeRight = (p.x > UI_GAP) ? (uint16_t)(p.x - UI_GAP) : 0;
+        return;
+    }
+#endif
     uint16_t x = _ui_drawBadgeRight((int16_t)topFreeRight, TOP_BADGE_Y, text,
                                     kind);
     topFreeRight = (x > UI_GAP) ? (uint16_t)(x - UI_GAP) : 0;
@@ -2098,6 +2126,7 @@ void _ui_drawMainTop(ui_state_t * ui_state)
      * Beside the battery, the context of the mode: its talkgroup filter or
      * held talkgroup, access code, group, or the zone of the channel
      */
+    uint16_t modeBadgeRight = topFreeRight;
 #ifdef CONFIG_TETRA
     if (last_state.channel.mode == OPMODE_TETRA) {
         char tgName[24] = "";
@@ -2157,17 +2186,26 @@ void _ui_drawMainTop(ui_state_t * ui_state)
     }
 #endif
 #ifdef CONFIG_MEMCH
-    // Memory mode: the current zone, when the mode has nothing of its own
-    // there (T, DMR, NXDN, P25 and YSF draw top info)
-    uint8_t zoneMode = last_state.channel.mode;
-    if ((last_state.ui_screen == MAIN_MEM) && (zoneMode != OPMODE_TETRA)
-        && (zoneMode != OPMODE_DMR) && (zoneMode != OPMODE_NXDN)
-        && (zoneMode != OPMODE_P25) && (zoneMode != OPMODE_YSF)) {
+    // Memory mode on a zone channel: show the current zone when the mode
+    // has not placed a conflicting badge in the top bar
+    bool hasModeTop = (topFreeRight != modeBadgeRight);
+#ifdef CONFIG_DMR_RX
+    if (last_state.channel.mode == OPMODE_DMR) {
+        hasModeTop = (dmrStatus_heldTg() != 0)
+                  || (dmr_chSlot(&last_state.channel) != 0)
+                  || (dmr_chRxCc(&last_state.channel) != 0);
+    }
+#endif
+    if ((last_state.ui_screen == MAIN_MEM) && !last_state.bank_enabled
+        && !hasModeTop
+        && ((int32_t)last_state.channel_index >= _ui_zoneBase())) {
         char zone[MEMCH_NAME_LEN + 1];
         memch_zoneName(memch_zone(), zone, sizeof(zone));
         if (zone[0] != '\0')
             _ui_topBadge("", zone, UI_BADGE_NEUTRAL);
     }
+#else
+    (void)modeBadgeRight;
 #endif
 }
 

@@ -843,10 +843,26 @@ void _ui_drawFmMain(ui_state_t *ui_state, bool memory)
         }
 #endif
     } else if (rx) {
-        badge = "RX";
-        badgeKind = UI_BADGE_RX;
-        smallColor = UI_COLOR_RX;
-        _ui_mdSlevelStr(text, sizeof(text), rssiToSlevel(last_state.rssi));
+#ifdef CONFIG_SCAN
+        if (ui_state->scan_on) {
+            char sbuf[10];
+            _ui_mdSlevelStr(sbuf, sizeof(sbuf), rssiToSlevel(last_state.rssi));
+            badge = "SCAN";
+            badgeKind = UI_BADGE_RX;
+            smallColor = UI_COLOR_RX;
+            if (memory)
+                snprintf(text, sizeof(text), "Ch %u  %s",
+                         last_state.channel_number, sbuf);
+            else
+                snprintf(text, sizeof(text), "RX  %s", sbuf);
+        } else
+#endif
+        {
+            badge = "RX";
+            badgeKind = UI_BADGE_RX;
+            smallColor = UI_COLOR_RX;
+            _ui_mdSlevelStr(text, sizeof(text), rssiToSlevel(last_state.rssi));
+        }
     } else if (_ui_mdScanText(ui_state, memory, text, sizeof(text))) {
         badge = "SCAN";
         badgeKind = UI_BADGE_WARN;

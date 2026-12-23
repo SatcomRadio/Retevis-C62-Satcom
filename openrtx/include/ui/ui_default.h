@@ -579,6 +579,7 @@ typedef struct ui_state_t
     // Menu > Channels: 0 while the modes are listed, else the mode listed
     // plus 1 (its channels)
     uint8_t channel_mode;
+    uint16_t channel_selected;
     // Call history: the saved call shown, the mode listed, and the screen
     // to go back to
     uint32_t history_seq;
@@ -869,6 +870,8 @@ extern const uint8_t settings_dstar_num;
 #endif
 #ifdef CONFIG_MEMCH
 extern channel_t ui_chedit_ch;
+/** Memory mode index of the current zone's first channel */
+int32_t _ui_zoneBase(void);
 /** A saved channel's name on the screen: "Z2-15", zone then slot */
 void _ui_slotLabel(char *buf, size_t len, uint16_t slot);
 uint8_t _ui_cheditFormCount(void);
