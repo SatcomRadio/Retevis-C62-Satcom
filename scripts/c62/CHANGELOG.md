@@ -16,8 +16,8 @@ All notable releases of **Ultra 62** firmware and Web Tools for the Retevis C62.
 - **Channel-list format changed?** Yes, `OCHL` version 3 (a transmit power per
   channel). Older lists are still read, at 5 W; older firmware does not read
   the new ones.
-- **Tested on the radio?** Not yet: unit tests, builds and a simulated PC link
-  only. Before transmitting into an antenna, check the power on a 50 ohm dummy
+- **Tested on the radio?** TETRA only. The rest: unit tests, builds and a
+  simulated PC link. Before transmitting into an antenna, check the power on a 50 ohm dummy
   load.
 
 The changes follow the GPL-3.0-or-later firmware "Ultra62 Adaptive 291 AM-DNS"
@@ -44,6 +44,13 @@ from the binary; the web tools' part comes from the CPS.
   transmission in the airband. The radio is made for 137-174 and 400-480 MHz:
   past them the power and the harmonics are not known. APRS keeps to its own
   amateur bands.
+- **TETRA no longer drags without a signal:** the demodulators take about 40 %
+  less time, with the same output. Until it locks, the radio runs the trunked
+  and the direct mode receivers together, which left little for the screen and
+  the keys.
+- **TETRA stays on a VFO or direct mode frequency:** only a search asked for
+  (long `0`) leaves it. Memory channels still look for another cell. Also a
+  steadier frequency correction, and calls whose setup was missed.
 
 ### PC Tools
 - **Live Monitor:** power and squelch calibration, live RSSI, noise and glitch

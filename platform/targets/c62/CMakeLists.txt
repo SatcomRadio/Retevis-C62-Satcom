@@ -240,6 +240,14 @@ if(C62_TETRA)
     ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraStatus.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraConfig.c
     ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_TETRA.cpp)
+
+  # The demodulators for speed: without a lock, trunked and direct mode run
+  # together, all of the samples through both
+  set_source_files_properties(
+    ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraBurst.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraDemod.c
+    TARGET_DIRECTORY app
+    PROPERTIES COMPILE_OPTIONS "-O3;-fno-math-errno")
   target_compile_definitions(app PRIVATE CONFIG_TETRA)
   if(C62_TETRA_IF_DC_FILTER)
     target_compile_definitions(app PRIVATE C62_TETRA_IF_DC_FILTER)
@@ -307,7 +315,10 @@ endif()
 target_sources(app PRIVATE
   ${OPENRTX_ROOT}/openrtx/src/core/rx_nr.c
   ${OPENRTX_ROOT}/openrtx/src/core/rx_nr_model.c)
+# TARGET_DIRECTORY: app belongs to another folder, and without it the options
+# are ignored
 set_source_files_properties(${OPENRTX_ROOT}/openrtx/src/core/rx_nr.c
+  TARGET_DIRECTORY app
   PROPERTIES COMPILE_OPTIONS "-O2;-ffp-contract=fast;-fno-math-errno")
 
 # Channel zones saved on the radio, after the channel list's channels

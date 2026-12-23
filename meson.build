@@ -1623,6 +1623,16 @@ if fs.exists(libtetra_dir / 'include' / 'tetra' / 'tetra.h')
                                 c_args : ['-w'],
                                 dependencies : libm)
 
+    # The call shown and played: libtetra's events only
+    tetra_status_test = executable('tetra_status_test',
+                                   sources : ['openrtx/src/protocols/TETRA/TetraStatus.c',
+                                              'openrtx/src/protocols/TETRA/TetraFocus.c',
+                                              'openrtx/src/protocols/TETRA/TetraCalls.c',
+                                              'tests/unit/tetra_status.cpp'],
+                                   kwargs  : unit_test_opts + {
+                                       'include_directories' : linux_inc + [libtetra_inc]})
+    test('TETRA Status Test', tetra_status_test)
+
     # Clean: about 97 blocks/s and no bad frames. At 9 dB Es/N0, about
     # -91 dBm on a C62: about 90 blocks/s, no bad frames.
     test('TETRA Receive Chain Test', c62_tetra_host,

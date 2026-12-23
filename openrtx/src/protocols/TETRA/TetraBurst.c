@@ -71,11 +71,32 @@
 
 static int8_t cosTable[256];
 
-static float wrapf(float phi)
+/** lrintf(), which GCC does not inline for the C62's FPU */
+static inline int32_t roundToInt(float x)
 {
-    if (!isfinite(phi))
-        return 0.0f;
-    return remainderf(phi, 2.0f * PI_F);
+#if defined(__ARM_FP) && (__ARM_FP & 4)
+    float r;
+    __asm__("vcvtr.s32.f32 %0, %1" : "=t"(r) : "t"(x));
+    int32_t n;
+    memcpy(&n, &r, sizeof(n));
+    return n;
+#else
+    return (int32_t)lrintf(x);
+#endif
+}
+
+/**
+ * A phase within -pi to pi. Called many times a symbol: remainderf() was a
+ * third of the receiver's time on the C62, which has little to spare while
+ * both receivers run. It is left for what is far out of range.
+ */
+static inline float wrapf(float phi)
+{
+    float turns = phi * (1.0f / (2.0f * PI_F));
+    if (!(fabsf(turns) < 1000.0f))
+        return isfinite(phi) ? remainderf(phi, 2.0f * PI_F) : 0.0f;
+    int32_t n = (int32_t)(turns + ((turns < 0.0f) ? -0.5f : 0.5f));
+    return phi - (float)n * (2.0f * PI_F);
 }
 
 /**
@@ -284,8 +305,8 @@ static size_t demodulate(struct tetraBurst *b, int8_t *soft)
         s2 = s2 > 127 ? 127 : (s2 < -127 ? -127 : s2);
         if (j < skip)
             continue;
-        soft[out++] = (int8_t)lrintf(s1);
-        soft[out++] = (int8_t)lrintf(s2);
+        soft[out++] = (int8_t)roundToInt(s1);
+        soft[out++] = (int8_t)roundToInt(s2);
     }
     b->outPos = start + BLOCK * SPS;
 
@@ -350,7 +371,7 @@ static size_t detect(struct tetraBurst *b, int8_t *soft)
     float z = 0;
     for (int i = 0; i < EQ_TAPS; i++)
         z += b->eq[i] * b->hist[(now + (i - EQ_HALF) * SPS) & HIST_MASK];
-    uint8_t a = (uint8_t)(int32_t)lrintf(z * ANGLE_SCALE);
+    uint8_t a = (uint8_t)(int32_t)roundToInt(z * ANGLE_SCALE);
     uint8_t old = b->angle[b->anglePos];
     if (!b->full && b->written > (LEN + EQ_TAPS) * SPS)
         b->full = true;
@@ -425,7 +446,7 @@ size_t tetraBurst_process(struct tetraBurst *b, const int16_t *in, size_t n,
             for (int i = 0; i < SPS; i++)
                 d += b->sum[i];
             d = d > 32767 ? 32767 : (d < -32767 ? -32767 : d);
-            b->hist[b->written & HIST_MASK] = (int16_t)lrintf(d);
+            b->hist[b->written & HIST_MASK] = (int16_t)roundToInt(d);
             b->written++;
             out += detect(b, soft + out);
         }
