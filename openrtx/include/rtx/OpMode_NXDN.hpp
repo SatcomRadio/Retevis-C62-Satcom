@@ -48,7 +48,7 @@ private:
     void retune();
     void measure();
     void follow();
-    void startSampling();
+    bool startSampling();
     void stopSampling();
 
     bool startRx;

@@ -40,7 +40,7 @@ public:
 private:
     void reset();
     void pollControls(long long now);
-    void startSampling();
+    bool startSampling();
     void stopSampling();
 
     bool enabled;

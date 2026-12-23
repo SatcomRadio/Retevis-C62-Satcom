@@ -64,6 +64,12 @@ static bool rxChanOpen;
 static long long rfSqlCloseTick;
 static bool txRefused;
 static bool prevKeyed;
+#ifdef CONFIG_REPLAY
+static bool tagged;
+#endif
+static freq_t lastRxFreq;
+static uint8_t lastRxToneEn;
+static uint16_t lastRxTone;
 
 OpMode_FM::OpMode_FM() : rfSqlOpen(false), sqlOpen(false), enterRx(true)
 {
@@ -82,6 +88,12 @@ void OpMode_FM::enable()
     rfSqlCloseTick = 0;
     txRefused      = false;
     prevKeyed      = false;
+    #ifdef CONFIG_REPLAY
+    tagged = false;
+    #endif
+    lastRxFreq   = 0;
+    lastRxToneEn = 0;
+    lastRxTone   = 0;
     #ifdef CONFIG_SPECTRUM
     rxChanOpen = false;
     #endif
@@ -220,6 +232,12 @@ void OpMode_FM::disable()
     rfSqlCloseTick = 0;
     txRefused      = false;
     prevKeyed      = false;
+    #ifdef CONFIG_REPLAY
+    tagged = false;
+    #endif
+    lastRxFreq   = 0;
+    lastRxToneEn = 0;
+    lastRxTone   = 0;
     #ifdef CONFIG_VOX
     if(voxMonitoring)
         audio_setMicMonitor(false);
@@ -303,7 +321,24 @@ static void playTalkPermit(uint8_t style)
 
 void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
 {
-    (void) newCfg;
+    if(newCfg)
+    {
+        bool rxChanged = (status->rxFrequency != lastRxFreq)
+                      || (status->rxToneEn != lastRxToneEn)
+                      || (status->rxTone != lastRxTone);
+        if(rxChanged)
+        {
+            rfSqlOpen      = false;
+            rfSqlCloseTick = 0;
+            sqlOpen        = false;
+        }
+        #ifdef CONFIG_REPLAY
+        tagged = false;
+        #endif
+        lastRxFreq   = status->rxFrequency;
+        lastRxToneEn = status->rxToneEn;
+        lastRxTone   = status->rxTone;
+    }
 
     #if defined(CONFIG_FAST_COPY) || defined(CONFIG_SPECTRUM)
     // Fast copy or the spectrum view has the radio: no reception, no
@@ -371,12 +406,14 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         rssi_t rssi     = rtx_getRssi();
         bool scanRaised = false;
 
+        #ifdef CONFIG_SCAN
         if(ui_scanActive() && (status->rxToneEn == 0)
            && (effSql <= SPECTRUM_SQL_FLOOR_DBM))
         {
             effSql     = SPECTRUM_SQL_FLOOR_DBM + 2;
             scanRaised = true;
         }
+        #endif
 
         if((status->sqlLevel == 0) && !scanRaised)
         {
@@ -493,7 +530,6 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     // Instant replay keeps what is heard of the channel
     audio_setRxRecord(sqlOpen && (status->opStatus == RX));
     /* What it is, for the call history: the channel or the frequency */
-    static bool tagged;
     if(sqlOpen && (status->opStatus == RX) && !tagged)
     {
         struct replayTag tag;
@@ -566,6 +602,7 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         // Re-check PTT after blocking talk-permit tone
         if(ptt && !platform_getPttStatus())
         {
+            status->opStatus = OFF;
             enterRx = true;
             prevKeyed = false;
             return;
