@@ -491,8 +491,10 @@ The files land in `Retevis-C62-Ultra62/build_c62/zephyr/`:
 | `dsp_firmware.bin` | `0x100000` |
 | `channels.bin` (when `-DC62_CHANNELS=` is set) | `0x2c0000` |
 
-Every push to GitHub also runs the **Build C62** workflow, which makes
-`super62.bin` and `dsp_firmware.bin` with the default (patent-free) options.
+Every push to GitHub also runs the **Build C62** workflow, which makes both
+variants and the Windows app ([`desktop/`](../desktop)) with them built in.
+They are on the run's page, under *Artifacts* (you have to be signed in). A
+`v*` or `ultra62-v*` tag also makes a draft release with the files.
 
 ### CMake options
 

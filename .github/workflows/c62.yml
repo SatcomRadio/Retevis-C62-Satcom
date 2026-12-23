@@ -2,128 +2,212 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Super62, the Retevis C62 firmware: built with the Docker image of
-# scripts/c62 (ListenAI Zephyr fork, fetched by west), as
-# scripts/c62/README.md describes. The artifact holds both images cskburn
-# flashes: super62.bin (the build's zephyr.bin) and the DSP image.
+# Ultra 62, the Retevis C62 firmware, and its Windows app.
+#
+# firmware  both variants, with the Docker image of scripts/c62 (ListenAI
+#           Zephyr fork, fetched by west), as scripts/c62/README.md describes
+# app       desktop/: the web tools with this firmware built in
+# release   on a tag only: a draft release with all of it, to check and
+#           publish by hand
+#
+# Downloads: the run's page, under Artifacts.
 
 name: "Build C62"
 
 on:
-  # Documentation alone does not change the firmware
+  workflow_dispatch:
+  # Documentation alone does not change what is built
   push:
+    branches: ['**']
+    tags: ['v*', 'ultra62-v*']
     paths-ignore:
       - '**.md'
   pull_request:
     paths-ignore:
       - '**.md'
 
-# A newer push to the same branch replaces the build (and the pre-release)
+# A newer push to the same branch replaces the build
 concurrency:
   group: c62-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
-  build-c62:
+  firmware:
+    name: Firmware (${{ matrix.variant }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    permissions:
-      contents: write # The c62-latest pre-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: full
+            options: >-
+              -DC62_DMR_VOICE=ON -DC62_DMR_TX=ON
+              -DC62_NXDN_TX=ON
+              -DC62_P25_VOICE=ON -DC62_P25_TX=ON
+              -DC62_YSF_VOICE=ON -DC62_YSF_TX=ON
+              -DC62_DSTAR_VOICE=ON -DC62_DSTAR_TX=ON
+          # The defaults: no AMBE or IMBE vocoder
+          - variant: novoice
+            options: ''
     steps:
-      # west wants a workspace folder that holds the OpenRTX checkout. Full
-      # history and OpenRTX's release tags: the firmware's version string
-      # comes from git describe (v0.4.5-111-g34e1da8e5, not 34e1da8), as in
-      # a local build
+      # west wants a workspace folder that holds the checkout. Full history
+      # and the release tags: the firmware's version string comes from git
+      # describe
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
-          path: OpenRTX
+          path: Retevis-C62-Ultra62
           submodules: recursive
           fetch-depth: 0
 
-      - name: Fetch the OpenRTX release tags
+      - name: Fetch the Ultra 62 release tags
         run: |
-          git -C OpenRTX fetch --tags https://github.com/OpenRTX/OpenRTX.git ||
-              echo "::warning::No OpenRTX tags: the version is the commit hash"
+          git -C Retevis-C62-Ultra62 fetch --no-recurse-submodules \
+              https://github.com/ralfstingervip/Retevis-C62-Ultra62.git \
+              'refs/tags/ultra62-v*:refs/tags/ultra62-v*' ||
+              echo "::warning::No Ultra 62 tags: the version can be a commit hash"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build the C62 build environment
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         env:
           DOCKER_BUILD_RECORD_UPLOAD: false
         with:
-          context: OpenRTX/scripts/c62
+          context: Retevis-C62-Ultra62/scripts/c62
           tags: openrtx-c62:ci
           load: true
           cache-from: type=gha,scope=c62
           cache-to: type=gha,scope=c62,mode=max
 
       # The Zephyr fork and modules west fetches next to the checkout (over a
-      # gigabyte), and the compiler cache: fetched again only when the pins
-      # in west.yml change
+      # gigabyte): fetched again only when the pins in west.yml change
       - name: Cache the west workspace
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .west
             zephyr-listenai
             csk
             modules
-            .ccache
-          key: c62-west-${{ hashFiles('OpenRTX/west.yml') }}
-          restore-keys: c62-west-
+          key: ultra62-west-${{ hashFiles('Retevis-C62-Ultra62/west.yml') }}
+          restore-keys: ultra62-west-
 
+      - name: Cache the compiler's output
+        uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ultra62-ccache-${{ matrix.variant }}-${{ github.sha }}
+          restore-keys: ultra62-ccache-${{ matrix.variant }}-
+
+      # The container works as root: hand the files back, for the caches
       - name: Compile
-        run: docker run --rm -v "$PWD":/work openrtx-c62:ci
+        env:
+          OPTIONS: ${{ matrix.options }}
+        run: |
+          # shellcheck disable=SC2086 # One argument an option
+          docker run --rm -v "$PWD":/work openrtx-c62:ci c62-build $OPTIONS
+          sudo chown -R "$(id -u):$(id -g)" .
 
       - name: Collect the images
+        env:
+          VARIANT: ${{ matrix.variant }}
         run: |
-          mkdir c62
-          cp OpenRTX/build_c62/zephyr/zephyr.bin c62/super62.bin
-          cp OpenRTX/build_c62/zephyr/dsp_firmware.bin c62/
-          cd c62
-          sha256sum super62.bin dsp_firmware.bin > SHA256SUMS
-          cat > FLASHING.txt <<'EOF'
-          Super62, OpenRTX for the Retevis C62, branch ${{ github.ref_name }}, commit ${{ github.sha }}
+          mkdir out
+          cp Retevis-C62-Ultra62/build_c62/zephyr/zephyr.bin "out/ultra62-$VARIANT.bin"
+          cp Retevis-C62-Ultra62/build_c62/zephyr/dsp_firmware.bin out/
+          git -C Retevis-C62-Ultra62 describe --tags --always > out/VERSION
+          (cd out && sha256sum ./*.bin > SHA256SUMS)
+          cat out/VERSION out/SHA256SUMS
 
-          Flash with cskburn (https://github.com/LISTENAI/cskburn/releases)
-          over the Kenwood programming cable. Burn mode: radio off, hold the
-          lower side key, power on, release the key; the screen stays dark.
-          Do not press PTT while flashing. Back up the radio's own flash
-          first (it is per unit), see scripts/c62/README.md:
-
-            cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v --read 0x0:0x400000:backup.bin
-
-          Then, in burn mode again:
-
-            cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v --verify-all \
-                0x100000 dsp_firmware.bin \
-                0x000000 super62.bin
-
-          Power the radio off and on normally afterwards.
-          EOF
-
-      - name: Upload the C62 firmware
-        uses: actions/upload-artifact@v4
+      - name: Upload the firmware
+        uses: actions/upload-artifact@v7
         with:
-          name: super62
-          path: c62/
+          name: ultra62-${{ matrix.variant }}
+          path: out/
           if-no-files-found: error
 
-      # A download for everyone, without a GitHub account and without
-      # expiry: the c62-latest pre-release, replaced at each push to the
-      # c62/tetra branch, at fixed URLs such as
-      # https://github.com/<owner>/OpenRTX/releases/download/c62-latest/super62.bin
-      - name: Publish the c62-latest pre-release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/c62/tetra'
+  app:
+    name: Windows app
+    needs: firmware
+    # electron-builder makes the .exe on Linux as well
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Check the web tools
+        run: node docs/zones_selftest.mjs
+
+      - name: Download the firmware
+        uses: actions/download-artifact@v8
+        with:
+          pattern: ultra62-*
+          path: firmware
+
+      # In this checkout only: docs/firmware in the repository is what the
+      # website offers, and changes when a release is made
+      - name: Put the firmware in
+        run: |
+          python3 scripts/c62/stage_firmware.py \
+              --full firmware/ultra62-full/ultra62-full.bin \
+              --novoice firmware/ultra62-novoice/ultra62-novoice.bin \
+              --dsp firmware/ultra62-full/dsp_firmware.bin \
+              --version "$(cat firmware/ultra62-full/VERSION)"
+
+      - name: Build the app
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run dist
+
+      - name: Upload the app
+        uses: actions/upload-artifact@v7
+        with:
+          name: ultra62-tools-windows
+          path: desktop/dist/*.exe
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [firmware, app]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download everything
+        uses: actions/download-artifact@v8
+        with:
+          path: in
+
+      - name: Make the draft
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
         run: |
-          gh release delete c62-latest --repo "$REPO" --cleanup-tag --yes || true
-          gh release create c62-latest c62/* --repo "$REPO" \
-              --target "$GITHUB_SHA" --prerelease \
-              --title "Super62 latest build ($(git -C OpenRTX describe --tags --always))" \
-              --notes-file c62/FLASHING.txt
+          mkdir out
+          cp in/ultra62-full/*.bin in/ultra62-novoice/ultra62-novoice.bin out/
+          cp in/ultra62-tools-windows/*.exe out/
+          (cd out && sha256sum ./* > SHA256SUMS)
+          cat > notes.md <<'EOF'
+          Flash with the Windows app, which has this firmware built in, or
+          with the web tools and a .bin file. See scripts/c62/FLASHING.md.
+          Back up the radio's flash first: its calibration is its own.
+          EOF
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" \
+              --draft --verify-tag --title "Ultra 62 $TAG" --notes-file notes.md
