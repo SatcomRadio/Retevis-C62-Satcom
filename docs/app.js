@@ -87,6 +87,7 @@ const DEFAULT_MANIFEST = {
 // Application State
 // ---------------------------------------------------------------------------
 const CHLIST_STORAGE_KEY = 'ultra62.chlist.v1';
+const SUPER62_WARNING = '<div class="inline-warn"><strong>This is a Super62 list.</strong> Channels can show the wrong mode or talkgroup. Check every channel before you flash it.</div>';
 const BACKUP_DONE_KEY = 'ultra62.backupDone';
 
 const RADIO_USB_FILTERS = Object.freeze([
@@ -874,6 +875,12 @@ function setFlashTabChannelsBinary(name, bytes, sourceNote = '') {
     els.channelsFileMeta.className = 'file-meta warn';
   }
   els.btnClearChannels.classList.remove('hidden');
+  try {
+    if (parseChannelListBin(bytes).super62) {
+      els.channelsFileMeta.textContent = `${name} \u2014 Warning: this is a Super62 list. Channels can show the wrong mode or talkgroup.`;
+      els.channelsFileMeta.className = 'file-meta warn';
+    }
+  } catch { /* not readable: the note above stands */ }
   updateFlashPlanSummary();
 }
 
@@ -3078,7 +3085,7 @@ async function handleChannelImport(e) {
     renderAllChannelEditor();
     showChResultWithUndo(
       'success',
-      `<div class="result-title">Imported ${escapeHtml(sourceLabel)}</div><div>Loaded <strong>${chState.model.channels.length}</strong> channels into the editor.</div>`
+      `<div class="result-title">Imported ${escapeHtml(sourceLabel)}</div><div>Loaded <strong>${chState.model.channels.length}</strong> channels into the editor.</div>${parsed.super62 ? SUPER62_WARNING : ''}`
     );
   } catch (err) {
     showResult(
@@ -3170,6 +3177,7 @@ async function runChannelListRead() {
       `
         <div class="result-title">Loaded Channel List from Radio!</div>
         <div>Imported <strong>${chState.model.channels.length} channels</strong> from <code>0x2C0000</code>. Remember to re-enter Burn Mode before flashing your edits back.</div>
+        ${parsed.super62 ? SUPER62_WARNING : ''}
       `
     );
   } catch (err) {

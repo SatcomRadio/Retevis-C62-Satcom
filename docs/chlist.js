@@ -1027,6 +1027,9 @@ export function parseChannelListBin(input) {
   const p25Rids = [];
   const p25Sites = [];
 
+  // Certain signs of a Super62 list: mode 6 (P25 there, never a channel here), or its TGFM
+  // block after DMRC (always there ahead of its KEYS and ZONE blocks).
+  let super62 = channels.some((ch) => ch.mode === 6);
   let ext = size + ((4 - (size % 4)) % 4);
   if (ext + DMR_HEADER_SIZE <= data.length && decodeAscii(data, ext, ext + 4) === "DMRC") {
     const dVer = view.getUint16(ext + 4, true);
@@ -1079,6 +1082,7 @@ export function parseChannelListBin(input) {
       }
     }
     ext += dSize + ((4 - (dSize % 4)) % 4);
+    super62 ||= decodeAscii(data, ext, ext + 4) === "TGFM";
   }
 
   if (ext + P25_HEADER_SIZE <= data.length && decodeAscii(data, ext, ext + 4) === "P25X") {
@@ -1177,6 +1181,7 @@ export function parseChannelListBin(input) {
     tetraIds,
     tetraLas,
     tetraRanges,
+    super62,
   };
 }
 

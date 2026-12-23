@@ -214,6 +214,10 @@
 
         <div id="backup-result" class="result-banner hidden" aria-live="polite"></div>
 
+        <div class="inline-warn" role="note">
+          <strong>Switching to Super62?</strong> Super62 0.8.0 or newer can overwrite your Ultra 62 zones. Make a full 4&nbsp;MB backup first, and reset the radio's settings after switching.
+        </div>
+
         <!-- Collapsible Restore Stock Backup or Settings -->
         <details class="sub-details" id="restore-details">
           <summary>Need to restore a 4&nbsp;MB stock backup or 64&nbsp;KB settings backup?</summary>
@@ -431,6 +435,10 @@
         The <strong>channel list</strong> (below, <code>0x2C0000</code>) holds any mode, including trunking, contacts and talkgroups, and is written from a PC (the radio only keeps small tweaks like power or tones).
         <strong><a href="#zones">Zones</a></strong> are the radio's 20 &times; 100 memory channels, which you can also edit on the keypad, and <strong>P2</strong> scans them.
         Each is flashed on its own. <a href="#zones">Jump to Zones &darr;</a>
+      </div>
+
+      <div class="inline-warn" role="note">
+        <strong>Super62 channel lists do not work here.</strong> This includes lists from the jkzhou.ca editor. Ultra 62 lists do not work in Super62 either. The files can load without an error, but channels can show the wrong mode or talkgroup.
       </div>
 
       <section class="step-card">
@@ -886,6 +894,20 @@
             <h3>Browser Live Monitor &amp; Audio</h3>
             <p>Mirror your radio's 160&times;128 screen, listen to live speaker audio, decode APRS packets, and press keypad buttons straight from Chrome or Edge.</p>
           </article>
+        </div>
+      </div>
+
+      <div class="info-block">
+        <h2 class="section-heading">In Testing, Not in the Download Yet</h2>
+        <div class="inline-warn">
+          <strong>The firmware on this page does not have these changes.</strong> They pass our tests on a computer, but nobody has tried them on a radio yet.
+          <ul>
+            <li><strong>AM airband:</strong> listen from 108 to 137&nbsp;MHz. Receive only.</li>
+            <li><strong>Zones shortcut:</strong> set the P1 or P2 key to open Zones.</li>
+            <li><strong>Digital voice transmit:</strong> better M17, NXDN and DMR voice handling.</li>
+            <li><strong>TETRA fixes:</strong> direct mode speech, the right talkgroup names, and staying on the frequency you tuned.</li>
+          </ul>
+          <a href="https://github.com/ralfstingervip/Retevis-C62-Ultra62/tree/super62-fixes" target="_blank" rel="noopener noreferrer">See the test branch on GitHub</a>
         </div>
       </div>
 

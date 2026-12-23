@@ -2,7 +2,7 @@
 // The Programmer's fixture is checked when found (argument or the default path below).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { OPMODE, crc32 } from './chlist.js';
+import { OPMODE, crc32, compileChannelList, parseChannelListBin } from './chlist.js';
 import {
   ZONE_REGION_SIZE, makeEmptyRegion, makeZoneChannel, parseZoneRegion, buildZoneRegion,
 } from './zones.js';
@@ -120,5 +120,18 @@ if (fs.existsSync(fixture)) {
 } else {
   console.log('fixture not found, skipped:', fixture);
 }
+
+// 7. Super62 lists are flagged, ours (with contacts and P25X) are not
+const ours = compileChannelList({
+  channels: Object.values(OPMODE).map((mode) => ({ name: `M${mode}`, mode, rxHz: 145000000, txHz: 145000000 })),
+  dmrContacts: [{ id: 505, name: 'TG' }],
+  p25Tgs: [{ tgid: 1, alias: 'A', allow: true }],
+});
+const oursBin = ours.bytes ?? ours;
+assert.equal(parseChannelListBin(oursBin).super62, false);
+const theirs = new Uint8Array(oursBin);
+theirs[32 + 12] = 6; // first channel's mode
+new DataView(theirs.buffer).setUint32(12, crc32(theirs, 32, new DataView(theirs.buffer).getUint32(8, true) - 32), true);
+assert.equal(parseChannelListBin(theirs).super62, true);
 
 console.log('zones.js self-check OK');
