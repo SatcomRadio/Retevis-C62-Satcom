@@ -20,11 +20,16 @@
 
 static uint8_t zones[0x30000];
 static uint8_t legacy[0x4000];
+static bool failFlashWrite;
+static uint8_t mockNvmRecord[256];
+static size_t mockNvmLen;
+static bool mockNvmValid;
+static long long mockTick;
 
 extern "C" {
 int memch_flashRead(uint32_t off, void *buf, size_t len)
 {
-    if (off + len > sizeof(zones))
+    if (off > sizeof(zones) || len > sizeof(zones) - off)
         return -1;
     memcpy(buf, zones + off, len);
     return 0;
@@ -32,13 +37,17 @@ int memch_flashRead(uint32_t off, void *buf, size_t len)
 
 int memch_flashErase(uint32_t off)
 {
+    if (failFlashWrite)
+        return -1;
     memset(zones + (off & ~0xFFFu), 0xFF, 0x1000);
     return 0;
 }
 
 int memch_flashWrite(uint32_t off, const void *buf, size_t len)
 {
-    if (off + len > sizeof(zones))
+    if (failFlashWrite)
+        return -1;
+    if (off > sizeof(zones) || len > sizeof(zones) - off)
         return -1;
     /* NOR flash: bits only go from 1 to 0 */
     const uint8_t *p = static_cast<const uint8_t *>(buf);
@@ -49,12 +58,51 @@ int memch_flashWrite(uint32_t off, const void *buf, size_t len)
 
 int memch_legacyRead(uint32_t off, void *buf, size_t len)
 {
-    if (off + len > sizeof(legacy))
+    if (off > sizeof(legacy) || len > sizeof(legacy) - off)
         return -1;
     memcpy(buf, legacy + off, len);
     return 0;
 }
+
+int nvm_read(const uint32_t idx, const uint32_t part, uint32_t offset,
+             void *data, size_t len)
+{
+    (void)idx;
+    (void)part;
+    (void)offset;
+    if (!mockNvmValid || len > mockNvmLen)
+        return -1;
+    memcpy(data, mockNvmRecord, len);
+    return 0;
 }
+
+int nvm_write(const uint32_t idx, const uint32_t part, uint32_t offset,
+              const void *data, size_t len)
+{
+    (void)idx;
+    (void)part;
+    (void)offset;
+    if (len > sizeof(mockNvmRecord))
+        return -1;
+    memcpy(mockNvmRecord, data, len);
+    mockNvmLen = len;
+    mockNvmValid = true;
+    return 0;
+}
+
+long long getTick()
+{
+    return mockTick;
+}
+}
+
+#ifndef CONFIG_CHEDITS
+#define CONFIG_CHEDITS
+#endif
+#ifndef CONFIG_MEMCH
+#define CONFIG_MEMCH
+#endif
+#include "../../openrtx/src/core/chedits.c"
 
 static uint32_t rd32(const uint8_t *p)
 {
@@ -72,6 +120,11 @@ static void blank()
 {
     memset(zones, 0xFF, sizeof(zones));
     memset(legacy, 0xFF, sizeof(legacy));
+    failFlashWrite = false;
+    memset(mockNvmRecord, 0, sizeof(mockNvmRecord));
+    mockNvmLen = 0;
+    mockNvmValid = false;
+    mockTick = 0;
 }
 
 static channel_t fm(uint32_t hz, const char *name)
@@ -309,4 +362,212 @@ TEST_CASE("Out-of-range power and digital fields are clamped on read", "[memch]"
     channel_t ch;
     REQUIRE(memch_read(0, &ch));
     REQUIRE(ch.power == 5000);
+}
+
+TEST_CASE("memch_setZone persists and rolls back on flash failure", "[memch]")
+{
+    blank();
+    memch_init();
+    channel_t a = fm(145500000, "Z0");
+    channel_t b = fm(439000000, "Z2A");
+    channel_t c = fm(439125000, "Z2B");
+    REQUIRE(memch_save(0, &a) == 0);
+    REQUIRE(memch_save(200, &b) == 0);
+    REQUIRE(memch_save(205, &c) == 0);
+
+    REQUIRE(memch_setZone(2) == 0);
+    REQUIRE(memch_zone() == 2);
+    REQUIRE(memch_count() == 2);
+
+    /* Failed flash write must leave active zone and count intact */
+    failFlashWrite = true;
+    REQUIRE(memch_setZone(0) < 0);
+    REQUIRE(memch_zone() == 2);
+    REQUIRE(memch_count() == 2);
+    REQUIRE(memch_renameZone(2, "FailName") < 0);
+    failFlashWrite = false;
+
+    /* Out-of-range zone rejected */
+    REQUIRE(memch_setZone(MEMCH_ZONES) < 0);
+    REQUIRE(memch_zone() == 2);
+
+    /* Persists across reboot */
+    memch_init();
+    REQUIRE(memch_zone() == 2);
+    REQUIRE(memch_count() == 2);
+}
+
+TEST_CASE("Sparse slot memch_nth shifting and cross-zone isolation", "[memch]")
+{
+    blank();
+    memch_init();
+    channel_t hi = fm(439500000, "Slot50");
+    channel_t lo = fm(145175000, "Slot10");
+    channel_t other = fm(438000000, "Zone5");
+
+    REQUIRE(memch_save(50, &hi) == 0);
+    REQUIRE(memch_count() == 1);
+    REQUIRE(memch_nth(0) == 50);
+    REQUIRE(memch_indexOf(50) == 0);
+
+    /* Inserting an earlier slot shifts slot 50 from index 0 to index 1 */
+    REQUIRE(memch_save(10, &lo) == 0);
+    REQUIRE(memch_count() == 2);
+    REQUIRE(memch_nth(0) == 10);
+    REQUIRE(memch_nth(1) == 50);
+    REQUIRE(memch_indexOf(10) == 0);
+    REQUIRE(memch_indexOf(50) == 1);
+
+    /* Modifying Zone 5 does not perturb Zone 0 counts or indices */
+    REQUIRE(memch_save(500, &other) == 0);
+    REQUIRE(memch_zone() == 0);
+    REQUIRE(memch_count() == 2);
+    REQUIRE(memch_zoneCount(5) == 1);
+    REQUIRE(memch_indexOf(500) == -1);
+    REQUIRE(memch_delete(500) == 0);
+    REQUIRE(memch_zoneCount(5) == 0);
+    REQUIRE(memch_count() == 2);
+    REQUIRE(memch_nth(1) == 50);
+}
+
+TEST_CASE("RX-only and out-of-band channels round-trip cleanly", "[memch]")
+{
+    blank();
+    memch_init();
+
+    channel_t tetra;
+    memset(&tetra, 0, sizeof(tetra));
+    tetra.mode = OPMODE_TETRA;
+    tetra.bandwidth = BW_25;
+    tetra.rx_only = 1;
+    tetra.rx_frequency = 390125000;
+    tetra.tx_frequency = 390125000;
+    tetra.power = 1000;
+    strncpy(tetra.name, "TETRA390", sizeof(tetra.name) - 1);
+
+    channel_t air;
+    memset(&air, 0, sizeof(air));
+    air.mode = OPMODE_FM;
+    air.bandwidth = BW_12_5;
+    air.rx_only = 1;
+    air.rx_frequency = 121500000;
+    air.tx_frequency = 0;
+    air.power = 0;
+    strncpy(air.name, "Guard", sizeof(air.name) - 1);
+
+    REQUIRE(memch_save(3, &tetra) == 0);
+    REQUIRE(memch_save(4, &air) == 0);
+
+    memch_init();
+    channel_t out;
+    REQUIRE(memch_read(3, &out));
+    REQUIRE(out.mode == OPMODE_TETRA);
+    REQUIRE(out.rx_only == 1);
+    REQUIRE(out.rx_frequency == 390125000);
+
+    REQUIRE(memch_read(4, &out));
+    REQUIRE(out.mode == OPMODE_FM);
+    REQUIRE(out.rx_only == 1);
+    REQUIRE(out.rx_frequency == 121500000);
+    REQUIRE(out.tx_frequency == 0);
+}
+
+TEST_CASE("NULL pointer guards on public memch API", "[memch]")
+{
+    blank();
+    memch_init();
+    channel_t a = fm(145500000, "Safe");
+    REQUIRE(memch_save(0, &a) == 0);
+
+    REQUIRE(!memch_read(0, nullptr));
+    REQUIRE(memch_save(0, nullptr) < 0);
+    REQUIRE(memch_rename(0, nullptr) < 0);
+    REQUIRE(memch_renameZone(0, nullptr) < 0);
+
+    char buf[8] = "keep";
+    memch_zoneName(0, nullptr, 8);
+    memch_zoneName(0, buf, 0);
+    REQUIRE(std::string(buf) == "keep");
+}
+
+TEST_CASE("DMR timeslot clamping clears TS_SET when out of range", "[memch]")
+{
+    blank();
+    memch_init();
+
+    channel_t dmr;
+    memset(&dmr, 0, sizeof(dmr));
+    dmr.mode = OPMODE_DMR;
+    dmr.rx_frequency = 438500000;
+    dmr.tx_frequency = 438500000;
+    dmr.power = 2500;
+    dmr.dmr.rxColorCode = 3;
+    dmr.dmr.txColorCode = 3;
+    dmr.dmr.dmr_timeslot = 2;
+    dmr.dmr.txTg = 505;
+    dmr.dmr.txFlags = DMR_CH_CC_SET | DMR_CH_TS_SET;
+    strncpy(dmr.name, "DMR2", sizeof(dmr.name) - 1);
+
+    REQUIRE(memch_save(0, &dmr) == 0);
+    channel_t out;
+    REQUIRE(memch_read(0, &out));
+    REQUIRE(out.dmr.dmr_timeslot == 2);
+    REQUIRE((out.dmr.txFlags & DMR_CH_TS_SET) != 0);
+
+    /* Corrupt reserved[2] (timeslot) to 5 while MEMCH_F_RX_DCS is set */
+    zones[16 + 30] = 5;
+    wr32(zones + 12, chlist_crc32(zones + 16, 3200));
+    memch_init();
+    REQUIRE(memch_read(0, &out));
+    REQUIRE(out.dmr.dmr_timeslot == 0);
+    REQUIRE((out.dmr.txFlags & DMR_CH_TS_SET) == 0);
+    REQUIRE((out.dmr.txFlags & DMR_CH_CC_SET) != 0);
+}
+
+TEST_CASE("chedits flush, cancel, and deleted-slot protection", "[memch]")
+{
+    blank();
+    memch_init();
+    chedits_init();
+
+    /* List channel edit flushed immediately on shutdown */
+    channel_t base = fm(146520000, "Call");
+    base.power = 5000;
+    channel_t edited = base;
+    edited.power = 1000;
+    REQUIRE(chedits_note(0, &base, &edited));
+    REQUIRE(!mockNvmValid);
+    chedits_flush();
+    REQUIRE(mockNvmValid);
+
+    chedits_init();
+    channel_t loaded = base;
+    chedits_apply(0, &loaded);
+    REQUIRE(loaded.power == 1000);
+
+    /* Deferred saved-slot edit flushed immediately on shutdown */
+    channel_t slotCh = fm(439000000, "Rpt");
+    slotCh.power = 5000;
+    REQUIRE(memch_save(7, &slotCh) == 0);
+    slotCh.power = 2500;
+    chedits_noteSaved(7, &slotCh);
+    chedits_flush();
+    memch_init();
+    channel_t readBack;
+    REQUIRE(memch_read(7, &readBack));
+    REQUIRE(readBack.power == 2500);
+
+    /* Canceled or deleted slot must not be overwritten or revived by flush */
+    slotCh.power = 1000;
+    chedits_noteSaved(7, &slotCh);
+    chedits_cancelSaved(7);
+    chedits_flush();
+    REQUIRE(memch_read(7, &readBack));
+    REQUIRE(readBack.power == 2500);
+
+    slotCh.power = 1000;
+    chedits_noteSaved(7, &slotCh);
+    REQUIRE(memch_delete(7) == 0);
+    chedits_flush();
+    REQUIRE(!memch_used(7));
 }
