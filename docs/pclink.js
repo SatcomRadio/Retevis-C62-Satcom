@@ -22,7 +22,9 @@ export const SCREEN_WIDTH = 160;
 export const SCREEN_HEIGHT = 128;
 
 const MAGIC = new Uint8Array([0xDA, 0xA5, 0xBE, 0xC3]);
-const MAX_PAYLOAD = 900;
+// Must match SETTINGS_MAX in platform/targets/c62/pclink_c62.c.  SETTINGS is
+// the largest frame: settings, 90 squelch rows included.
+const MAX_PAYLOAD = 8192;
 const MAX_RAW_PACKET = 4 + MAX_PAYLOAD + 2;
 const MAX_LOG_LINE = 4096;
 
@@ -237,9 +239,16 @@ export class PclinkDemux {
     this._resetToHunt();
   }
 
-  reset() {
+  reset(clearCounters = true) {
     this._logChars.length = 0;
     this._resetToHunt();
+    if (clearCounters) {
+      this.packetsOk = 0;
+      this.crcErrors = 0;
+      this.headerErrors = 0;
+      this.logLineCount = 0;
+      this.bytesIn = 0;
+    }
   }
 
   _resetToHunt() {
@@ -1020,6 +1029,11 @@ export class PclinkClient {
     this._connecting = false;
     this._closing = false;
     this._writeQueue = Promise.resolve();
+    this._connectedAt = 0;
+    this._lastReadAt = 0;
+    this._lastPacketAt = 0;
+    this._readErrors = 0;
+    this._lastReadError = '';
 
     this.demux = new PclinkDemux({
       onPacket: (pkt) => this._dispatchPacket(pkt),
@@ -1032,13 +1046,25 @@ export class PclinkClient {
     return this._connected;
   }
 
+  get diagnostics() {
+    const { bytesIn, packetsOk, crcErrors, headerErrors, logLineCount } = this.demux;
+    return {
+      bytesIn, packetsOk, crcErrors, headerErrors, logLineCount,
+      connectedAt: this._connectedAt,
+      lastReadAt: this._lastReadAt,
+      lastPacketAt: this._lastPacketAt,
+      readErrors: this._readErrors,
+      lastReadError: this._lastReadError,
+    };
+  }
+
   /**
    * Open a Web Serial connection (prompts the user if no SerialPort is provided).
    * @param {SerialPort} [existingPort]
    */
   async connect(existingPort = null) {
     if (this._connected || this._connecting) return;
-    if (!existingPort && (!navigator?.serial)) {
+    if (!existingPort && (typeof navigator === 'undefined' || !navigator.serial)) {
       throw new Error("Web Serial API is not supported in this browser (use Chrome or Edge).");
     }
 
@@ -1046,12 +1072,20 @@ export class PclinkClient {
     try {
       const port = existingPort ?? await navigator.serial.requestPort();
       if (!port.readable || !port.writable) {
-        await port.open({ baudRate: this.baudRate });
+        // The settings/screen frames can span several kilobytes. Give the
+        // serial receiver sufficient buffering while the renderer is busy.
+        await port.open({ baudRate: this.baudRate, dataBits: 8, stopBits: 1,
+                          parity: 'none', flowControl: 'none', bufferSize: 32768 });
       }
       this.port = port;
       this._closing = false;
       this._connected = true;
       this.demux.reset();
+      this._connectedAt = Date.now();
+      this._lastReadAt = 0;
+      this._lastPacketAt = 0;
+      this._readErrors = 0;
+      this._lastReadError = '';
       this.onConnect?.(port);
 
       this._readLoopPromise = this._readLoop().catch((err) => {
@@ -1068,17 +1102,27 @@ export class PclinkClient {
     let disconnectErr = null;
     try {
       while (this._connected && this.port?.readable && !this._closing) {
-        const reader = this.port.readable.getReader();
+        const stream = this.port.readable;
+        const reader = stream.getReader();
         this._reader = reader;
         let streamDone = false;
+        let readError = null;
         try {
           while (!this._closing) {
-            const { value, done } = await reader.read();
+            let result;
+            try {
+              result = await reader.read();
+            } catch (err) {
+              readError = err;
+              break;
+            }
+            const { value, done } = result;
             if (done) {
               streamDone = true;
               break;
             }
             if (value && value.length > 0) {
+              this._lastReadAt = Date.now();
               this.demux.feed(value);
             }
           }
@@ -1086,7 +1130,24 @@ export class PclinkClient {
           reader.releaseLock();
           if (this._reader === reader) this._reader = null;
         }
-        if (streamDone) break;
+        if (this._closing) break;
+        if (readError) {
+          this._readErrors++;
+          this._lastReadError = String(readError.message || readError);
+          // A non-fatal Web Serial framing/overrun error terminates the
+          // current ReadableStream; Chromium provides a fresh stream.
+          // Resynchronize at the next wire magic instead of closing the port.
+          if (this.port?.readable && this.port.readable !== stream) {
+            this.demux.reset(false);
+            this.onError?.(readError);
+            continue;
+          }
+          throw readError;
+        }
+        if (streamDone) {
+          disconnectErr = new Error('The serial port stopped sending data.');
+          break;
+        }
       }
     } catch (err) {
       if (!this._closing) {
@@ -1155,6 +1216,7 @@ export class PclinkClient {
   }
 
   _dispatchPacket(pkt) {
+    this._lastPacketAt = Date.now();
     this.onPacket?.(pkt);
     switch (pkt.type) {
       case PCLINK_TYPE.AUDIO: {
@@ -1276,14 +1338,24 @@ export class PclinkClient {
   }
 
   /**
-   * Change a radio setting ("@s <key> <value>").
+   * Change a radio setting.  A transaction token uses the acknowledged
+   * "@S <token> <key> <value>" form; omitting it keeps compatibility with
+   * older firmware's "@s <key> <value>" command.
    * @param {string} key
    * @param {string|number|boolean} value
+   * @param {number|null} [token=null] uint32 transaction token
    */
-  setSetting(key, value) {
+  setSetting(key, value, token = null) {
     const k = String(key ?? "").trim();
     if (!k) return Promise.reject(new Error("Setting key required"));
     const v = typeof value === "boolean" ? (value ? "1" : "0") : String(value ?? "");
+    if (token !== null) {
+      const t = Number(token);
+      if (!Number.isInteger(t) || t < 1 || t > 0xFFFFFFFF) {
+        return Promise.reject(new Error("Setting transaction token must be uint32 and non-zero"));
+      }
+      return this.sendCommand(`@S ${t >>> 0} ${k} ${v}`);
+    }
     return this.sendCommand(`@s ${k} ${v}`);
   }
 

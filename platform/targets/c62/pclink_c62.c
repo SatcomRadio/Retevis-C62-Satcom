@@ -91,6 +91,9 @@
 #include "core/pager.h"
 #endif
 #include "hwconfig.h"
+#include "core/airband.h"
+#include "interfaces/audio.h"
+#include "rf_cal_c62.h"
 
 /* The tone as the menus and the FM screen name it (ui_menu.c) */
 extern void _ui_toneName(char *buf, size_t len, uint8_t index, bool dcs,
@@ -111,12 +114,13 @@ static const uint8_t magic[4] = { 0xDA, 0xA5, 0xBE, 0xC3 };
 /* A longer pause than this starts the receiver's playback over */
 #define RESTART_MS 200
 
-#define STATUS_MAX 640
+#define STATUS_MAX 896
 #define INFO_MAX 1280
 #define INFO_PERIOD_MS 1000
-#define PACKET_MAX (HEADER_SIZE + INFO_MAX + 2)
-/* The settings' text (pclink_settings_c62.c), looked at this often */
-#define SETTINGS_MAX INFO_MAX
+#define PACKET_MAX (HEADER_SIZE + SETTINGS_MAX + 2)
+/* The settings' text (pclink_settings_c62.c), calibration included */
+#define SETTINGS_MAX 8192
+/* and looked at this often */
 #define SETTINGS_PERIOD_MS 1000
 /* On the wire: the magic, then 7 bits a byte */
 #define WIRE_MAX (4 + (PACKET_MAX * 8 + 6) / 7)
@@ -672,6 +676,34 @@ static void infoPacket(long long now)
     frame(PCLINK_INFO, statusLen);
 }
 
+/** The noise reduction of the FM mode, of the last second */
+static void nrStatus(bool am)
+{
+    struct rxNrStats nr;
+    pthread_mutex_lock(&state_mutex);
+    uint8_t level = settings_rxNr(&state.settings, am);
+    pthread_mutex_unlock(&state_mutex);
+    audio_getRxNrStats(&nr);
+
+    /* Set, but with nothing to listen to: waiting */
+    if (level == 0 || nr.am != am)
+        memset(&nr, 0, sizeof(nr));
+    uint8_t run = (level != 0 && nr.state == 0) ? 1 : nr.state;
+    unsigned long done = (nr.samples == 0) ? 0
+                                           : 100ul * nr.done / nr.samples;
+    field("aiam", "%d", am);
+    field("ai", "%u", (unsigned)run);
+    field("aib", "adaptive");
+    field("aiw", "%lu", done);
+    field("ail", "%lu", (nr.samples == 0) ? 0ul : 100ul - done);
+    field("ain", "%lu", (unsigned long)nr.frames);
+    field("ais", "%lu", (unsigned long)nr.samples);
+    field("aic", "%lu", (unsigned long)nr.changed);
+    field("aid", "%lu", (unsigned long)nr.in);
+    field("aio", "%lu", (unsigned long)nr.out);
+    field("aim", "%lu", (unsigned long)((nr.maxUs + 999) / 1000));
+}
+
 /**
  * Build the status; send it if it changed since the last one (its time
  * aside), or if the last one is old.
@@ -759,6 +791,13 @@ static bool statusPacket(long long now)
                          ch->rxDcsInv);
             field("rt", "%s", tone);
             field("tdcs", "%d", ch->txDcs);
+            /* The squelch's readings, as the transceiver gives them */
+            struct rxQuality q;
+            c62_getRxQuality(&q);
+            field("rr", "%u", (unsigned)q.rssi);
+            field("n", "%u", (unsigned)q.noise);
+            field("g", "%u", (unsigned)q.glitch);
+            nrStatus(airband_contains(freq));
         }
     }
 
@@ -1072,7 +1111,7 @@ static bool settingsPacket(long long now)
 /* Bytes of rows a packet: about 45 ms of the line, so the speech's packets
  * are never held up long */
 #define SCREEN_BUDGET 400
-#define SCREEN_PAYLOAD_MAX (PACKET_MAX - HEADER_SIZE - 2)
+#define SCREEN_PAYLOAD_MAX INFO_MAX
 #define SCREEN_CHECK_MS 100
 #define SCREEN_FULL_MS 15000
 static uint32_t rowHash[SCREEN_H];
@@ -1327,7 +1366,7 @@ static uint32_t aprsSeq; /* The last frame sent */
 static bool aprsPacket(void)
 {
     uint8_t *p = packet + HEADER_SIZE;
-    size_t n = aprs_rawNext(&aprsSeq, p + 4, PACKET_MAX - HEADER_SIZE - 6);
+    size_t n = aprs_rawNext(&aprsSeq, p + 4, INFO_MAX - 4);
     if (n == 0)
         return false;
     put16(p, (uint16_t)aprsSeq);

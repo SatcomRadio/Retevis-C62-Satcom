@@ -3,7 +3,9 @@
 // memch_read() / memch_save() in platform/drivers/NVM/nvmem_c62.c.
 // Zero-dependency vanilla ES module (shares tables and CRC with chlist.js).
 
-import { OPMODE, CTCSS_TONES, DCS_CODES, crc32 } from './chlist.js';
+import {
+  OPMODE, CTCSS_TONES, DCS_CODES, crc32, isC62Frequency,
+} from './chlist.js';
 
 export const ZONE_ADDR = 0x380000;
 export const ZONE_REGION_SIZE = 0x30000;
@@ -31,6 +33,20 @@ const F_TX_INV = 0x80;
 const M_RX_ONLY = 0x80;
 
 const VALID_MODES = new Set(Object.values(OPMODE));
+const VALID_POWERS = new Set([50, 60, 70, 80, 90, 100]);
+
+/** Power read from the radio: older firmware's 1 and 2.5 W are now 5 W. */
+function radioPower(value) {
+  return VALID_POWERS.has(value) ? value : 50;
+}
+
+function requirePower(value, ctx) {
+  const power = Number(value);
+  if (!VALID_POWERS.has(power)) {
+    throw new Error(`${ctx}: power must be 50, 60, 70, 80, 90 or 100 (5-10 W)`);
+  }
+  return power;
+}
 
 // channel_t stores NXDN RAN, P25 NAC and YSF TX DG-ID as 0 = Any/Auto, else value + 1.
 const minus1 = (raw) => (raw ? raw - 1 : null);
@@ -115,7 +131,7 @@ export function decodeRecord(b, o) {
     rxHz: dv.getUint32(o + 16, true),
     txHz: dv.getUint32(o + 20, true),
     wide: Boolean(flags & F_WIDE),
-    power: Math.min(50, b[o + 27]),
+    power: radioPower(b[o + 27]),
     rxOnly: Boolean(m0 & M_RX_ONLY),
   });
 
@@ -167,8 +183,8 @@ const u8 = (v) => Number(v) & 0xFF;
 export function encodeRecord(ch, b, o, ctx = 'channel') {
   if (!VALID_MODES.has(ch.mode)) throw new Error(`${ctx}: unknown mode ${ch.mode}`);
   for (const k of ['rxHz', 'txHz']) {
-    if (!Number.isInteger(ch[k]) || ch[k] <= 0 || ch[k] > 0xFFFFFFFF) {
-      throw new Error(`${ctx}: invalid ${k === 'rxHz' ? 'RX' : 'TX'} frequency`);
+    if (!isC62Frequency(ch[k])) {
+      throw new Error(`${ctx}: frequency ${k === 'rxHz' ? 'RX' : 'TX'} is outside the bands 100-180 / 200-600 MHz`);
     }
   }
   b.fill(0, o, o + REC_SIZE);
@@ -245,7 +261,7 @@ export function encodeRecord(ch, b, o, ctx = 'channel') {
   b[o + 24] = flags;
   b[o + 25] = rxTone;
   b[o + 26] = txTone;
-  b[o + 27] = Math.min(50, Math.max(0, Math.round(Number(ch.power) || 0)));
+  b[o + 27] = requirePower(ch.power, ctx);
   b[o + 28] = (ch.mode & 0x7F) | (ch.rxOnly ? M_RX_ONLY : 0);
   b[o + 29] = m1;
   b[o + 30] = m2;
@@ -283,7 +299,9 @@ export function parseZoneRegion(bytes) {
     if (off < 0) continue;
     for (let s = 0; s < ZONE_SLOTS; s++) {
       const ro = off + 16 + s * REC_SIZE;
-      if (bytes[ro + 24] & F_USED) region.zones[z].slots[s] = decodeRecord(bytes, ro);
+      if (bytes[ro + 24] & F_USED) {
+        region.zones[z].slots[s] = decodeRecord(bytes, ro, `Zone ${z + 1}, slot ${s + 1}`);
+      }
     }
   }
   const off = pickBank(bytes, [NAMES_OFF, NAMES_OFF + SECTOR], (dv, o) =>

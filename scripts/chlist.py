@@ -61,8 +61,9 @@ import struct
 import sys
 import zlib
 
-VERSION = 2
-READ_VERSIONS = (1, 2)  # 1: no priorities
+VERSION = 3
+READ_VERSIONS = (1, 2, 3)  # 1: no priorities, 1 and 2: no power
+DEFAULT_POWER = 50  # Hundreds of mW: 5 W (50 to 100, in tens)
 HEADER_SIZE = 32
 MAX_FILTERS = 30
 OPMODES = {"OPMODE_FM": 1, "OPMODE_DMR": 2, "OPMODE_M17": 3,
@@ -135,10 +136,14 @@ TG_WRAP_RE = re.compile(r"^\s*TG\s*\((.+)\)\s*$")
 
 def warn_band(freq_hz, line, label="frequency"):
     """Warn (non-fatally) when a channel frequency lies outside C62 RX/TX bands."""
-    if not (137_000_000 <= freq_hz <= 174_000_000
-            or 400_000_000 <= freq_hz <= 480_000_000):
+    if label.startswith("TX"):
+        bands, name = ((100, 117.975), (137, 180), (200, 600)), "transmit"
+    else:
+        bands, name = ((100, 180), (200, 600)), "receive"
+    if not any(lo * 1_000_000 <= freq_hz <= hi * 1_000_000 for lo, hi in bands):
         print(f"chlist: line {line}: warning: {label} {freq_hz / 1e6:.5f} MHz "
-              "is outside C62 bands (137-174 / 400-480 MHz)",
+              f"is outside the C62 {name} bands "
+              f"({' / '.join(f'{lo}-{hi}' for lo, hi in bands)} MHz)",
               file=sys.stderr)
 
 
@@ -842,8 +847,8 @@ def build(lists):
             extra = 0
         else:
             rx, tx, name, mode, bw, flags, rxt, txt, tflags, res, extra = ch
-        body += struct.pack("<IIIBBBBBBBB", rx, tx, ref(name), mode, bw, flags,
-                            rxt, txt, tflags, res, extra)
+        body += struct.pack("<IIIBBBBBBBBB3x", rx, tx, ref(name), mode, bw,
+                            flags, rxt, txt, tflags, res, extra, DEFAULT_POWER)
     for name in filter_names:
         body += struct.pack("<I", ref(name))
     for ident, name, mask, prio in ids:
@@ -897,7 +902,8 @@ def show(data):
     for i in range(nc):
         (rx, tx, name, mode, bw, flags, rxt, txt, tflags,
          res, ch_extra) = struct.unpack_from("<IIIBBBBBBBB", data, at)
-        at += 20
+        power = data[at + 20] if ver >= 3 else DEFAULT_POWER
+        at += 24 if ver >= 3 else 20
         extra = ""
         if mode == OPMODES["OPMODE_FM"]:
             def t(v, dcs, inv):
@@ -970,7 +976,7 @@ def show(data):
             else:
                 extra += f" TX {tx / 1e6:.5f}" if tx != rx else " TX"
         print(f"  {i + 1:3}. {s(name):16} {rx / 1e6:11.5f} "
-              f"{MODE_NAMES.get(mode, mode)}{extra}")
+              f"{MODE_NAMES.get(mode, mode)}{extra} {power / 10:g} W")
     for i in range(nf):
         fnames.append(s(struct.unpack_from("<I", data, at)[0]))
         at += 4

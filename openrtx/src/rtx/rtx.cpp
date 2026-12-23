@@ -11,6 +11,7 @@
 #include "hwconfig.h"
 #include <string.h>
 #include "rtx/rtx.h"
+#include "core/airband.h"
 #include "rtx/OpMode_FM.hpp"
 #include "rtx/OpMode_M17.hpp"
 #ifdef CONFIG_TETRA
@@ -167,6 +168,16 @@ void rtx_task()
             uint8_t tmp = rtxStatus.opStatus;
             memcpy(&rtxStatus, newCnf, sizeof(rtxStatus_t));
             rtxStatus.opStatus = tmp;
+            #ifdef CONFIG_TX_BAND_CHECK
+            // Out of the transmit bands every mode is receive only
+            if(!radio_txFreqAllowed(rtxStatus.txFrequency))
+                rtxStatus.txDisable = 1;
+            #endif
+            #ifdef CONFIG_AIRBAND_AM
+            // Never key up while listening to the airband, split or not
+            if(airband_contains(rtxStatus.rxFrequency))
+                rtxStatus.txDisable = 1;
+            #endif
             cfgTxDisable = rtxStatus.txDisable;
             if(totTripped)
                 rtxStatus.txDisable = 1;

@@ -60,6 +60,11 @@ uint8_t csk6codec_getMicLevel(void);
  */
 void csk6codec_setRxRecord(bool on);
 
+/** Noise reduction of the radio audio sent to the speaker, see audio.h */
+void csk6codec_setRxNr(uint8_t level, bool am);
+struct rxNrStats;
+void csk6codec_getRxNrStats(struct rxNrStats *s);
+
 /**
  * @return rounds of the codec worker so far, about one a millisecond while
  * it runs (self test).

@@ -369,6 +369,9 @@
           <button type="button" id="btn-flash" class="btn btn-primary btn-lg" data-serial-action>
             Connect &amp; Flash Radio
           </button>
+          <button type="button" id="btn-verify-write" class="btn btn-secondary btn-lg" data-serial-action>
+            Verify Only (No Writing)
+          </button>
         </div>
 
         <!-- Step Indicator -->
@@ -459,6 +462,29 @@
             <button type="button" id="btn-ch-clear" class="btn btn-danger-outline btn-sm">Clear All</button>
           </div>
           <div id="ch-size-badge" class="size-badge" aria-live="polite">0 channels &middot; 0 B / 64 KB</div>
+        </div>
+
+        <div class="editor-toolbar" aria-label="Transmit power by band">
+          <div class="editor-toolbar-left">
+            <strong>Power by band:</strong>
+            <label>VHF 100&ndash;180 MHz
+              <select id="ch-vhf-power" class="ch-select" aria-label="VHF power">
+                <option value="50">5 W</option><option value="60">6 W</option>
+                <option value="70">7 W</option><option value="80">8 W</option>
+                <option value="90">9 W</option><option value="100">10 W</option>
+              </select>
+            </label>
+            <label>UHF 200&ndash;600 MHz
+              <select id="ch-uhf-power" class="ch-select" aria-label="UHF power">
+                <option value="50">5 W</option><option value="60">6 W</option>
+                <option value="70">7 W</option><option value="80">8 W</option>
+                <option value="90">9 W</option><option value="100">10 W</option>
+              </select>
+            </label>
+            <button type="button" id="btn-ch-apply-band-power" class="btn btn-secondary btn-sm">
+              Apply to Channels
+            </button>
+          </div>
         </div>
 
         <div id="ch-validation-error" class="inline-error hidden" role="alert"></div>
@@ -810,6 +836,7 @@
                 </div>
                 <span id="mon-rssi-text" class="mono-strong">-- dBm</span>
               </div>
+              <div id="mon-ai-stats" class="mon-meta-row mono-muted hidden"></div>
 
               <!-- Live Call & Signal Details -->
               <div id="mon-call-box" class="call-details-box">

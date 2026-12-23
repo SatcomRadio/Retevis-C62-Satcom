@@ -136,11 +136,23 @@ const monitor = {
   hasFrame: false,
   hasPacket: false,
   watchdogTimer: null,
+  watchdogMessage: '',
+  watchdogRetries: 0,
+  watchdogLastRetry: 0,
+  snapshotPending: null,
+  snapshotError: '',
   sideLatched: false,
   recording: false,
   recChunks: [],
   recSamples: 0,
   settingsTimers: new Map(),
+  settingsRevision: null,
+  settingsQueue: [],
+  settingInFlight: null,
+  settingAckTimer: null,
+  settingsResyncPending: false,
+  settingsResyncRequestInFlight: false,
+  settingTokenNext: 1,
 };
 
 const MAX_FEED_ENTRIES = 500;
@@ -200,6 +212,7 @@ const els = {
   btnRestore: $('btn-restore'),
   btnRestoreSettings: $('btn-restore-settings'),
   btnFlash: $('btn-flash'),
+  btnVerifyWrite: $('btn-verify-write'),
 
   manifestVersionBadge: $('manifest-version-badge'),
   manifestUpdatedMeta: $('manifest-updated-meta'),
@@ -258,6 +271,9 @@ const els = {
   btnChAdd: $('btn-ch-add'),
   chSortSelect: $('ch-sort-select'),
   btnChClear: $('btn-ch-clear'),
+  chVhfPower: $('ch-vhf-power'),
+  chUhfPower: $('ch-uhf-power'),
+  btnChApplyBandPower: $('btn-ch-apply-band-power'),
   chSizeBadge: $('ch-size-badge'),
   chValidationError: $('ch-validation-error'),
   chSoftWarnings: $('ch-soft-warnings'),
@@ -333,6 +349,7 @@ const els = {
   monModeBadge: $('mon-mode-badge'),
   monRssiFill: $('mon-rssi-fill'),
   monRssiText: $('mon-rssi-text'),
+  monAiStats: $('mon-ai-stats'),
   monCallBox: $('mon-call-box'),
   monMetaRow: $('mon-meta-row'),
 
@@ -478,8 +495,14 @@ function compareSemver(a, b) {
   return 0;
 }
 
+// Received, 118-137 MHz as AM
 function isInC62Band(hz) {
-  return (hz >= 137000000 && hz <= 174000000) || (hz >= 400000000 && hz <= 480000000);
+  return (hz >= 100000000 && hz <= 180000000) || (hz >= 200000000 && hz <= 600000000);
+}
+
+// Transmitted on: all of them but the airband
+function isInC62TxBand(hz) {
+  return isInC62Band(hz) && !(hz >= 117975000 && hz < 137000000);
 }
 
 // ---------------------------------------------------------------------------
@@ -558,13 +581,14 @@ function updateActionButtons() {
   if (els.btnBackupCal) els.btnBackupCal.disabled = flashBlocked;
   if (els.btnBackupSettings) els.btnBackupSettings.disabled = flashBlocked;
   els.btnFlash.disabled = flashBlocked;
+  if (els.btnVerifyWrite) els.btnVerifyWrite.disabled = flashBlocked;
   els.btnRestore.disabled = flashBlocked || !state.restoreFile;
   if (els.btnRestoreSettings) els.btnRestoreSettings.disabled = flashBlocked || !state.restoreSettingsFile;
 
   for (const radio of els.variantRadios) {
     radio.disabled = state.busy;
   }
-  els.chkIncludeDsp.disabled = state.busy;
+  els.chkIncludeDsp.disabled = state.busy || releaseRequiresDsp();
   els.customFwInput.disabled = state.busy;
   els.channelsFileInput.disabled = state.busy;
   els.restoreFileInput.disabled = state.busy;
@@ -583,6 +607,7 @@ function updateActionButtons() {
   els.btnChAdd.disabled = state.busy;
   if (els.chSortSelect) els.chSortSelect.disabled = state.busy;
   els.btnChClear.disabled = state.busy;
+  if (els.btnChApplyBandPower) els.btnChApplyBandPower.disabled = state.busy;
   els.btnZnReadRadio.disabled = flashBlocked;
   els.btnZnFlash.disabled = flashBlocked;
   els.znImportInput.disabled = state.busy;
@@ -772,7 +797,10 @@ function updateVariantSelectionUI() {
 
 function updateFlashPlanSummary() {
   const parts = [];
-  if (els.chkIncludeDsp.checked) {
+  const required = releaseRequiresDsp();
+  if (required) els.chkIncludeDsp.checked = true;
+  els.chkIncludeDsp.disabled = state.busy || required;
+  if (els.chkIncludeDsp.checked || required) {
     parts.push(`DSP Firmware (${formatAddr(FLASH_ADDR.DSP)})`);
   }
   if (state.channelsFile) {
@@ -788,6 +816,15 @@ function updateFlashPlanSummary() {
   }
 
   els.flashPlanSummary.textContent = `Will write: ${parts.join(' \u2192 ')}`;
+}
+
+function releaseRequiresDsp() {
+  if (state.selectedVariant === 'custom') {
+    const bytes = state.customFirmware?.bytes;
+    if (!bytes || bytes.length !== FLASH_LIMITS.FULL_SIZE) return false;
+    return Boolean(getManifestVariant(state.manifest.full_image?.variant)?.requires_dsp);
+  }
+  return Boolean(getManifestVariant(state.selectedVariant)?.requires_dsp);
 }
 
 // ---------------------------------------------------------------------------
@@ -845,7 +882,8 @@ async function handleCustomFirmwareChange(e) {
     return;
   }
 
-  if (file.size === 0 || file.size > FLASH_LIMITS.FIRMWARE_MAX) {
+  if (file.size === 0 || (file.size > FLASH_LIMITS.FIRMWARE_MAX
+      && file.size !== FLASH_LIMITS.FULL_SIZE)) {
     state.customFirmware = null;
     els.customFwMeta.textContent = `Invalid size (${file.size.toLocaleString()} bytes) \u2014 must be 1 to ${FLASH_LIMITS.FIRMWARE_MAX.toLocaleString()} bytes.`;
     els.customFwMeta.className = 'file-meta invalid';
@@ -854,11 +892,88 @@ async function handleCustomFirmwareChange(e) {
   }
 
   const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes.length === FLASH_LIMITS.FULL_SIZE) {
+    try {
+      splitReleaseImage(bytes);
+    } catch (err) {
+      state.customFirmware = null;
+      els.customFwMeta.textContent = err.message;
+      els.customFwMeta.className = 'file-meta invalid';
+      updateFlashPlanSummary();
+      return;
+    }
+  }
   state.customFirmware = { name: file.name, bytes };
   els.customFwMeta.textContent = `${file.name} (${formatBytes(bytes.length)}) \u2014 Ready`;
   els.customFwMeta.className = 'file-meta valid';
   els.variantCustomMeta.textContent = `${file.name} \u00b7 ${formatBytes(bytes.length)}`;
   updateFlashPlanSummary();
+}
+
+// A 4 MiB image is safe for ordinary firmware updates only when its release
+// metadata identifies the exact application and DSP lengths and checksums.
+function splitReleaseImage(bytes) {
+  const image = state.manifest.full_image;
+  const variant = image && getManifestVariant(image.variant);
+  const dsp = state.manifest.dsp;
+  if (!image || !variant || bytes.length !== FLASH_LIMITS.FULL_SIZE
+      || bytes.length !== image.size
+      || toHex(md5Bytes(bytes)) !== image.md5) {
+    throw new BurnError('This 4 MB full image does not match this release. Only its own full image can be split safely: writing a dump of another radio would overwrite the factory calibration.', 'BAD_FULL_IMAGE');
+  }
+  function segment(addr, limit, meta) {
+    if (!Number.isInteger(meta.size) || meta.size <= 0 || meta.size > limit) {
+      throw new BurnError('Bad partition size in the manifest.', 'BAD_VARIANT');
+    }
+    const part = bytes.subarray(addr, addr + meta.size);
+    if (toHex(md5Bytes(part)) !== meta.md5) {
+      throw new BurnError('Checksum mismatch in a partition of the full image.', 'BAD_FULL_IMAGE');
+    }
+    return part;
+  }
+  return {
+    app: segment(FLASH_ADDR.FIRMWARE, FLASH_LIMITS.FIRMWARE_MAX, variant),
+    dsp: segment(FLASH_ADDR.DSP, FLASH_LIMITS.DSP_MAX, dsp),
+  };
+}
+
+// Both write and read-only verification use exactly the same partition plan.
+async function buildFirmwareQueue() {
+  const queue = [];
+  const custom = state.selectedVariant === 'custom' ? state.customFirmware : null;
+  if (state.selectedVariant === 'custom' && !custom) {
+    throw new BurnError('No custom firmware selected.', 'BAD_VARIANT');
+  }
+  const full = custom && custom.bytes.length === FLASH_LIMITS.FULL_SIZE
+    ? splitReleaseImage(custom.bytes) : null;
+  if (els.chkIncludeDsp.checked || releaseRequiresDsp()) {
+    const dsp = state.manifest.dsp;
+    const bytes = full ? full.dsp
+      : await fetchFirmwareBinary(dsp.file, dsp.md5, 'DSP Firmware');
+    if (bytes.length === 0 || bytes.length > FLASH_LIMITS.DSP_MAX) {
+      throw new BurnError('Bad DSP firmware size.', 'TOO_LARGE');
+    }
+    queue.push({ label: 'DSP Firmware', addr: FLASH_ADDR.DSP, bytes });
+  }
+  if (state.channelsFile) {
+    queue.push({
+      label: `Channel List (${state.channelsFile.name})`,
+      addr: FLASH_ADDR.CHANNELS,
+      bytes: padChannelsTo64K(state.channelsFile.bytes),
+    });
+  }
+  const variant = custom ? null : getManifestVariant(state.selectedVariant);
+  if (!custom && !variant) {
+    throw new BurnError('Selected firmware variant was not found in manifest.', 'BAD_VARIANT');
+  }
+  const label = custom ? `Custom Firmware (${custom.name})` : variant.name;
+  const bytes = custom ? (full ? full.app : custom.bytes)
+    : await fetchFirmwareBinary(variant.file, variant.md5, label);
+  if (bytes.length === 0 || bytes.length > FLASH_LIMITS.FIRMWARE_MAX) {
+    throw new BurnError(`${label} is ${bytes.length.toLocaleString()} bytes, exceeding the 1 MB firmware slot.`, 'FW_TOO_LARGE');
+  }
+  queue.push({ label, addr: FLASH_ADDR.FIRMWARE, bytes });
+  return queue;
 }
 
 function setFlashTabChannelsBinary(name, bytes, sourceNote = '') {
@@ -1376,60 +1491,7 @@ async function runFlash() {
       'RAM burner'
     );
 
-    /** @type {Array<{ label: string, addr: number, bytes: Uint8Array }>} */
-    const writeQueue = [];
-
-    if (els.chkIncludeDsp.checked) {
-      const dspBytes = await fetchFirmwareBinary(
-        state.manifest.dsp.file,
-        state.manifest.dsp.md5,
-        'DSP Firmware'
-      );
-      if (dspBytes.length > FLASH_LIMITS.DSP_MAX) {
-        throw new BurnError(
-          `DSP firmware is too large (${dspBytes.length.toLocaleString()} bytes, max ${FLASH_LIMITS.DSP_MAX.toLocaleString()}).`,
-          'TOO_LARGE'
-        );
-      }
-      writeQueue.push({
-        label: 'DSP Firmware',
-        addr: FLASH_ADDR.DSP,
-        bytes: dspBytes,
-      });
-    }
-
-    if (state.channelsFile) {
-      writeQueue.push({
-        label: `Channel List (${state.channelsFile.name})`,
-        addr: FLASH_ADDR.CHANNELS,
-        bytes: padChannelsTo64K(state.channelsFile.bytes),
-      });
-    }
-
-    if (state.selectedVariant === 'custom') {
-      writeQueue.push({
-        label: `Custom Firmware (${state.customFirmware.name})`,
-        addr: FLASH_ADDR.FIRMWARE,
-        bytes: state.customFirmware.bytes,
-      });
-    } else {
-      const variant = getManifestVariant(state.selectedVariant);
-      if (!variant) {
-        throw new BurnError('Selected firmware variant was not found in manifest.', 'BAD_VARIANT');
-      }
-      const fwBytes = await fetchFirmwareBinary(variant.file, variant.md5, variant.name);
-      if (fwBytes.length > FLASH_LIMITS.FIRMWARE_MAX) {
-        throw new BurnError(
-          `${variant.name} is ${fwBytes.length.toLocaleString()} bytes, exceeding the 1 MB firmware slot.`,
-          'FW_TOO_LARGE'
-        );
-      }
-      writeQueue.push({
-        label: variant.name,
-        addr: FLASH_ADDR.FIRMWARE,
-        bytes: fwBytes,
-      });
-    }
+    const writeQueue = await buildFirmwareQueue();
 
     currentPhase = 'connect';
     setFlashPhase('connect');
@@ -1546,6 +1608,114 @@ async function runFlash() {
   }
 }
 
+async function runVerifyWrite() {
+  if (!state.serialSupported || state.busy) return;
+  if (monitor.connected) await disconnectMonitor();
+
+  hideResult(els.flashResult);
+  if (state.selectedVariant === 'custom' && !state.customFirmware) {
+    showResult(
+      els.flashResult,
+      'error',
+      '<div class="result-title">No Custom Firmware Selected</div><div>Choose a local firmware file first: <code>.bin</code>.</div>'
+    );
+    return;
+  }
+
+  let port;
+  try {
+    port = await requestRadioPort();
+  } catch (err) {
+    if (err && err.name === 'NotFoundError') return;
+    showResult(els.flashResult, 'error', `<div class="result-title">Could Not Select Port</div>${escapeHtml(formatSerialError(err))}`);
+    return;
+  }
+
+  setBusy(true);
+  els.flashPhases.classList.add('hidden');
+  const progress = createProgressController('flash');
+  progress.show('Preparing read-only verification...');
+  appendLog('--- Verifying the selected segments by reading, nothing is written ---');
+
+  const burner = new CskBurner({ onLog: appendLog });
+  try {
+    const burnerBytes = await fetchFirmwareBinary(
+      state.manifest.burner.file,
+      state.manifest.burner.md5,
+      'RAM burner'
+    );
+
+    const verifyQueue = await buildFirmwareQueue();
+
+    progress.update({ status: 'Connecting to the radio in Burn Mode...', current: 0, total: 100, showEta: false });
+    await burner.connect(port);
+
+    progress.update({ status: 'Loading RAM burner...', current: 0, total: burnerBytes.length, showEta: false });
+    await burner.loadBurner(burnerBytes, {
+      onProgress: (sent, total) => {
+        progress.update({ status: 'Loading RAM burner...', current: sent, total, showEta: false });
+      },
+    });
+
+    const totalBytes = verifyQueue.reduce((sum, item) => sum + item.bytes.length, 0);
+    let completedBytes = 0;
+    const hashLines = [];
+    progress.startTimer();
+
+    for (const item of verifyQueue) {
+      const expectedMd5 = toHex(md5Bytes(item.bytes));
+      const { md5 } = await burner.readAndVerify(item.addr, item.bytes.length, {
+        onProgress: (read) => {
+          progress.update({
+            status: `Reading back: ${item.label} (${formatAddr(item.addr)})...`,
+            current: completedBytes + read,
+            total: totalBytes,
+            showEta: true,
+          });
+        },
+        onVerifyStart: () => {
+          progress.update({
+            status: `Comparing MD5: ${item.label}...`,
+            current: completedBytes + item.bytes.length,
+            total: totalBytes,
+            showEta: false,
+          });
+        },
+      });
+
+      if (md5 !== expectedMd5) {
+        throw new BurnError(
+          `MD5 mismatch for ${item.label} at ${formatAddr(item.addr)}: expected ${expectedMd5}, the radio has ${md5}. Nothing was written.`,
+          'VERIFY_MISMATCH'
+        );
+      }
+      completedBytes += item.bytes.length;
+      hashLines.push(`${formatAddr(item.addr)}  ${item.label} (${formatBytes(item.bytes.length)})  MD5: ${md5}`);
+      appendLog(`${item.label}: matches the radio (MD5: ${md5}).`);
+    }
+
+    progress.complete('All selected segments match. Nothing was written.');
+    showResult(
+      els.flashResult,
+      'success',
+      `<div class="result-title">Verification Passed</div><div>Every selected segment was read back in full and its MD5 matches. Nothing was written.</div><div class="result-hashes">${escapeHtml(hashLines.join('\n'))}</div>`
+    );
+  } catch (err) {
+    const msg = formatSerialError(err);
+    appendLog(`VERIFY ERROR: ${msg}`);
+    progress.fail('Verification Failed');
+    els.logDetails.open = true;
+    showResult(
+      els.flashResult,
+      'error',
+      `<div class="result-title">Verification Failed</div><div>${escapeHtml(msg)}</div>`
+    );
+  } finally {
+    await burner.disconnect();
+    setBusy(false);
+  }
+}
+
 // ===========================================================================
 // TAB 2: SIMPLE VISUAL CHANNEL EDITOR
 // ===========================================================================
@@ -1582,6 +1752,19 @@ const CHANNEL_MODES = [
   { value: 'M17', label: 'M17' },
 ];
 
+const CHANNEL_POWERS = [
+  [50, '5 W'], [60, '6 W'], [70, '7 W'],
+  [80, '8 W'], [90, '9 W'], [100, '10 W'],
+];
+
+function requireChannelPower(value, context = 'Channel') {
+  const n = Number(value);
+  if (!CHANNEL_POWERS.some(([power]) => power === n)) {
+    throw new Error(`${context}: power must be 5, 6, 7, 8, 9 or 10 W.`);
+  }
+  return n;
+}
+
 function createEmptyModel() {
   return {
     channels: [],
@@ -1601,12 +1784,14 @@ function cloneChannelModel(src) {
   const base = createEmptyModel();
   if (!src) return base;
   const copy = {
-    channels: (src.channels || []).map((ch) => ({
+    channels: (src.channels || []).map((ch, index) => ({
       name: String(ch.name ?? ''),
       mode: ch.mode ?? OPMODE.FM,
       rxHz: Number(ch.rxHz ?? 146520000),
       txHz: Number(ch.txHz ?? ch.rxHz ?? 146520000),
       bw: ch.bw ?? 25000,
+      // Lists saved before there was a power per channel
+      power: requireChannelPower(ch.power ?? 50, `Channel ${index + 1}`),
       rxOnly: Boolean(ch.rxOnly),
       rxTone: String(ch.rxTone ?? ''),
       txTone: String(ch.txTone ?? ''),
@@ -1830,6 +2015,12 @@ function buildNormalizedChannelModel() {
   for (let i = 0; i < m.channels.length; i++) {
     const ch = m.channels[i];
     const rowNum = i + 1;
+    if (!isInC62Band(ch.rxHz)) {
+      throw new Error(`Channel ${rowNum} (${ch.name || 'unnamed'}): RX ${formatFreqMhz(ch.rxHz)} MHz is outside the allowed bands 100-180 / 200-600 MHz`);
+    }
+    if (!isInC62Band(ch.txHz)) {
+      throw new Error(`Channel ${rowNum} (${ch.name || 'unnamed'}): TX ${formatFreqMhz(ch.txHz)} MHz is outside the allowed bands 100-180 / 200-600 MHz`);
+    }
     if (ch._nacInvalid) {
       throw new Error(`Channel ${rowNum} (${ch.name || 'unnamed'}): P25 NAC "${ch._nacInvalid}" must be hex 000 to FFF`);
     }
@@ -1845,6 +2036,10 @@ function buildNormalizedChannelModel() {
       const ccs = Array.isArray(out.siteCcs) && out.siteCcs.length > 0 ? out.siteCcs : [];
       if (ccs.length === 0) {
         throw new Error(`Channel ${rowNum} (${out.name || 'unnamed'}): P25 Site needs at least 1 control channel frequency`);
+      }
+      const badCc = ccs.find((hz) => !isInC62Band(hz));
+      if (badCc !== undefined) {
+        throw new Error(`Channel ${rowNum} (${out.name || 'unnamed'}): P25 control channel ${formatFreqMhz(badCc)} MHz is outside the allowed bands 100-180 / 200-600 MHz`);
       }
       const siteIdx = p25Sites.length;
       p25Sites.push({ name: out.name || `Site ${siteIdx + 1}`, ccs: [...ccs] });
@@ -1890,13 +2085,13 @@ function computeChannelWarnings(model) {
     if (Number.isInteger(ch.rxHz) && ch.rxHz > 0 && !isInC62Band(ch.rxHz)) {
       oobCount++;
       if (oobCount <= 3) {
-        warnings.push(`Channel #${num} (${label}) RX ${formatFreqMhz(ch.rxHz)} MHz is outside C62 bands (137–174 / 400–480 MHz).`);
+        warnings.push(`Channel #${num} (${label}) RX ${formatFreqMhz(ch.rxHz)} MHz is outside the C62 receive bands (100–180 / 200–600 MHz).`);
       }
     }
-    if (!ch.rxOnly && Number.isInteger(ch.txHz) && ch.txHz > 0 && ch.txHz !== ch.rxHz && !isInC62Band(ch.txHz)) {
+    if (!ch.rxOnly && Number.isInteger(ch.txHz) && ch.txHz > 0 && ch.txHz !== ch.rxHz && !isInC62TxBand(ch.txHz)) {
       oobCount++;
       if (oobCount <= 3) {
-        warnings.push(`Channel #${num} (${label}) TX ${formatFreqMhz(ch.txHz)} MHz is outside C62 bands (137–174 / 400–480 MHz).`);
+        warnings.push(`Channel #${num} (${label}) TX ${formatFreqMhz(ch.txHz)} MHz is outside the C62 transmit bands (100–118 / 137–180 / 200–600 MHz).`);
       }
     }
     const normName = (ch.name || '').trim().toLowerCase();
@@ -1968,11 +2163,18 @@ function updateChannelCompileStatus() {
   updateActionButtons();
 }
 
+function renderChannelPowerSelect(ch) {
+  const selected = requireChannelPower(ch.power, ch.name || 'Channel');
+  const options = CHANNEL_POWERS.map(([value, label]) =>
+    `<option value="${value}"${selected === value ? ' selected' : ''}>${label}</option>`).join('');
+  return `<select class="ch-select" data-field="power" title="Transmit power">${options}</select>`;
+}
+
 function renderChannelTxCell(ch) {
   const modeKey = getChannelModeKey(ch);
   if (modeKey === 'FM') {
     const txVal = ch.rxOnly ? '' : formatFreqMhz(ch.txHz);
-    return `<input type="text" class="ch-input mono" data-field="txMhz" value="${escapeHtml(txVal)}" placeholder="${ch.rxOnly ? 'RX Only' : 'Same as RX'}" ${ch.rxOnly ? 'disabled' : ''}>`;
+    return `<div class="details-inline"><input type="text" class="ch-input mono num-md" data-field="txMhz" value="${escapeHtml(txVal)}" placeholder="${ch.rxOnly ? 'RX Only' : 'Same as RX'}" ${ch.rxOnly ? 'disabled' : ''}>${renderChannelPowerSelect(ch)}</div>`;
   }
   if (modeKey === 'P25_SITE') {
     const n = Array.isArray(ch.siteCcs) ? ch.siteCcs.length : 0;
@@ -1983,12 +2185,13 @@ function renderChannelTxCell(ch) {
     const badge = ch.rxOnly
       ? '<span class="tx-badge" data-tx-badge>RX Only</span>'
       : '<span class="tx-badge tx-on" data-tx-badge>TX</span>';
-    return `<div class="details-inline">${badge}<input type="text" class="ch-input mono num-md" data-field="digitalTxMhz" value="${escapeHtml(txVal)}" placeholder="${ch.rxOnly ? 'RX Only' : 'Simplex'}" ${ch.rxOnly ? 'disabled' : ''} title="Optional TX split frequency in MHz (blank = same as RX)"></div>`;
+    return `<div class="details-inline">${badge}<input type="text" class="ch-input mono num-md" data-field="digitalTxMhz" value="${escapeHtml(txVal)}" placeholder="${ch.rxOnly ? 'RX Only' : 'Simplex'}" ${ch.rxOnly ? 'disabled' : ''} title="Optional TX split frequency in MHz (blank = same as RX)">${renderChannelPowerSelect(ch)}</div>`;
   }
   if (modeKey === 'DMR') {
-    return ch.rxOnly
+    const badge = ch.rxOnly
       ? '<span class="tx-badge" data-tx-badge>RX Only</span>'
       : '<span class="tx-badge tx-on" data-tx-badge>TX Simplex</span>';
+    return `<div class="details-inline">${badge}${renderChannelPowerSelect(ch)}</div>`;
   }
   return '<span class="tx-badge">RX Only</span>';
 }
@@ -2297,6 +2500,12 @@ function handleChannelTableEvent(e) {
 
   if (field === 'bw') {
     ch.bw = Number(e.target.value);
+    updateChannelCompileStatus();
+    return;
+  }
+
+  if (field === 'power') {
+    ch.power = requireChannelPower(e.target.value, ch.name || 'Channel');
     updateChannelCompileStatus();
     return;
   }
@@ -2610,6 +2819,44 @@ function renderAllChannelEditor() {
   renderContactTables();
 }
 
+function applyBandPowerToChannels() {
+  if (!chState.model || !els.chVhfPower || !els.chUhfPower) return;
+
+  let vhfPower;
+  let uhfPower;
+  try {
+    vhfPower = requireChannelPower(els.chVhfPower.value, 'VHF');
+    uhfPower = requireChannelPower(els.chUhfPower.value, 'UHF');
+  } catch (err) {
+    showResult(
+      els.chResult,
+      'error',
+      `<div class="result-title">Could Not Apply Power</div><div>${escapeHtml(err.message || String(err))}</div>`
+    );
+    return;
+  }
+
+  saveUndoSnapshot();
+  let vhfCount = 0;
+  let uhfCount = 0;
+  for (const ch of chState.model.channels) {
+    const txHz = !ch.rxOnly && Number.isFinite(ch.txHz) && ch.txHz > 0 ? ch.txHz : ch.rxHz;
+    if (txHz >= 100000000 && txHz <= 180000000) {
+      ch.power = vhfPower;
+      vhfCount++;
+    } else if (txHz >= 200000000 && txHz <= 600000000) {
+      ch.power = uhfPower;
+      uhfCount++;
+    }
+  }
+
+  renderChannelsTable();
+  showChResultWithUndo(
+    'success',
+    `<div class="result-title">Band Power Applied</div><div>VHF: ${vhfPower / 10} W for ${vhfCount} channels; UHF: ${uhfPower / 10} W for ${uhfCount} channels.</div>`
+  );
+}
+
 // --- RFC-4180 CSV Import & CHIRP CSV Export (WEB-12) ---
 function parseCsvRfc4180(text) {
   const rows = [];
@@ -2814,6 +3061,7 @@ function importCsvText(text, filename) {
         rxHz,
         txHz,
         bw,
+        power: 50,
         rxOnly,
         rxTone,
         txTone,
@@ -3287,7 +3535,10 @@ const ZONE_MODES = [
   [OPMODE.FM, 'FM'], [OPMODE.DMR, 'DMR'], [OPMODE.M17, 'M17'], [OPMODE.TETRA, 'TETRA'],
   [OPMODE.NXDN, 'NXDN'], [OPMODE.P25, 'P25'], [OPMODE.YSF, 'YSF'], [OPMODE.DSTAR, 'D-STAR'],
 ];
-const ZONE_POWERS = [[10, '1 W'], [25, '2.5 W'], [50, '5 W']];
+const ZONE_POWERS = [
+  [50, '5 W'], [60, '6 W'], [70, '7 W'],
+  [80, '8 W'], [90, '9 W'], [100, '10 W'],
+];
 
 const zoneUsed = (z) => znState.region.zones[z].slots.filter(Boolean).length;
 
@@ -3981,10 +4232,7 @@ function renderMonitorCallDetails() {
 }
 
 function markMonitorPacketSeen() {
-  if (!monitor.hasPacket) {
     monitor.hasPacket = true;
-    clearMonitorWatchdog();
-  }
 }
 
 function clearMonitorWatchdog() {
@@ -3992,18 +4240,99 @@ function clearMonitorWatchdog() {
     clearTimeout(monitor.watchdogTimer);
     monitor.watchdogTimer = null;
   }
+  if (monitor.watchdogMessage && els.monitorError.textContent === monitor.watchdogMessage) {
+    setMonitorError('');
+  }
+  monitor.watchdogMessage = '';
+}
+
+function monitorLinkDiagnostics() {
+  const d = monitor.client.diagnostics;
+  return `115200 baud; bytes: ${d.bytesIn}; packets: ${d.packetsOk}; `
+    + `CRC errors: ${d.crcErrors}; header errors: ${d.headerErrors}; `
+    + `read errors: ${d.readErrors}; log lines: ${d.logLineCount}`;
+}
+
+function requestMonitorSnapshot(screen, settings) {
+  if (!monitor.connected || monitor.snapshotPending) return;
+  const requests = [];
+  if (screen) requests.push(monitor.client.requestScreen());
+  if (settings) requests.push(monitor.client.requestSettings());
+  if (!requests.length) return;
+  const pending = Promise.allSettled(requests);
+  monitor.snapshotPending = pending;
+  pending.then((results) => {
+    // A previous connection may finish its write after disconnect.
+    if (monitor.snapshotPending !== pending) return;
+    const failed = results.find((result) => result.status === 'rejected');
+    monitor.snapshotError = failed ? formatSerialError(failed.reason) : '';
+    monitor.snapshotPending = null;
+  });
+}
+
+function monitorWatchdogTick() {
+  monitor.watchdogTimer = null;
+  if (!monitor.connected) return;
+  const d = monitor.client.diagnostics;
+  const now = Date.now();
+  const elapsed = now - (d.lastPacketAt || d.connectedAt);
+  const silent = elapsed >= 5000;
+  const screenMissing = !monitor.hasFrame;
+  const settingsMissing = !monitor.lastSettings;
+  const incomplete = screenMissing || settingsMissing;
+  const diagnostics = monitorLinkDiagnostics();
+  els.btnMonitorConnect.title = diagnostics;
+  if (screenMissing) {
+    els.monitorCanvasOverlay.textContent = `Waiting for the radio's screen. ${diagnostics}`;
+  }
+
+  let message = '';
+  if (silent) {
+    if (!d.bytesIn || (d.lastReadAt && now - d.lastReadAt >= 5000)) {
+      message = d.bytesIn
+        ? 'Data from the cable stopped.'
+        : 'The port is open, but not a single byte came from the cable.';
+    } else if (d.logLineCount && !d.packetsOk && !d.crcErrors && !d.headerErrors) {
+      message = 'Log lines are coming in, but the radio sends no monitor packets yet.';
+    } else {
+      message = 'Data is coming in, but no valid monitor packet for over 5 seconds.';
+    }
+    message += ' Make sure your C62 is powered ON normally (NOT in Burn Mode), the 2-pin cable is pushed all the way in, and the correct COM port was selected.';
+  } else if (incomplete && now - d.connectedAt >= 5000) {
+    const missing = [screenMissing ? 'the screen' : '', settingsMissing ? 'the settings' : '']
+      .filter(Boolean).join(' and ');
+    message = `Telemetry is coming in, but still missing: ${missing}.`;
+  }
+
+  // Retry only read-only screen/settings requests, at a bounded cadence.
+  // Do not interfere with an acknowledged settings write in progress.
+  if (message) {
+    message += ` ${diagnostics}.`;
+    if (d.lastReadError) message += ` Last read error: ${d.lastReadError}.`;
+    if (monitor.snapshotError) message += ` Request to the radio: ${monitor.snapshotError}.`;
+    if (!monitor.snapshotPending && !monitor.settingInFlight
+        && monitor.watchdogRetries < 3 && now - monitor.watchdogLastRetry >= 3000) {
+      monitor.watchdogRetries++;
+      monitor.watchdogLastRetry = now;
+      requestMonitorSnapshot(silent || screenMissing, silent || settingsMissing);
+    }
+  } else if (!incomplete && !silent) {
+    // A later outage gets its own limited set of retries.
+    monitor.watchdogRetries = 0;
+  }
+
+  if (!els.monitorError.textContent || els.monitorError.textContent === monitor.watchdogMessage) {
+    if (message || monitor.watchdogMessage) setMonitorError(message);
+  }
+  monitor.watchdogMessage = message;
+  monitor.watchdogTimer = setTimeout(monitorWatchdogTick, 1000);
 }
 
 function startMonitorWatchdog() {
   clearMonitorWatchdog();
-  monitor.watchdogTimer = setTimeout(() => {
-    monitor.watchdogTimer = null;
-    if (monitor.connected && !monitor.hasPacket) {
-      setMonitorError(
-        'Connected to serial port, but no radio telemetry arrived after 5 seconds. Make sure your C62 is powered ON normally (NOT in Burn Mode), the 2-pin cable is pushed all the way in, and the correct COM port was selected.'
-      );
-    }
-  }, 5000);
+  monitor.watchdogRetries = 0;
+  monitor.watchdogLastRetry = Date.now();
+  monitor.watchdogTimer = setTimeout(monitorWatchdogTick, 1000);
 }
 
 function updateMonitorVersionNotice(radioVer) {
@@ -4041,6 +4370,38 @@ const TIMER_OPTIONS = [
   ['14', '45 min'], ['15', '1 hr'],
 ];
 
+const SQL_LEVEL_OPTIONS = Array.from({ length: 10 }, (_, level) => [
+  String(level), level === 0 ? '0 (open)' : `SQL ${level}`,
+]);
+
+const DNS_RUN_OPTIONS = [
+  ['0', 'Off'], ['1', 'On, waiting for a signal'], ['2', 'Cleaning the audio'],
+  ['3', 'Stopped: took too long, plain audio'],
+];
+
+const POWER_CAL_POINT_ITEMS = [
+  ...Array.from({ length: 5 }, (_, point) => ({
+    key: `pv${point}`,
+    label: `VHF, point ${point + 1}`,
+    type: 'calibrationPoint',
+  })),
+  ...Array.from({ length: 5 }, (_, point) => ({
+    key: `pu${point}`,
+    label: `UHF, point ${point + 1}`,
+    type: 'calibrationPoint',
+  })),
+];
+
+const SQUELCH_CAL_POINT_ITEMS = [
+  ...['v', 'u'].flatMap((band) => Array.from({ length: 5 }, (_, point) =>
+    Array.from({ length: 9 }, (_, index) => ({
+      key: `k${band}${point}${index + 1}`,
+      label: `${band === 'v' ? 'VHF' : 'UHF'}, point ${point + 1}, SQL ${index + 1}`,
+      type: 'squelchCalibrationPoint',
+    }))
+  )).flat(),
+];
+
 const SETTINGS_GROUPS = [
   {
     title: 'Display',
@@ -4055,7 +4416,18 @@ const SETTINGS_GROUPS = [
   {
     title: 'Radio & FM',
     items: [
-      { key: 'sql', label: 'Squelch (0-15)', type: 'number', min: 0, max: 15 },
+      { key: 'sqlv', label: 'Squelch VHF (100-180 MHz)', type: 'select', options: SQL_LEVEL_OPTIONS },
+      { key: 'sqlu', label: 'Squelch UHF (200-600 MHz)', type: 'select', options: SQL_LEVEL_OPTIONS },
+      { key: 'aidns', label: 'DNS RX (FM noise reduction)', type: 'select',
+        options: Array.from({ length: 11 }, (_, level) => [
+          String(level), level === 0 ? 'Off' : `Level ${level}`,
+        ]) },
+      { key: 'amdns', label: 'AM DNS RX (airband noise reduction)', type: 'select',
+        options: Array.from({ length: 11 }, (_, level) => [
+          String(level), level === 0 ? 'Off' : `Level ${level}`,
+        ]) },
+      { key: 'aidnsrun', label: 'DNS RX Status (FM)', type: 'status', options: DNS_RUN_OPTIONS },
+      { key: 'amdnsrun', label: 'AM DNS RX Status', type: 'status', options: DNS_RUN_OPTIONS },
       { key: 'tot', label: 'TX Timeout (TOT)', type: 'select', options: [['0', '180 s'], ['1', '60 s'], ['2', '120 s'], ['3', 'Off']] },
       { key: 'bcl', label: 'FM Busy Channel Lockout', type: 'select', options: [['0', 'Off'], ['1', 'Carrier'], ['2', 'Diff Tone']] },
       { key: 'kbeep', label: 'Key Beep', type: 'check' },
@@ -4146,7 +4518,134 @@ const SETTINGS_GROUPS = [
       { key: 'phon', label: 'Phonetic Spelling', type: 'check' },
     ],
   },
+  {
+    folded: true,
+    title: 'Transmit Power Calibration',
+    description: 'PWM of the power control for 5 to 10 W at the ten frequencies calibrated in the factory. 5 W is the factory\'s own and fixed; 6 to 10 W start on a line up to the factory\'s maximum and can be set in steps of 0.1 %. PWM is not a power measurement: use a 50 ohm dummy load and a wattmeter.',
+    items: [
+      ...POWER_CAL_POINT_ITEMS,
+      {
+        key: 'pcalst',
+        label: 'Calibration status',
+        type: 'status',
+        options: [
+          ['0', 'Computed 5-10 W in use, nothing changed'],
+          ['1', 'All 10 points saved'],
+          ['2', 'Saved data damaged or of another radio: 5 W only'],
+          ['3', 'Factory calibration missing or damaged: 5 W only'],
+          ['4', 'Some points saved, the others computed'],
+    ],
+  },
+  {
+        key: 'pcalmask',
+        label: 'Changed points (bit mask)',
+        type: 'readonly',
+      },
+    ],
+  },
+  {
+    folded: true,
+    title: 'Squelch Calibration (90 rows)',
+    description: 'BK4819 readings (RSSI, noise, glitch) at which the squelch opens and closes, for levels 1 to 9 at five factory frequencies of each band; in between they are interpolated. It opens when all three agree and closes when any one fails; airband AM goes by the RSSI alone. RSSI is in half dB from -160 dBm. Live values fill in when the radio is tuned to that frequency.',
+    items: [
+      ...SQUELCH_CAL_POINT_ITEMS,
+      {
+        key: 'scalst',
+        label: 'Table status',
+        type: 'status',
+        options: [
+          ['0', 'Default table in use'],
+          ['1', 'All 90 rows saved'],
+          ['2', 'A saved block is damaged: defaults used for it'],
+          ['3', 'Factory frequency points missing: defaults used'],
+          ['4', 'Some rows saved, the others default'],
+        ],
+      },
+      { key: 'scalmask', label: 'Changed points (bit mask)', type: 'readonly' },
+      { key: 'scalrows', label: 'Changed rows (0-90)', type: 'readonly' },
+    ],
+  },
 ];
+
+function clearSettingAckTimer() {
+  if (monitor.settingAckTimer) clearTimeout(monitor.settingAckTimer);
+  monitor.settingAckTimer = null;
+}
+
+function nextSettingToken() {
+  let token = monitor.settingTokenNext >>> 0;
+  if (token === 0) token = 1;
+  monitor.settingTokenNext = (token + 1) >>> 0;
+  if (monitor.settingTokenNext === 0) monitor.settingTokenNext = 1;
+  return token;
+}
+
+function requestSettingBaseline() {
+  if (!monitor.connected || !monitor.client || !monitor.settingsResyncPending
+      || monitor.settingsResyncRequestInFlight) return;
+  monitor.settingsResyncRequestInFlight = true;
+  clearSettingAckTimer();
+  monitor.client.requestSettings()
+    .catch((err) => {
+      if (monitor.settingsResyncPending) setMonitorError(formatSerialError(err));
+    })
+    .finally(() => {
+      monitor.settingsResyncRequestInFlight = false;
+      if (monitor.settingsResyncPending) {
+        monitor.settingAckTimer = setTimeout(requestSettingBaseline, 1500);
+      }
+    });
+}
+
+function pumpSettingQueue() {
+  if (!monitor.connected || !monitor.client || monitor.settingInFlight
+      || monitor.settingsResyncPending
+      || !Number.isInteger(monitor.settingsRevision)
+      || monitor.settingsQueue.length === 0) return;
+
+  const item = monitor.settingsQueue.shift();
+  item.baseRevision = monitor.settingsRevision >>> 0;
+  item.token = nextSettingToken();
+  monitor.settingInFlight = item;
+  monitor.client.setSetting(item.key, item.value, item.token)
+    .then(() => monitor.client?.requestSettings())
+    .catch((err) => {
+      if (monitor.settingInFlight !== item) return;
+      monitor.settingInFlight = null;
+      monitor.settingsRevision = null;
+      monitor.settingsResyncPending = true;
+      clearSettingAckTimer();
+      setMonitorError(formatSerialError(err));
+      requestSettingBaseline();
+    });
+
+  clearSettingAckTimer();
+  monitor.settingAckTimer = setTimeout(() => {
+    if (monitor.settingInFlight !== item) return;
+    monitor.client?.requestSettings().catch(() => {});
+    monitor.settingAckTimer = setTimeout(() => {
+      if (monitor.settingInFlight !== item) return;
+      monitor.settingInFlight = null;
+      monitor.settingsRevision = null;
+      monitor.settingsResyncPending = true;
+      setMonitorError(`The radio did not confirm "${item.key}". Do not count on it being saved.`);
+      requestSettingBaseline();
+    }, 2500);
+  }, 1200);
+}
+
+function queueSetting(key, value) {
+  const text = String(value);
+  for (let i = monitor.settingsQueue.length - 1; i >= 0; i--) {
+    if (monitor.settingsQueue[i].key === key) {
+      monitor.settingsQueue[i].value = text;
+      pumpSettingQueue();
+      return;
+    }
+  }
+  monitor.settingsQueue.push({ key, value: text, baseRevision: null, token: null });
+  pumpSettingQueue();
+}
 
 function sendSettingDebounced(key, value, immediate = false) {
   if (!monitor.connected || !monitor.client) return;
@@ -4155,7 +4654,12 @@ function sendSettingDebounced(key, value, immediate = false) {
   const fire = () => {
     monitor.settingsTimers.delete(key);
     if (!monitor.connected || !monitor.client) return;
-    monitor.client.setSetting(key, value).catch((err) => setMonitorError(formatSerialError(err)));
+    if (monitor.lastSettings && monitor.lastSettings.srev === undefined) {
+      // Firmware that does not confirm settings
+      monitor.client.setSetting(key, value).catch((err) => setMonitorError(formatSerialError(err)));
+      return;
+    }
+    queueSetting(key, value);
   };
   if (immediate) {
     fire();
@@ -4164,25 +4668,175 @@ function sendSettingDebounced(key, value, immediate = false) {
   }
 }
 
+function parsePowerCalibrationValue(raw) {
+  const match = /^([1-9]\d*):(\d{1,4}(?:,\d{1,4}){5})$/.exec(raw);
+  if (!match) return null;
+
+  const frequencyHz = Number(match[1]);
+  const duty = match[2].split(',').map(Number);
+  if (!Number.isSafeInteger(frequencyHz) || frequencyHz > 0xFFFFFFFF) {
+    return null;
+  }
+  if (duty.some((value) => !Number.isInteger(value) || value < 1 || value > 1000)) {
+    return null;
+  }
+  return { frequencyHz, duty };
+}
+
+function parseSquelchCalibrationValue(raw) {
+  const match = /^(\d+):(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)$/.exec(raw);
+  if (!match) return null;
+  const frequencyHz = Number(match[1]);
+  const rssiOpen = Number(match[2]);
+  const rssiClose = Number(match[3]);
+  const noiseOpen = Number(match[4]);
+  const noiseClose = Number(match[5]);
+  const glitchOpen = Number(match[6]);
+  const glitchClose = Number(match[7]);
+  const values = {
+    frequencyHz, rssiOpen, rssiClose, noiseOpen, noiseClose,
+    glitchOpen, glitchClose,
+  };
+  return squelchCalibrationValid(values) ? values : null;
+}
+
+function squelchCalibrationValid(value) {
+  return Number.isSafeInteger(value.frequencyHz) && value.frequencyHz > 0
+    && value.frequencyHz <= 0xFFFFFFFF
+    && Number.isInteger(value.rssiOpen) && value.rssiOpen >= 0 && value.rssiOpen <= 255
+    && Number.isInteger(value.rssiClose) && value.rssiClose >= 0
+    && value.rssiClose <= value.rssiOpen
+    && Number.isInteger(value.noiseOpen) && value.noiseOpen >= 0 && value.noiseOpen <= 127
+    && Number.isInteger(value.noiseClose) && value.noiseClose >= value.noiseOpen
+    && value.noiseClose <= 127
+    && Number.isInteger(value.glitchOpen) && value.glitchOpen >= 0
+    && value.glitchOpen <= 255
+    && Number.isInteger(value.glitchClose) && value.glitchClose >= value.glitchOpen
+    && value.glitchClose <= 255;
+}
+
+function readSquelchCalibration(control) {
+  const read = (name) => Number(control.querySelector(`[data-sql-${name}]`)?.value);
+  return {
+    frequencyHz: Number(control.dataset.calFrequencyHz),
+    rssiOpen: read('rssi-open'),
+    rssiClose: read('rssi-close'),
+    noiseOpen: read('noise-open'),
+    noiseClose: read('noise-close'),
+    glitchOpen: read('glitch-open'),
+    glitchClose: read('glitch-close'),
+  };
+}
+
+function formatSquelchCalibration(value) {
+  return `${value.frequencyHz}:${value.rssiOpen},${value.rssiClose},${value.noiseOpen},${value.noiseClose},${value.glitchOpen},${value.glitchClose}`;
+}
+
+function setSquelchCalibrationValidity(control, valid) {
+  const message = valid ? '' : 'RSSI 0-255 (close at or below open); noise 0-127 and glitch 0-255 (close at or above open)';
+  for (const field of control.querySelectorAll('[data-sql-edit]')) {
+    field.setCustomValidity(message);
+  }
+}
+
+function formatCalibrationFrequency(frequencyHz) {
+  return (frequencyHz / 1000000).toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+function calibrationDutyFields(control) {
+  return [...control.querySelectorAll('[data-cal-duty]')];
+}
+
+function readCalibrationDuty(control) {
+  return calibrationDutyFields(control).map((field) => {
+    const raw = field.value.trim();
+    if (raw === '') return Number.NaN;
+    const percent = Number(raw);
+    const permille = Math.round(percent * 10);
+    return Number.isFinite(percent) && Math.abs(percent * 10 - permille) < 1e-9
+      ? permille
+      : Number.NaN;
+  });
+}
+
+function calibrationDutyValid(duty) {
+  return duty.length === 6 && duty.every((value, index) => Number.isInteger(value)
+    && value >= 1 && value <= 1000 && (index === 0 || value > duty[index - 1]));
+}
+
+function setCalibrationValidity(control, valid) {
+  const message = valid ? '' : 'Enter six strictly rising PWM values, 0.1 to 100.0 % in steps of 0.1 %';
+  for (const field of calibrationDutyFields(control)) field.setCustomValidity(message);
+}
+
 function createSettingRow(it) {
-  const row = document.createElement('label');
+  const complex = it.type === 'calibrationPoint' || it.type === 'squelchCalibrationPoint';
+  const dnsLevel = ['aidns', 'amdns'].includes(it.key);
+  const row = document.createElement(complex || dnsLevel ? 'div' : 'label');
   row.className = it.type === 'check' ? 'setting-row setting-row-check' : 'setting-row';
+  if (complex) row.classList.add('setting-row-wide');
   if (it.type === 'check') {
     row.innerHTML = `<input type="checkbox" data-skey="${it.key}" data-stype="check"><span>${escapeHtml(it.label)}</span>`;
   } else if (it.type === 'select') {
     const opts = it.options.map(([v, lbl]) => `<option value="${v}">${escapeHtml(lbl)}</option>`).join('');
-    row.innerHTML = `<span>${escapeHtml(it.label)}</span><select class="ch-select" data-skey="${it.key}" data-stype="select">${opts}</select>`;
+    const select = `<select class="ch-select" data-skey="${it.key}" data-stype="select" aria-label="${escapeHtml(it.label)}">${opts}</select>`;
+    row.innerHTML = dnsLevel
+      ? `<span>${escapeHtml(it.label)}</span><div>${select} <button type="button" class="btn-text" data-aidns-activate="${it.key}">Apply</button></div>`
+      : `<span>${escapeHtml(it.label)}</span>${select}`;
+  } else if (it.type === 'status') {
+    const opts = it.options.map(([v, lbl]) => `<option value="${v}">${escapeHtml(lbl)}</option>`).join('');
+    row.innerHTML = `<span>${escapeHtml(it.label)}</span><select class="ch-select" data-skey="${it.key}" data-stype="status" disabled>${opts}</select>`;
   } else if (it.type === 'coord') {
     row.innerHTML = `<span>${escapeHtml(it.label)}</span><input type="number" step="0.0001" min="${it.min}" max="${it.max}" class="ch-input mono" data-skey="${it.key}" data-stype="coord">`;
   } else if (it.type === 'number') {
-    row.innerHTML = `<span>${escapeHtml(it.label)}</span><input type="number" min="${it.min}" max="${it.max}" class="ch-input mono" data-skey="${it.key}" data-stype="number">`;
+    row.innerHTML = `<span>${escapeHtml(it.label)}</span><input type="number" min="${it.min}" max="${it.max}" step="${it.step || 1}" class="ch-input mono" data-skey="${it.key}" data-stype="number">`;
+  } else if (it.type === 'calibrationPoint') {
+    const dutyInputs = [5, 6, 7, 8, 9, 10].map((watts, index) => `
+      <label style="display:flex;flex-direction:column;gap:2px;min-width:0">
+        <span style="font-size:.68rem;text-align:center">${watts} W</span>
+        <input type="number" min="0.1" max="100" step="0.1" inputmode="decimal"
+          class="ch-input mono" data-cal-duty="${index}" aria-label="PWM for ${watts} W"
+          title="${index === 0 ? 'The factory 5 W point is fixed' : `PWM for ${watts} W: 0.1-100.0 %`}"
+          ${index === 0 ? 'readonly aria-readonly="true"' : ''}>
+      </label>`).join('');
+    row.innerHTML = `
+      <span>${escapeHtml(it.label)} — PWM, %</span>
+      <div data-skey="${it.key}" data-stype="calibrationPoint"
+        style="display:flex;align-items:flex-end;gap:6px;min-width:0">
+        <label style="display:flex;flex-direction:column;gap:2px;flex:0 0 6rem">
+          <span style="font-size:.68rem;text-align:center">MHz</span>
+          <input type="text" class="ch-input mono" data-cal-frequency readonly
+            aria-label="Factory calibration frequency">
+        </label>
+        <span style="display:grid;grid-template-columns:repeat(6,minmax(2.6rem,1fr));gap:3px;min-width:0;flex:1">
+          ${dutyInputs}
+        </span>
+      </div>`;
+  } else if (it.type === 'squelchCalibrationPoint') {
+    row.innerHTML = `
+      <span>${escapeHtml(it.label)}</span>
+      <div data-skey="${it.key}" data-stype="squelchCalibrationPoint"
+        class="sql-cal-row">
+        <label><span>MHz</span><input type="text" class="ch-input mono" data-sql-frequency readonly></label>
+        <label><span>RSSI open</span><input type="number" min="0" max="255" step="1" class="ch-input mono" data-sql-edit data-sql-rssi-open></label>
+        <label><span>RSSI close</span><input type="number" min="0" max="255" step="1" class="ch-input mono" data-sql-edit data-sql-rssi-close></label>
+        <label><span>Noise open</span><input type="number" min="0" max="127" step="1" class="ch-input mono" data-sql-edit data-sql-noise-open></label>
+        <label><span>Noise close</span><input type="number" min="0" max="127" step="1" class="ch-input mono" data-sql-edit data-sql-noise-close></label>
+        <label><span>Glitch open</span><input type="number" min="0" max="255" step="1" class="ch-input mono" data-sql-edit data-sql-glitch-open></label>
+        <label><span>Glitch close</span><input type="number" min="0" max="255" step="1" class="ch-input mono" data-sql-edit data-sql-glitch-close></label>
+        <label><span>Live RSSI</span><input type="text" class="ch-input mono sql-live" data-sql-live-rssi value="—" readonly></label>
+        <label><span>Live noise</span><input type="text" class="ch-input mono sql-live" data-sql-live-noise value="—" readonly></label>
+        <label><span>Live glitch</span><input type="text" class="ch-input mono sql-live" data-sql-live-glitch value="—" readonly></label>
+      </div>`;
+  } else if (it.type === 'readonly') {
+    row.innerHTML = `<span>${escapeHtml(it.label)}</span><input type="text" class="ch-input mono" data-skey="${it.key}" data-stype="readonly" readonly>`;
   } else {
     row.innerHTML = `<span>${escapeHtml(it.label)}</span><input type="text" maxlength="${it.maxLen || 32}" class="ch-input mono" data-skey="${it.key}" data-stype="text">`;
   }
   return row;
 }
 
-function renderRadioSettingsPanel(settings) {
+function renderRadioSettingsPanel(settings, confirmedKeys = new Set()) {
   if (!els.monitorSettingsBody) return;
   if (!settings || Object.keys(settings).length === 0) {
     els.monitorSettingsBody.innerHTML = '<p class="helper-text">Connect your radio in normal power-on mode to view and change live radio settings.</p>';
@@ -4207,10 +4861,11 @@ function renderRadioSettingsPanel(settings) {
     let sec = groupsWrap.querySelector(`.settings-group[data-sgroup="${gi}"]`);
     let grid;
     if (!sec) {
-      sec = document.createElement('div');
+      sec = document.createElement(grp.folded ? 'details' : 'div');
       sec.className = 'settings-group';
       sec.dataset.sgroup = String(gi);
-      sec.innerHTML = `<h4 class="settings-group-title">${escapeHtml(grp.title)}</h4>`;
+      const title = `<h4 class="settings-group-title">${escapeHtml(grp.title)}</h4>`;
+      sec.innerHTML = `${grp.folded ? `<summary>${title}</summary>` : title}${grp.description ? `<p class="helper-text settings-group-description">${escapeHtml(grp.description)}</p>` : ''}`;
       grid = document.createElement('div');
       grid.className = 'settings-grid';
       sec.appendChild(grid);
@@ -4229,8 +4884,8 @@ function renderRadioSettingsPanel(settings) {
   // Update field values without clobbering the currently focused input!
   const active = document.activeElement;
   for (const input of els.monitorSettingsBody.querySelectorAll('[data-skey]')) {
-    if (input === active) continue;
     const key = input.dataset.skey;
+    if (!confirmedKeys.has(key) && (input === active || input.contains(active))) continue;
     if (!Object.prototype.hasOwnProperty.call(settings, key)) continue;
     const raw = settings[key];
     const stype = input.dataset.stype;
@@ -4239,6 +4894,34 @@ function renderRadioSettingsPanel(settings) {
     } else if (stype === 'coord') {
       const n = Number(raw);
       input.value = Number.isFinite(n) ? (n / 10000).toFixed(4) : '0.0000';
+    } else if (stype === 'calibrationPoint') {
+      const parsed = parsePowerCalibrationValue(raw);
+      const frequency = input.querySelector('[data-cal-frequency]');
+      const fields = calibrationDutyFields(input);
+      input.dataset.calFrequencyHz = parsed ? String(parsed.frequencyHz) : '';
+      if (frequency) {
+        frequency.value = parsed ? formatCalibrationFrequency(parsed.frequencyHz) : 'Error';
+      }
+      fields.forEach((field, index) => {
+        field.value = parsed ? (parsed.duty[index] / 10).toFixed(1) : '';
+      });
+      setCalibrationValidity(input, Boolean(parsed) && calibrationDutyValid(parsed.duty));
+    } else if (stype === 'squelchCalibrationPoint') {
+      const parsed = parseSquelchCalibrationValue(raw);
+      input.dataset.calFrequencyHz = parsed ? String(parsed.frequencyHz) : '';
+      const frequency = input.querySelector('[data-sql-frequency]');
+      if (frequency) frequency.value = parsed ? formatCalibrationFrequency(parsed.frequencyHz) : 'Error';
+      const put = (name, value) => {
+        const field = input.querySelector(`[data-sql-${name}]`);
+        if (field) field.value = parsed ? String(value) : '';
+      };
+      put('rssi-open', parsed?.rssiOpen);
+      put('rssi-close', parsed?.rssiClose);
+      put('noise-open', parsed?.noiseOpen);
+      put('noise-close', parsed?.noiseClose);
+      put('glitch-open', parsed?.glitchOpen);
+      put('glitch-close', parsed?.glitchClose);
+      setSquelchCalibrationValidity(input, Boolean(parsed));
     } else {
       input.value = raw;
     }
@@ -4251,8 +4934,56 @@ function renderRadioSettingsPanel(settings) {
 
 function handleMonitorSettings(settings) {
   markMonitorPacketSeen();
+  const parsedRevision = /^\d+$/.test(settings.srev || '')
+    ? Number(settings.srev)
+    : Number.NaN;
+  const revision = Number.isSafeInteger(parsedRevision) && parsedRevision <= 0xFFFFFFFF
+    ? parsedRevision >>> 0
+    : null;
+  const parsedAckToken = /^\d+$/.test(settings.sack || '')
+    ? Number(settings.sack)
+    : Number.NaN;
+  const ackToken = Number.isSafeInteger(parsedAckToken) && parsedAckToken <= 0xFFFFFFFF
+    ? parsedAckToken >>> 0
+    : null;
+  const confirmedKeys = new Set();
+  let aiDnsSaved = false;
+  let amDnsSaved = false;
+  const pending = monitor.settingInFlight;
+  if (pending && revision !== null && ackToken === pending.token
+      && revision !== pending.baseRevision) {
+    confirmedKeys.add(pending.key);
+    clearSettingAckTimer();
+    monitor.settingInFlight = null;
+    const dnsSetting = ['aidns', 'amdns'].includes(pending.key);
+    const accepted = settings.sok !== '0'
+      && (!dnsSetting || settings.sok === '1')
+      && Object.prototype.hasOwnProperty.call(settings, pending.key)
+      && settings[pending.key] === pending.value;
+    if (!accepted) {
+      setMonitorError(dnsSetting
+        ? `${pending.key === 'amdns' ? 'AM DNS RX' : 'DNS RX'} was not confirmed as saved to flash. Check the setting or try again.`
+        : `The radio refused the value of "${pending.key}"; its own value is shown again.`);
+    } else if (pending.key === 'aidns') {
+      aiDnsSaved = true;
+    } else if (pending.key === 'amdns') {
+      amDnsSaved = true;
+    }
+  }
+  if (revision !== null) monitor.settingsRevision = revision;
+  if (monitor.settingsResyncPending && revision !== null) {
+    monitor.settingsResyncPending = false;
+    clearSettingAckTimer();
+  }
   monitor.lastSettings = { ...(monitor.lastSettings || {}), ...settings };
-  renderRadioSettingsPanel(monitor.lastSettings);
+  renderRadioSettingsPanel(monitor.lastSettings, confirmedKeys);
+  if (aiDnsSaved && els.monitorSettingsStatus) {
+    els.monitorSettingsStatus.textContent = 'DNS RX level saved to flash and confirmed by the radio.';
+  }
+  if (amDnsSaved && els.monitorSettingsStatus) {
+    els.monitorSettingsStatus.textContent = 'AM DNS RX level saved to flash and confirmed by the radio.';
+  }
+  pumpSettingQueue();
 }
 
 // --- WEB-17: 4x Nearest-Neighbor PNG Screenshot & 8 kHz 16-bit WAV Recorder ---
@@ -4374,6 +5105,33 @@ function handleMonitorStatus(st) {
   const modeName = MODE_LETTER_NAME[modeLetter] || modeLetter || '--';
   els.monModeBadge.textContent = modeName;
 
+  if (els.monAiStats) {
+    const show = modeLetter === 'F' && st.ai !== undefined;
+    els.monAiStats.classList.toggle('hidden', !show);
+    if (show) {
+      const amProfile = st.aiam === '1';
+      const fmState = els.monitorSettingsBody?.querySelector('[data-skey="aidnsrun"]');
+      const amState = els.monitorSettingsBody?.querySelector('[data-skey="amdnsrun"]');
+      if (fmState) fmState.value = amProfile ? (Number(monitor.lastSettings?.aidns) > 0 ? '1' : '0') : String(st.ai);
+      if (amState) amState.value = amProfile ? String(st.ai) : (Number(monitor.lastSettings?.amdns) > 0 ? '1' : '0');
+      const dnsState = ['off', amProfile ? 'waiting for AM' : 'waiting for FM', 'cleaning', 'stopped: too slow'][Number(st.ai)] || '—';
+      const text = [`${amProfile ? 'AM DNS RX' : 'DNS RX'}: ${dnsState}`];
+      const samples = Number(st.ais);
+      if (samples > 0) {
+        text.push(`${st.aiw}% processed`);
+        text.push(`${Math.round(Number(st.aic) * 100 / samples)}% of samples changed`);
+        const dry = Number(st.aid);
+        const out = Number(st.aio);
+        if (dry > 0 && out > 0) {
+          text.push(`level ${(20 * Math.log10(out / dry)).toFixed(1)} dB`);
+        }
+        if (Number(st.ain) > 0) text.push(`${st.ain} frames`);
+        if (Number(st.aim) > 0) text.push(`longest block ${st.aim} ms`);
+      }
+      els.monAiStats.textContent = text.join(' · ');
+    } else els.monAiStats.textContent = '';
+  }
+
   // Highlight active mode button
   for (const btn of els.monitorModeSwitcher.querySelectorAll('.mode-btn')) {
     btn.classList.toggle('active', btn.dataset.modeChar === modeLetter);
@@ -4385,6 +5143,28 @@ function handleMonitorStatus(st) {
     const pct = Math.max(0, Math.min(100, ((rssi + 130) / 80) * 100));
     els.monRssiFill.style.width = `${pct.toFixed(0)}%`;
     els.monRssiText.textContent = `${rssi} dBm`;
+  }
+
+  // Fill raw BK4819 indicators when tuned to a calibration frequency.
+  const rawRssi = Number(st.rr);
+  const noise = Number(st.n);
+  const glitch = Number(st.g);
+  if (Number.isFinite(freqHz) && freqHz > 0
+      && els.monitorSettingsBody) {
+    for (const row of els.monitorSettingsBody.querySelectorAll('[data-stype="squelchCalibrationPoint"]')) {
+      const rowHz = Number(row.dataset.calFrequencyHz);
+      if (!Number.isFinite(rowHz) || Math.abs(rowHz - freqHz) > 25000) continue;
+      const rssiField = row.querySelector('[data-sql-live-rssi]');
+      const noiseField = row.querySelector('[data-sql-live-noise]');
+      const glitchField = row.querySelector('[data-sql-live-glitch]');
+      if (rssiField && Number.isFinite(rawRssi)) {
+        rssiField.value = String(rawRssi);
+      }
+      if (noiseField && Number.isFinite(noise)) noiseField.value = String(noise);
+      if (glitchField && Number.isFinite(glitch)) {
+        glitchField.value = String(glitch);
+      }
+    }
   }
 
   // RX / TX / IDLE pill
@@ -4495,7 +5275,16 @@ function initMonitorObjects() {
       monitor.connected = true;
       monitor.hasFrame = false;
       monitor.hasPacket = false;
+      monitor.lastStatus = null;
+      monitor.snapshotPending = null;
+      monitor.snapshotError = '';
       monitor.lastSettings = null;
+      monitor.settingsRevision = null;
+      monitor.settingsQueue = [];
+      monitor.settingInFlight = null;
+      monitor.settingsResyncPending = false;
+      monitor.settingsResyncRequestInFlight = false;
+      clearSettingAckTimer();
       setMonitorError('');
       els.monitorCanvasOverlay.textContent = 'Connected \u2014 waiting for radio screen...';
       els.monitorCanvasOverlay.classList.remove('hidden');
@@ -4505,22 +5294,35 @@ function initMonitorObjects() {
       renderMonitorFeed();
       startMonitorWatchdog();
       // Request immediate full screen + settings snapshot
-      monitor.client.requestScreen().catch(() => {});
-      monitor.client.requestSettings().catch(() => {});
+      requestMonitorSnapshot(true, true);
     },
     onDisconnect: (err) => {
+      if (els.monAiStats) {
+        els.monAiStats.textContent = '';
+        els.monAiStats.classList.add('hidden');
+      }
       clearMonitorWatchdog();
       if (monitor.recording) toggleWavRecording();
       monitor.connected = false;
       monitor.hasFrame = false;
       monitor.hasPacket = false;
+      monitor.lastStatus = null;
+      monitor.snapshotPending = null;
+      monitor.snapshotError = '';
       monitor.lastCallSig = '';
       monitor.lastInfo = null;
       monitor.lastSettings = null;
+      monitor.settingsRevision = null;
+      monitor.settingsQueue = [];
+      monitor.settingInFlight = null;
+      monitor.settingsResyncPending = false;
+      monitor.settingsResyncRequestInFlight = false;
+      clearSettingAckTimer();
       for (const t of monitor.settingsTimers.values()) clearTimeout(t);
       monitor.settingsTimers.clear();
       els.monitorCanvasOverlay.textContent = 'Connect your powered-on radio to mirror its screen live';
       els.monitorCanvasOverlay.classList.remove('hidden');
+      els.btnMonitorConnect.title = '';
       els.monitorRtxPill.textContent = 'OFFLINE';
       els.monitorRtxPill.className = 'status-pill pill-offline';
       els.monitorBatPill.textContent = 'BAT --%';
@@ -4546,7 +5348,10 @@ async function connectMonitor() {
     const port = await requestRadioPort();
     await monitor.client.connect(port);
   } catch (err) {
-    if (err && err.name === 'NotFoundError') return; // User cancelled port picker
+    if (err && err.name === 'NotFoundError') {
+      setMonitorError('No COM port selected. If the cable is not in the list, turn on "Show all ports" and connect again.');
+      return;
+    }
     setMonitorError(formatSerialError(err));
   } finally {
     setBusy(false);
@@ -4657,6 +5462,7 @@ function init() {
   els.btnRestore.addEventListener('click', runRestore);
   if (els.btnRestoreSettings) els.btnRestoreSettings.addEventListener('click', runSettingsRestore);
   els.btnFlash.addEventListener('click', runFlash);
+  if (els.btnVerifyWrite) els.btnVerifyWrite.addEventListener('click', runVerifyWrite);
 
   els.btnCopyLog.addEventListener('click', async () => {
     try {
@@ -4699,6 +5505,10 @@ function init() {
 
   els.chImportInput.addEventListener('change', handleChannelImport);
 
+  if (els.btnChApplyBandPower) {
+    els.btnChApplyBandPower.addEventListener('click', applyBandPowerToChannels);
+  }
+
   els.btnChAdd.addEventListener('click', () => {
     hideResult(els.chResult);
     const n = chState.model.channels.length + 1;
@@ -4708,6 +5518,7 @@ function init() {
       rxHz: 146520000,
       txHz: 146520000,
       bw: 25000,
+      power: 50,
       rxOnly: false,
       rxTone: '',
       txTone: '',
@@ -5020,6 +5831,8 @@ function init() {
         sendSettingDebounced(key, el.checked ? '1' : '0', true);
       } else if (stype === 'select') {
         sendSettingDebounced(key, el.value, true);
+      } else if (stype === 'readonly' || stype === 'status') {
+        return;
       } else if (stype === 'coord') {
         const deg = parseFloat(el.value);
         if (Number.isFinite(deg)) {
@@ -5030,12 +5843,35 @@ function init() {
         if (raw !== '' && /^-?\d+$/.test(raw)) {
           sendSettingDebounced(key, raw, immediate);
         }
+      } else if (stype === 'calibrationPoint') {
+        const frequencyHz = el.dataset.calFrequencyHz || '';
+        const duty = readCalibrationDuty(el);
+        const valid = /^[1-9]\d*$/.test(frequencyHz) && calibrationDutyValid(duty);
+        setCalibrationValidity(el, valid);
+        if (valid && immediate) {
+          sendSettingDebounced(key, `${frequencyHz}:${duty.join(',')}`, true);
+        }
+      } else if (stype === 'squelchCalibrationPoint') {
+        const value = readSquelchCalibration(el);
+        const valid = squelchCalibrationValid(value);
+        setSquelchCalibrationValidity(el, valid);
+        if (valid && immediate) {
+          sendSettingDebounced(key, formatSquelchCalibration(value), true);
+        }
       } else {
         sendSettingDebounced(key, el.value, immediate);
       }
     };
     els.monitorSettingsBody.addEventListener('input', (e) => onSettingEdit(e, false));
     els.monitorSettingsBody.addEventListener('change', (e) => onSettingEdit(e, true));
+    els.monitorSettingsBody.addEventListener('click', (e) => {
+      const button = e.target.closest('[data-aidns-activate]');
+      if (!monitor.connected || !button) return;
+      const key = button.dataset.aidnsActivate;
+      if (!['aidns', 'amdns'].includes(key)) return;
+      const control = els.monitorSettingsBody.querySelector(`[data-skey="${key}"]`);
+      if (control) sendSettingDebounced(key, control.value, true);
+    });
   }
 
   const setFeedFilter = (filter) => {

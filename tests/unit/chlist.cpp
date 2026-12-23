@@ -68,6 +68,29 @@ TEST_CASE("Channel list image is read", "[chlist]")
     REQUIRE(chlist_open(image.data(), image.size()) == 0);
 }
 
+/** The image as before version 3: channels of 20 bytes, without the power */
+static std::vector<uint8_t> withoutPower(const std::vector<uint8_t> &v3)
+{
+    size_t n = v3[16] | (v3[17] << 8);
+    std::vector<uint8_t> v(v3.begin(), v3.begin() + CHLIST_HEADER_SIZE);
+    for (size_t i = 0; i < n; i++) {
+        auto at = v3.begin() + (long)(CHLIST_HEADER_SIZE + 24 * i);
+        v.insert(v.end(), at, at + 20);
+    }
+    v.insert(v.end(), v3.begin() + (long)(CHLIST_HEADER_SIZE + 24 * n),
+             v3.end());
+    auto less = [&](size_t at) {
+        uint32_t x;
+        std::memcpy(&x, &v[at], 4);
+        x -= (uint32_t)(4 * n);
+        std::memcpy(&v[at], &x, 4);
+    };
+    less(8);
+    less(28);
+    reseal(v);
+    return v;
+}
+
 TEST_CASE("Damaged channel list images are refused", "[chlist]")
 {
     const std::vector<uint8_t> good = load();
@@ -85,8 +108,32 @@ TEST_CASE("Damaged channel list images are refused", "[chlist]")
     REQUIRE(chlist_open(image.data(), image.size()) == -2);
     image[4] = 0;
     REQUIRE(chlist_open(image.data(), image.size()) == -2);
-    image[4] = 1;
+    for (uint8_t v = 1; v <= 2; v++) {
+        image = withoutPower(good);
+        image[4] = v;
+        REQUIRE(chlist_open(image.data(), image.size()) == 0);
+        struct chlistChannel ch;
+        REQUIRE(chlist_channel(0, &ch));
+        REQUIRE(ch.power == 0);
+    }
+
+    // A power the radio does not have
+    for (uint8_t p : { 0, 40, 55, 110 }) {
+        image = good;
+        image[CHLIST_HEADER_SIZE + 20] = p;
+        reseal(image);
+        REQUIRE(chlist_open(image.data(), image.size()) == -5);
+    }
+    image = good;
+    image[CHLIST_HEADER_SIZE + 20] = 100;
+    reseal(image);
     REQUIRE(chlist_open(image.data(), image.size()) == 0);
+    struct chlistChannel ch;
+    REQUIRE(chlist_channel(0, &ch));
+    REQUIRE(ch.power == 10000);
+    REQUIRE(chlist_open(good.data(), good.size()) == 0);
+    REQUIRE(chlist_channel(0, &ch));
+    REQUIRE(ch.power == 5000);
 
     // Cut short
     REQUIRE(chlist_open(good.data(), good.size() - 1) == -3);
@@ -288,7 +335,7 @@ TEST_CASE("P25X multi-system talkgroups and channel extra byte", "[chlist]")
     body.insert(body.end(), chNames, chNames + sizeof(chNames));
 
     std::vector<uint8_t> image = { 'O', 'C', 'H', 'L' };
-    put16(image, CHLIST_VERSION);
+    put16(image, 2u); /* Version 2: channels have no power */
     put16(image, CHLIST_HEADER_SIZE);
     put32(image, (uint32_t)(CHLIST_HEADER_SIZE + body.size()));
     put32(image, chlist_crc32(body.data(), body.size()));
@@ -335,6 +382,7 @@ TEST_CASE("P25X multi-system talkgroups and channel extra byte", "[chlist]")
     REQUIRE(chlist_channel(0, &ch));
     REQUIRE(ch.reserved == 0x34u);
     REQUIRE(ch.extra == 0x12u);
+    REQUIRE(ch.power == 0u);
 
     uint8_t fl = 0u;
     uint8_t prio = 0u;

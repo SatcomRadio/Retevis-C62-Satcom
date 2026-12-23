@@ -190,6 +190,33 @@ void audio_setMicMonitor(bool on);
  */
 void audio_setRxRecord(bool on);
 
+/**
+ * Noise reduction of the received audio on its way from the radio to the
+ * speaker (core/rx_nr.h). Implemented only by radios with CONFIG_RX_NR.
+ *
+ * @param level: 0 for off, to RX_NR_LEVELS.
+ * @param am: the audio is airband AM.
+ */
+void audio_setRxNr(uint8_t level, bool am);
+
+/** What the noise reduction is doing, over the last second */
+struct rxNrStats
+{
+    uint8_t state;      /**< 0 off, 1 waiting for a signal, 2 working,
+                             3 stopped: it took too long             */
+    bool am;            /**< Airband AM, else FM                     */
+    uint32_t samples;   /**< Samples counted below                   */
+    uint32_t done;      /**< Of them, processed                      */
+    uint32_t changed;   /**< Of them, not the same as before         */
+    uint32_t frames;    /**< Windows processed since it started      */
+    uint32_t in;        /**< Average level before, 0 to 32767        */
+    uint32_t out;       /**< Average level after                     */
+    uint32_t maxUs;     /**< Longest time taken by a block           */
+};
+
+/** Read the above. Implemented only by radios with CONFIG_RX_NR. */
+void audio_getRxNrStats(struct rxNrStats *s);
+
 #ifdef __cplusplus
 }
 #endif

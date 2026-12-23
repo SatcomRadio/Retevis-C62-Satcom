@@ -9,6 +9,9 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "core/airband.h"
+#include "core/utils.h"
+#include "hwconfig.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -37,9 +40,23 @@ extern "C" {
 /**
  * While the scope is open, an RF squelch at or under this level, dBm, counts
  * as closed: noise would hold it open (C62 floor -101..-104 dBm) and no sweep
- * would finish. Squelch 0-6 sweep silently, 7 (-97 dBm) and up listen.
+ * would finish.
  */
 #define SPECTRUM_SQL_FLOOR_DBM (-100)
+
+/**
+ * @return true if noise holds the FM mode's squelch open at this level: at
+ * level 0, and where it goes by the RSSI alone up to the floor above.
+ */
+static inline bool spectrum_sqlOnNoise(uint8_t level, uint32_t hz)
+{
+#ifdef CONFIG_NOISE_SQUELCH
+    if (!airband_contains(hz))
+        return level == 0;
+#endif
+    (void)hz;
+    return sql_levelToDbm(level) <= SPECTRUM_SQL_FLOOR_DBM;
+}
 
 /**
  * Frequency of a point.

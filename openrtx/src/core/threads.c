@@ -162,7 +162,6 @@ void *ui_threadFunc(void *arg)
             rtx_cfg.rxFrequency = state.channel.rx_frequency;
             rtx_cfg.txFrequency = state.channel.tx_frequency;
             rtx_cfg.txPower     = state.channel.power;
-            rtx_cfg.sqlLevel    = state.settings.sqlLevel;
             rtx_cfg.rxToneEn    = state.channel.fm.rxToneEn;
             rtx_cfg.rxTone      = toneConfig(state.channel.fm.rxTone,
                                              state.channel.rxDcs,
@@ -191,11 +190,22 @@ void *ui_threadFunc(void *arg)
                 rtx_cfg.txTone   = tmpTone;
             }
 
-            // Staged low battery (SYS-04): cap TX power to 1 W at <= 10%
+            // The squelch of the band received, reversed or watched
+            freq_t sqlFreq = rtx_cfg.rxFrequency;
+            if(ui_dwActive() && (state.settings.dwFreq != 0))
+                sqlFreq = state.settings.dwFreq;
+            rtx_cfg.sqlLevel = settings_sqlLevel(&state.settings, sqlFreq);
+
+            // Staged low battery (SYS-04): cap TX power to the lowest at <= 10%
+#ifdef PLATFORM_C62
+            const uint32_t lowPower = 5000u;
+#else
+            const uint32_t lowPower = 1000u;
+#endif
             if(!state.charging && (state.charge <= 10u)
-               && (rtx_cfg.txPower > 1000u))
+               && (rtx_cfg.txPower > lowPower))
             {
-                rtx_cfg.txPower = 1000u;
+                rtx_cfg.txPower = lowPower;
             }
 
             // Enable Tx if channel allows it and we are in UI main screen

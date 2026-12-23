@@ -70,8 +70,19 @@ extern "C" {
 
 /* FM VOX: transmit while talking, from the microphone level */
 #define CONFIG_VOX
-/* Two settings bytes left by the AI noise reduction, removed (settings.h) */
+/* Two settings bytes for the noise reduction levels (settings.h) */
 #define CONFIG_SETTINGS_NR_GAP
+/* Noise reduction of received FM and AM (core/rx_nr.h), state in PSRAM */
+#define CONFIG_RX_NR
+#define CONFIG_RX_NR_SECTION ".psram_section"
+/* FM squelch on noise and glitches as well as RSSI (core/noise_squelch.h) */
+#define CONFIG_NOISE_SQUELCH
+/* The squelch is set for VHF and UHF apart (settings.h) */
+#define CONFIG_SQL_PER_BAND
+/* FM mode receives the airband, 118-137 MHz, as AM (core/airband.h) */
+#define CONFIG_AIRBAND_AM
+/* Receives where it may not transmit: the airband (radio_txFreqAllowed()) */
+#define CONFIG_TX_BAND_CHECK
 /* Broadcast FM radio, 87.5-108 MHz, on the BK1080 (Menu > FM radio) */
 #define CONFIG_BCAST_FM
 /* Instant replay of what was received, FM and digital (P2), 15 s in PSRAM */

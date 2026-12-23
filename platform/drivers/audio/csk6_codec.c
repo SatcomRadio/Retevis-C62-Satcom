@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <csk6_cm33/include/cache.h>
 #include <csk6_cm33/include/venus_ap.h>
@@ -23,6 +24,10 @@
 #include "AudioRecord.h"
 #ifdef CONFIG_REPLAY
 #include "core/replay.h"
+#endif
+#ifdef CONFIG_RX_NR
+#include "core/rx_nr.h"
+#include "interfaces/audio.h"
 #endif
 #ifdef C62_BASEBAND_DUMP
 #include "baseband_dump_c62.h"
@@ -521,6 +526,100 @@ void csk6codec_setRxRecord(bool on)
 }
 #endif
 
+#ifdef CONFIG_RX_NR
+/* Asked for by the rtx thread: the level, and bit 7 for AM */
+static volatile uint8_t nr_want;
+#define NR_AM 0x80u
+/* Too slow this many frames in a row: off, rather than breaking the sound,
+ * until it is asked for anew */
+#define NR_SLOW_MAX 5
+
+void csk6codec_setRxNr(uint8_t level, bool am)
+{
+    nr_want = (level == 0) ? 0 : (uint8_t)(level | (am ? NR_AM : 0));
+}
+
+static struct rxNrStats nr_stats; /* Of the last period; under nr_lock */
+static struct k_spinlock nr_lock;
+#define NR_STATS_SAMPLES 48000
+#define NR_FRAME_MAX 960 /* Counted in the statistics */
+
+void csk6codec_getRxNrStats(struct rxNrStats *s)
+{
+    k_spinlock_key_t key = k_spin_lock(&nr_lock);
+    *s = nr_stats;
+    k_spin_unlock(&nr_lock, key);
+    if (nr_want == 0 && s->state != 0)
+        s->state = 0;
+}
+
+/**
+ * Noise reduction of the speaker's side of a frame. Worker only.
+ *
+ * @param stereo: interleaved samples, the speaker first.
+ */
+static void nr_frame(int16_t *stereo, size_t frames)
+{
+    static uint8_t in_use;
+    static uint8_t slow;
+    static struct rxNrStats now;
+    static uint64_t in_sum, out_sum;
+    static int16_t before[NR_FRAME_MAX];
+    uint8_t want = (output_source[SINK_SPK] == SOURCE_RTX) ? nr_want : 0;
+
+    if (want != in_use) {
+        /* Other level, same sound: keep what was learned */
+        if (want == 0 || in_use == 0 || ((want ^ in_use) & NR_AM)) {
+            rxNr_reset();
+            memset(&now, 0, sizeof(now));
+            in_sum = out_sum = 0;
+        }
+        in_use = want;
+        slow = 0;
+    }
+    if (want == 0)
+        return;
+
+    size_t count = MIN(frames, NR_FRAME_MAX);
+    now.am = (want & NR_AM) != 0;
+    now.samples += count;
+    if (slow < NR_SLOW_MAX) {
+        for (size_t n = 0; n < count; n++)
+            before[n] = stereo[2 * n];
+        uint32_t start = k_cycle_get_32();
+        rxNr_process(stereo, frames, 2, want & 0x7f, now.am);
+        uint32_t us = k_cyc_to_us_ceil32(k_cycle_get_32() - start);
+        /* At most half of the time the frame lasts */
+        bool late = us > (uint32_t)(frames * 500000ull / DSP_SAMPLE_RATE);
+        slow = late ? (uint8_t)(slow + 1) : 0;
+        if (slow >= NR_SLOW_MAX)
+            LOG_ERR("Noise reduction off: %u us a frame", (unsigned int)us);
+        now.maxUs = MAX(now.maxUs, us);
+        now.done += count;
+        for (size_t n = 0; n < count; n++) {
+            in_sum += (uint32_t)abs(before[n]);
+            out_sum += (uint32_t)abs(stereo[2 * n]);
+            now.changed += before[n] != stereo[2 * n];
+        }
+    }
+    now.state = (slow >= NR_SLOW_MAX) ? 3 : 2;
+
+    if (now.samples >= NR_STATS_SAMPLES || now.state != nr_stats.state
+        || now.am != nr_stats.am) {
+        now.frames = rxNr_frames();
+        now.in = (now.done > 0) ? (uint32_t)(in_sum / now.done) : 0;
+        now.out = (now.done > 0) ? (uint32_t)(out_sum / now.done) : 0;
+        k_spinlock_key_t key = k_spin_lock(&nr_lock);
+        nr_stats = now;
+        k_spin_unlock(&nr_lock, key);
+        if (now.samples >= NR_STATS_SAMPLES) {
+            memset(&now, 0, sizeof(now));
+            in_sum = out_sum = 0;
+        }
+    }
+}
+#endif
+
 /** Hand a captured sample to the FM outputs taking it from its source */
 static void fm_push(unsigned int source, int16_t sample)
 {
@@ -727,7 +826,15 @@ static void play_frame(void)
         }
     }
     for (size_t n = 0; n < buffer.frameCount; n++) {
-        int32_t spk = output_sample(SINK_SPK);
+        buffer.i16[2 * n] = output_sample(SINK_SPK);
+        buffer.i16[2 * n + 1] = output_sample(SINK_RTX);
+    }
+#ifdef CONFIG_RX_NR
+    nr_frame(buffer.i16, buffer.frameCount);
+#endif
+    /* The key beep on top, not reduced */
+    for (size_t n = 0; n < buffer.frameCount; n++) {
+        int32_t spk = buffer.i16[2 * n];
         if (binc != 0u) {
             spk += beep_sine[beep_phase >> 26];
             beep_phase += binc;
@@ -737,7 +844,6 @@ static void play_frame(void)
                 spk = -32768;
         }
         buffer.i16[2 * n] = (int16_t)spk;
-        buffer.i16[2 * n + 1] = output_sample(SINK_RTX);
 #ifdef C62_PCLINK
         /* The speaker's sound to the PC link, averaged down to 8 kHz */
         static int32_t link_sum;

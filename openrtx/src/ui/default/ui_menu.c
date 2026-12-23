@@ -1642,13 +1642,31 @@ int _ui_getFMValueName(char* buf, uint8_t max_len, uint8_t index)
 
     switch (index) {
         case FM_SQUELCH: {
-            uint8_t level = last_state.settings.sqlLevel;
+            uint8_t level = state_sqlLevel(&last_state);
             if (level == 0)
                 sniprintf(buf, max_len, "%s", currentLanguage->off);
             else
+#ifdef CONFIG_NOISE_SQUELCH
+                sniprintf(buf, max_len, "%u (~%ld dBm)", (unsigned)level,
+                          (long)sql_levelToDbm(level));
+#else
                 sniprintf(buf, max_len, "%ld dBm", (long)sql_levelToDbm(level));
+#endif
             break;
         }
+
+#ifdef CONFIG_RX_NR
+        case FM_NR_FM:
+        case FM_NR_AM: {
+            uint8_t level = settings_rxNr(&last_state.settings,
+                                          index == FM_NR_AM);
+            if (level == 0)
+                sniprintf(buf, max_len, "%s", currentLanguage->off);
+            else
+                sniprintf(buf, max_len, "%u", (unsigned)level);
+            break;
+        }
+#endif
 
         case FM_WIDTH:
             sniprintf(buf, max_len, "%s",
@@ -4044,12 +4062,12 @@ static bool _ui_drawMacroGrid(ui_state_t *ui_state)
 #else
     dmr = false;
 #endif
-    if(last_state.settings.sqlLevel == 0)
+    if(state_sqlLevel(&last_state) == 0)
         sniprintf(sql, sizeof(sql), "Off");
     else
         sniprintf(sql, sizeof(sql), "%u %ld",
-                  (unsigned)last_state.settings.sqlLevel,
-                  (long)sql_levelToDbm(last_state.settings.sqlLevel));
+                  (unsigned)state_sqlLevel(&last_state),
+                  (long)sql_levelToDbm(state_sqlLevel(&last_state)));
     if(last_state.monitor)
         sniprintf(monRev, sizeof(monRev), "MON");
     else if(fm && (ch->rx_frequency != ch->tx_frequency) && last_state.reverse)

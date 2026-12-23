@@ -7,7 +7,8 @@
 #include <string.h>
 #include "core/chlist.h"
 
-#define CHANNEL_SIZE 20
+#define CHANNEL_SIZE_V2 20
+#define CHANNEL_SIZE_V3 24 /* With the power */
 #define FILTER_SIZE 4
 #define ID_SIZE 12
 #define LA_SIZE 8
@@ -27,6 +28,7 @@
 static const uint8_t *img;
 static uint32_t strOffset;
 static uint16_t nChannels, nFilters, nIds, nLas, nRanges;
+static uint32_t channelSize = CHANNEL_SIZE_V2;
 static uint32_t channelsAt, filtersAt, idsAt, lasAt, rangesAt;
 static const uint8_t *dmrImg; /* The DMR contacts extension, NULL if none */
 static uint16_t nDmr, nDmrContacts, nDmrKeys;
@@ -92,6 +94,13 @@ static bool formatOk(const char *f)
     }
 
     return conversions == 1;
+}
+
+/** A channel's power: 5 to 10 W, whole watts, then three zero bytes */
+static bool powerOk(const uint8_t *r)
+{
+    return r[0] >= 50 && r[0] <= 100 && (r[0] % 10) == 0 && r[1] == 0
+        && r[2] == 0 && r[3] == 0;
 }
 
 /**
@@ -242,13 +251,14 @@ int chlist_open(const void *image, size_t maxSize)
         || rd16(p + 6) != CHLIST_HEADER_SIZE)
         return -2;
 
+    uint32_t cs = (rd16(p + 4) >= 3) ? CHANNEL_SIZE_V3 : CHANNEL_SIZE_V2;
     uint32_t size = rd32(p + 8);
     uint16_t nc = rd16(p + 16), nf = rd16(p + 18), ni = rd16(p + 20);
     uint16_t nl = rd16(p + 22), nr = rd16(p + 24);
     uint32_t strAt = rd32(p + 28);
 
     /* Records fill the space up to the strings, which end the image */
-    uint32_t end = CHLIST_HEADER_SIZE + (uint32_t)nc * CHANNEL_SIZE
+    uint32_t end = CHLIST_HEADER_SIZE + (uint32_t)nc * cs
                  + (uint32_t)nf * FILTER_SIZE + (uint32_t)ni * ID_SIZE
                  + (uint32_t)nl * LA_SIZE + (uint32_t)nr * RANGE_SIZE;
     if (size > maxSize || nf > CHLIST_MAX_FILTERS || strAt != end
@@ -261,8 +271,10 @@ int chlist_open(const void *image, size_t maxSize)
 
     /* Every name inside the string table, every range format safe */
     uint32_t at = CHLIST_HEADER_SIZE;
-    for (unsigned i = 0; i < nc; i++, at += CHANNEL_SIZE) {
+    for (unsigned i = 0; i < nc; i++, at += cs) {
         if (!strOk(strAt, size, rd32(p + at + 8)))
+            return -5;
+        if (cs == CHANNEL_SIZE_V3 && !powerOk(p + at + CHANNEL_SIZE_V2))
             return -5;
     }
     for (unsigned i = 0; i < nf; i++, at += FILTER_SIZE) {
@@ -290,7 +302,8 @@ int chlist_open(const void *image, size_t maxSize)
     nLas = nl;
     nRanges = nr;
     channelsAt = CHLIST_HEADER_SIZE;
-    filtersAt = channelsAt + (uint32_t)nc * CHANNEL_SIZE;
+    channelSize = cs;
+    filtersAt = channelsAt + (uint32_t)nc * cs;
     idsAt = filtersAt + (uint32_t)nf * FILTER_SIZE;
     lasAt = idsAt + (uint32_t)ni * ID_SIZE;
     rangesAt = lasAt + (uint32_t)nl * LA_SIZE;
@@ -363,7 +376,7 @@ bool chlist_channel(size_t i, struct chlistChannel *out)
     if (i >= nChannels)
         return false;
 
-    const uint8_t *r = img + channelsAt + i * CHANNEL_SIZE;
+    const uint8_t *r = img + channelsAt + i * channelSize;
     out->rxHz = rd32(r);
     out->txHz = rd32(r + 4);
     out->name = str(rd32(r + 8));
@@ -375,6 +388,7 @@ bool chlist_channel(size_t i, struct chlistChannel *out)
     out->toneFlags = r[17]; /* 0 in images from before DCS */
     out->reserved = r[18];  /* P25 site index (0xFF = none), DMR CC/TS, NXDN LCN lo */
     out->extra = r[19];     /* NXDN LCN hi (0 on older lists) */
+    out->power = (channelSize == CHANNEL_SIZE_V3) ? r[20] * 100u : 0u;
     return true;
 }
 

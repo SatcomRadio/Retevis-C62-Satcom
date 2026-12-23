@@ -159,7 +159,9 @@ enum txRefuseReason
     TX_REFUSE_RX_ONLY,
     TX_REFUSE_BAND,
     TX_REFUSE_LOW_BAT,
-    TX_REFUSE_CODEC
+    TX_REFUSE_CODEC,
+    TX_REFUSE_POWER, /* Not one the radio has, or not calibrated */
+    TX_REFUSE_HW
 };
 
 /** Record a TX refusal reason for the UI to display (thread-safe). */

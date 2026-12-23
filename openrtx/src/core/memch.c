@@ -348,8 +348,9 @@ bool memch_read(uint16_t slot, channel_t *ch)
     ch->rx_only = (r->reserved[0] & MEMCH_M_RX_ONLY) ? 1 : 0;
     ch->rx_frequency = r->rx;
     ch->tx_frequency = r->tx;
-    uint8_t pwr = (r->power > 50u) ? 50u : r->power;
-    ch->power = (uint32_t)pwr * 100u;
+    /* 10 W at most; the C62's 1 and 2.5 W of old records are now 5 W */
+    ch->power = (r->power > 100u) ? CPS_DEFAULT_POWER
+                                  : cps_radioPower(r->power * 100u);
 
     switch (mode) {
         case OPMODE_FM:
@@ -488,7 +489,7 @@ int memch_save(uint16_t slot, const channel_t *ch)
             break;
     }
 
-    uint32_t p = (ch->power + 50) / 100;
+    uint32_t p = (cps_radioPower(ch->power) + 50) / 100;
     r.power = (uint8_t)((p > 255) ? 255 : p);
     if (ch->name[0] != '\0')
         strncpy(r.name, ch->name, MEMCH_NAME_LEN);

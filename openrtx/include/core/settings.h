@@ -103,9 +103,10 @@ typedef struct
     uint8_t txHash1750;           // # while transmitting: 0 DTMF #, 1 1750 Hz
 #endif
 #ifdef CONFIG_SETTINGS_NR_GAP
-    /* Were the AI noise reduction levels (removed): kept, unused, so that
-     * the settings stored after them stay in place */
-    uint8_t _nrReserved[2];
+    /* Noise reduction levels: settings_rxNr() and settings_setRxNr(), as
+     * these bytes may hold what an older firmware left */
+    uint8_t nrFmRaw;
+    uint8_t nrAmRaw;
 #endif
 #ifdef CONFIG_DMR_RX
     /* Zero means show all, as for the TETRA fields */
@@ -133,9 +134,10 @@ typedef struct
     uint32_t dmrTxId;             // This radio's ID, 0 the built-in one
     /* Were DMR's own talk permit, roger beep, VOX level and hang time:
      * unused since those are general settings (talkPermit, rogerBeep,
-     * voxLevel, voxDelay), kept so that the settings after them stay */
-    uint8_t  dmrTalkPermit;
-    uint8_t  dmrRogerBeep;
+     * voxLevel, voxDelay), kept so that the settings after them stay. The
+     * first two are now the squelch levels by band: settings_sqlLevel() */
+    uint8_t  sqlVhfRaw;
+    uint8_t  sqlUhfRaw;
     uint8_t  dmrVoxLevel;
     uint8_t  dmrVoxDelay;
     uint8_t  saveModes;           // Calls saved, bit (1 << mode) for FM,
@@ -246,6 +248,82 @@ static inline void settings_setPagerFreq(settings_t *s, uint32_t hz)
     s->pagerFreqLo = (uint16_t)u;
 }
 
+/*
+ * Squelch level: with CONFIG_SQL_PER_BAND 0 to 9, for VHF and UHF apart, held
+ * as 0xD0 + level in sqlVhfRaw and sqlUhfRaw (sqlLevel, 0 to 15, is what an
+ * older firmware left: settings_migrateSql()). Else sqlLevel, 0 to 15.
+ */
+#ifdef CONFIG_SQL_PER_BAND
+#define SETTINGS_SQL_MAX 9U
+#define SETTINGS_SQL_DEFAULT 7U
+#else
+#define SETTINGS_SQL_MAX 15U
+#endif
+#define SETTINGS_VHF_BELOW_HZ 190000000U
+
+#ifdef CONFIG_SQL_PER_BAND
+static inline bool settings_sqlRawOk(uint8_t raw)
+{
+    return ((raw & 0xF0U) == 0xD0U) && ((raw & 0x0FU) <= SETTINGS_SQL_MAX);
+}
+#endif
+
+/** @return the squelch level for a receive frequency, Hz. */
+static inline uint8_t settings_sqlLevel(const settings_t *s, uint32_t hz)
+{
+#ifdef CONFIG_SQL_PER_BAND
+    uint8_t raw = (hz < SETTINGS_VHF_BELOW_HZ) ? s->sqlVhfRaw : s->sqlUhfRaw;
+    return settings_sqlRawOk(raw) ? (raw & 0x0FU) : SETTINGS_SQL_DEFAULT;
+#else
+    (void) hz;
+    return s->sqlLevel;
+#endif
+}
+
+/** Set the squelch level of the band of a receive frequency, Hz. */
+static inline void settings_setSqlLevel(settings_t *s, uint32_t hz,
+                                        uint8_t level)
+{
+    if(level > SETTINGS_SQL_MAX)
+        level = SETTINGS_SQL_MAX;
+#ifdef CONFIG_SQL_PER_BAND
+    if(hz < SETTINGS_VHF_BELOW_HZ)
+        s->sqlVhfRaw = (uint8_t)(0xD0U | level);
+    else
+        s->sqlUhfRaw = (uint8_t)(0xD0U | level);
+#else
+    (void) hz;
+    s->sqlLevel = level;
+#endif
+}
+
+#ifdef CONFIG_SETTINGS_NR_GAP
+/*
+ * Noise reduction level (core/rx_nr.h), of FM or airband AM: 0 off, 1 to 10.
+ * Stored as 0xA0 (FM) or 0xB0 (AM) + level; any other value is off.
+ */
+static inline uint8_t settings_rxNr(const settings_t *s, bool am)
+{
+    uint8_t raw = am ? s->nrAmRaw : s->nrFmRaw;
+    uint8_t level = raw & 0x0FU;
+    if(((raw & 0xF0U) != (am ? 0xB0U : 0xA0U)) || (level > 10U))
+        return 0;
+    return level;
+}
+
+static inline void settings_setRxNr(settings_t *s, bool am, uint8_t level)
+{
+    if(level > 10U)
+        level = 10U;
+    uint8_t raw = (level == 0U) ? 0U
+                                : (uint8_t)((am ? 0xB0U : 0xA0U) | level);
+    if(am)
+        s->nrAmRaw = raw;
+    else
+        s->nrFmRaw = raw;
+}
+#endif
+
 #ifdef __cplusplus
 static_assert(sizeof(settings_t) <= 254,
               "settings_t exceeds eeep 254-byte record limit");
@@ -309,7 +387,8 @@ static const settings_t default_settings =
     0,                            // # sends DTMF # while transmitting
 #endif
 #ifdef CONFIG_SETTINGS_NR_GAP
-    { 0 },                        // not used
+    0,                            // FM noise reduction off
+    0,                            // AM noise reduction off
 #endif
 #ifdef CONFIG_DMR_RX
     0,                            // Both timeslots
@@ -326,8 +405,8 @@ static const settings_t default_settings =
     0,                            // DMR colour code 1
     0,                            // DMR built-in talkgroup
     0,                            // DMR built-in ID
-    0,                            // DMR no talk permit tone
-    0,                            // DMR no roger beep
+    0,                            // VHF squelch: the default level
+    0,                            // UHF squelch: the default level
     0,                            // DMR VOX off
     1,                            // DMR VOX hang time 1 s
     0,                            // No calls saved

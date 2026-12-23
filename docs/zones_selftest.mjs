@@ -11,8 +11,8 @@ const r = makeEmptyRegion();
 r.current = 3;
 r.zones[0].name = 'Local';
 r.zones[3].name = 'Digital';
-r.zones[0].slots[0] = makeZoneChannel({ name: 'FM CTCSS', rxHz: 145175000, txHz: 144575000, rxTone: '123.0', txTone: '67.0', power: 10 });
-r.zones[0].slots[5] = makeZoneChannel({ name: 'FM DCS', wide: false, rxTone: 'D023N', txTone: 'D754I', rxOnly: true, power: 25 });
+r.zones[0].slots[0] = makeZoneChannel({ name: 'FM CTCSS', rxHz: 145175000, txHz: 144575000, rxTone: '123.0', txTone: '67.0', power: 60 });
+r.zones[0].slots[5] = makeZoneChannel({ name: 'FM DCS', wide: false, rxTone: 'D023N', txTone: 'D754I', rxOnly: true, power: 100 });
 r.zones[3].slots[0] = makeZoneChannel({ name: 'DMR', mode: OPMODE.DMR, dmrRxCc: 1, dmrTxCc: 7, dmrCcSet: true, dmrTs: 2, dmrTg: 0xABCDEF, dmrPrivate: true });
 r.zones[3].slots[1] = makeZoneChannel({ name: 'NXDN', mode: OPMODE.NXDN, nxdnRan: 63, nxdnTg: 65000, nxdnLcn: 1234 });
 r.zones[3].slots[2] = makeZoneChannel({ name: 'P25', mode: OPMODE.P25, p25Nac: 0x293, p25TxTg: 4321, p25Flags: 1 });
@@ -93,10 +93,16 @@ assert.equal(bin[rec4(6) + 30], 1);
 
 // 5b. edge clamping & OZNM header validation
 const rClamp = makeEmptyRegion();
-rClamp.zones[0].slots[0] = makeZoneChannel({ name: 'HI PWR', power: 99, mode: OPMODE.DMR, dmrTs: 9 });
+rClamp.zones[0].slots[0] = makeZoneChannel({ name: 'HI PWR', power: 100, mode: OPMODE.DMR, dmrTs: 9 });
 const binClamp = buildZoneRegion(rClamp);
 const pClamp = parseZoneRegion(binClamp);
-assert.equal(pClamp.zones[0].slots[0].power, 50, 'power clamped to 5.0 W');
+assert.equal(pClamp.zones[0].slots[0].power, 100);
+rClamp.zones[0].slots[0].power = 99;
+assert.throws(() => buildZoneRegion(rClamp), /power/, 'only whole watts, 5 to 10');
+// 1 W of an older firmware is read as 5 W
+binClamp[16 + 27] = 10;
+new DataView(binClamp.buffer).setUint32(12, crc32(binClamp, 16, 3200), true);
+assert.equal(parseZoneRegion(binClamp).zones[0].slots[0].power, 50, '1 W is now 5 W');
 assert.equal(pClamp.zones[0].slots[0].dmrTs, 0, 'invalid dmrTs clamped to Auto');
 // Non-zero count field in OZNM header must be rejected
 const badNames = new Uint8Array(bin);

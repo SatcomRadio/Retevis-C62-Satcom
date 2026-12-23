@@ -108,6 +108,27 @@ void radio_setRxOffset(int32_t hz);
  */
 rssi_t radio_getRssi();
 
+/**
+ * Read the noise and glitch indicators of the FM demodulator, for
+ * core/noise_squelch.h. Implemented only by radios with CONFIG_NOISE_SQUELCH.
+ * The RSSI is the unfiltered one, last read by radio_getRssi() or here.
+ */
+struct rxQuality;
+void radio_getRxQuality(struct rxQuality *q);
+
+/**
+ * The limits of a squelch level, 1 to 9, at a frequency: as calibrated.
+ * Implemented only by radios with CONFIG_NOISE_SQUELCH.
+ */
+struct noiseSquelch;
+void radio_getSquelch(freq_t freq, uint8_t level, struct noiseSquelch *lim);
+
+/**
+ * Whether the radio may transmit on a frequency. Implemented only by radios
+ * with CONFIG_TX_BAND_CHECK, which receive more than they transmit on.
+ */
+bool radio_txFreqAllowed(freq_t freq);
+
 #ifdef CONFIG_FAST_COPY
 /**
  * Fast copy (core/fast_copy.h): start measuring the frequency of a strong

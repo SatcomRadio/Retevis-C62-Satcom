@@ -78,6 +78,9 @@
 #endif
 #ifdef CONFIG_SPECTRUM
 #include "core/spectrum.h"
+#ifdef CONFIG_RX_NR
+#include "core/rx_nr.h"
+#endif
 #endif
 #ifdef CONFIG_APRS
 #include "core/aprs.h"
@@ -337,6 +340,9 @@ const char * settings_m17_items[] =
 const char* settings_fm_items[] =
 {
     "Squelch",
+#ifdef CONFIG_RX_NR
+    "DNS RX",
+#endif
     "Width",
     "TX tone",
     "RX tone",
@@ -346,6 +352,9 @@ const char* settings_fm_items[] =
 #endif
 #ifdef CONFIG_TETRA_CALLREC
     "Save calls",
+#endif
+#ifdef CONFIG_RX_NR
+    "AM DNS RX",
 #endif
 };
 
@@ -3580,19 +3589,43 @@ static void _ui_tonePickKey(kbd_msg_t msg, bool *sync_rtx)
     }
 }
 
-/** Step current channel power between 1W, 2.5W, 5W */
+/* Transmit powers to choose from, mW, rising */
+static const uint32_t ui_powers[] =
+{
+#ifdef PLATFORM_C62
+    5000, 6000, 7000, 8000, 9000, 10000
+#else
+    1000, 2500, 5000
+#endif
+};
+#define UI_POWERS (sizeof(ui_powers) / sizeof(ui_powers[0]))
+
+/**
+ * The next transmit power up or down.
+ *
+ * @param mw: power in use.
+ * @param step: 1 up, -1 down.
+ * @param wrap: past the last one start over, else stay.
+ */
+static uint32_t _ui_nextPower(uint32_t mw, int step, bool wrap)
+{
+    int i = 0;
+    while((i < (int)UI_POWERS - 1) && (mw > ui_powers[i]))
+        i++;
+    i += step;
+    if(i < 0)
+        i = wrap ? (int)UI_POWERS - 1 : 0;
+    else if(i >= (int)UI_POWERS)
+        i = wrap ? 0 : (int)UI_POWERS - 1;
+    return ui_powers[i];
+}
+
+/** Step the current channel's transmit power */
 static void _ui_stepPower(int step)
 {
-    static const uint32_t powers[] = { 1000, 2500, 5000 };
     enum vpQueueFlags queueFlags = vp_getVoiceLevelQueueFlags();
-    size_t i;
-    for(i = 0; i < 2 && state.channel.power > powers[i]; i++)
-        ;
-    if((step > 0) && (i < 2))
-        i++;
-    else if((step < 0) && (i > 0))
-        i--;
-    state.channel.power = powers[i];
+    state.channel.power = _ui_nextPower(state.channel.power,
+                                        (step > 0) ? 1 : -1, false);
     vp_announcePower(state.channel.power, queueFlags);
 }
 
@@ -3721,12 +3754,27 @@ static void _ui_changeFmSetting(uint8_t item, int step)
     switch(item)
     {
         case FM_SQUELCH:
-            if((step < 0) && (state.settings.sqlLevel > 0))
-                state.settings.sqlLevel--;
-            else if((step > 0) && (state.settings.sqlLevel < 15))
-                state.settings.sqlLevel++;
-            vp_announceSquelch(state.settings.sqlLevel, queueFlags);
+        {
+            uint8_t sql = state_sqlLevel(&state);
+            if((step < 0) && (sql > 0))
+                state_setSqlLevel(&state, --sql);
+            else if((step > 0) && (sql < SETTINGS_SQL_MAX))
+                state_setSqlLevel(&state, ++sql);
+            vp_announceSquelch(sql, queueFlags);
             break;
+        }
+
+#ifdef CONFIG_RX_NR
+        case FM_NR_FM:
+        case FM_NR_AM:
+        {
+            bool am = (item == FM_NR_AM);
+            int level = (int)settings_rxNr(&state.settings, am) + step;
+            if((level >= 0) && (level <= RX_NR_LEVELS))
+                settings_setRxNr(&state.settings, am, (uint8_t)level);
+            break;
+        }
+#endif
 
         case FM_WIDTH:
             state.channel.bandwidth = (state.channel.bandwidth == BW_12_5)
@@ -4521,7 +4569,9 @@ static void _ui_scanStart(bool *sync_rtx)
             return;
     }
 
-    if((state.channel.mode == OPMODE_FM) && (state.settings.sqlLevel <= 6))
+    if((state.channel.mode == OPMODE_FM)
+       && spectrum_sqlOnNoise(state_sqlLevel(&state),
+                              state.channel.rx_frequency))
         ui_toast("SQL raised for scan", 2000, UI_TOAST_INFO);
 
     ui_state.scan_from_index = (int16_t)state.channel_index;
@@ -4645,9 +4695,13 @@ static void _ui_scanTick(long long now, bool *sync_rtx)
     }
     ui_state.scan_opens = 0;
 
+    // The squelch, but no lower than the noise: the C62's low levels are
+    rssi_t sql = sql_levelToDbm(state_sqlLevel(&state));
+    if((state_sqlLevel(&state) != 0) && (sql < SPECTRUM_SQL_FLOOR_DBM))
+        sql = SPECTRUM_SQL_FLOOR_DBM;
+
     // A carrier, but the tone squelch is still closed: wait a little for
     // the tone, unless it is someone else's
-    rssi_t sql = sql_levelToDbm(state.settings.sqlLevel);
     if(fm && state.channel.fm.rxToneEn && (rtx_getRssi() > sql + 1)
        && (since < SCAN_TONE_MS))
         return;
@@ -4656,7 +4710,7 @@ static void _ui_scanTick(long long now, bool *sync_rtx)
     // decoded there; none, go on at once
     if(!fm)
     {
-        rssi_t carrier = (state.settings.sqlLevel == 0) ? SCAN_CARRIER_DBM
+        rssi_t carrier = (state_sqlLevel(&state) == 0) ? SCAN_CARRIER_DBM
                                                         : sql;
         long long wait = (state.channel.mode == OPMODE_DMR) ? SCAN_DMR_MS
                                                             : SCAN_DIGITAL_MS;
@@ -4724,7 +4778,7 @@ static void _ui_rscanStart(bool *sync_rtx)
         return;
     }
 
-    if(state.settings.sqlLevel <= 6)
+    if(spectrum_sqlOnNoise(settings_sqlLevel(&state.settings, lo), lo))
         ui_toast("SQL raised for scan", 2000, UI_TOAST_INFO);
 
     ui_state.rscan_saved = state.channel;
@@ -7147,19 +7201,7 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             _ui_modePickOpen();
             return;
         case 6:
-            switch(state.channel.power)
-            {
-                case 1000:
-                    state.channel.power = 2500;
-                    break;
-
-                case 2500:
-                    state.channel.power = 5000;
-                    break;
-
-                default:
-                    state.channel.power = 1000;
-            }
+            state.channel.power = _ui_nextPower(state.channel.power, 1, true);
 
             *sync_rtx = true;
             vp_announcePower(state.channel.power, queueFlags);
@@ -7239,17 +7281,17 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
 #endif // PLATFORM_TTWRPLUS
     {
 #ifdef CONFIG_KNOB_ABSOLUTE // If the radio has an absolute position knob
-        state.settings.sqlLevel = platform_getChSelector() - 1;
+        state_setSqlLevel(&state, platform_getChSelector() - 1);
 #endif // CONFIG_KNOB_ABSOLUTE
-        if(state.settings.sqlLevel > 0)
+        if(state_sqlLevel(&state) > 0)
         {
-            state.settings.sqlLevel -= 1;
+            state_setSqlLevel(&state, state_sqlLevel(&state) - 1);
             *sync_rtx = true;
 #ifdef CONFIG_SPECTRUM
             if(state.ui_screen == SPECTRUM)
                 spectrum_hold(300);
 #endif
-            vp_announceSquelch(state.settings.sqlLevel, queueFlags);
+            vp_announceSquelch(state_sqlLevel(&state), queueFlags);
         }
     }
 
@@ -7260,17 +7302,17 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
 #endif // PLATFORM_TTWRPLUS
     {
 #ifdef CONFIG_KNOB_ABSOLUTE
-        state.settings.sqlLevel = platform_getChSelector() - 1;
+        state_setSqlLevel(&state, platform_getChSelector() - 1);
 #endif
-        if(state.settings.sqlLevel < 15)
+        if(state_sqlLevel(&state) < SETTINGS_SQL_MAX)
         {
-            state.settings.sqlLevel += 1;
+            state_setSqlLevel(&state, state_sqlLevel(&state) + 1);
             *sync_rtx = true;
 #ifdef CONFIG_SPECTRUM
             if(state.ui_screen == SPECTRUM)
                 spectrum_hold(300);
 #endif
-            vp_announceSquelch(state.settings.sqlLevel, queueFlags);
+            vp_announceSquelch(state_sqlLevel(&state), queueFlags);
         }
     }
 }
@@ -8251,14 +8293,8 @@ static void _ui_cheditStepField(uint8_t field, int step)
                 (ui_chedit_ch.bandwidth == BW_25) ? BW_12_5 : BW_25;
             break;
         case CHEDIT_F_POWER:
-            if(step > 0)
-                ui_chedit_ch.power = (ui_chedit_ch.power < 2000U) ? 2500U
-                                   : (ui_chedit_ch.power < 4000U) ? 5000U
-                                                                  : 1000U;
-            else
-                ui_chedit_ch.power = (ui_chedit_ch.power > 4000U) ? 2500U
-                                   : (ui_chedit_ch.power > 2000U) ? 1000U
-                                                                  : 5000U;
+            ui_chedit_ch.power = _ui_nextPower(ui_chedit_ch.power,
+                                               (step > 0) ? 1 : -1, true);
             break;
         case CHEDIT_F_RX_ONLY:
             ui_chedit_ch.rx_only = ui_chedit_ch.rx_only ? 0 : 1;
@@ -8977,10 +9013,15 @@ static uint8_t _ui_timerFromTyped(uint32_t typed)
     return best;
 }
 
-/** Transmit power from watts typed: the nearest level (1, 2.5 or 5 W) */
+/** Transmit power from watts typed: the nearest there is */
 static uint32_t _ui_powerFromTyped(uint32_t watts)
 {
-    return (watts <= 1) ? 1000 : (watts <= 3) ? 2500 : 5000;
+    uint32_t best = ui_powers[0];
+    for(size_t i = 1; i < UI_POWERS; i++)
+        if(labs((long)ui_powers[i] - (long)watts * 1000)
+           < labs((long)best - (long)watts * 1000))
+            best = ui_powers[i];
+    return best;
 }
 
 #ifdef CONFIG_VOX
@@ -8998,6 +9039,7 @@ static uint8_t _ui_voxDelayFromTyped(uint32_t seconds)
 }
 #endif
 
+#ifndef CONFIG_NOISE_SQUELCH
 /**
  * The squelch level from a level typed in dBm, without its minus sign
  * (110 for -110 dBm): the nearest level; 0 is off.
@@ -9015,6 +9057,7 @@ static uint8_t _ui_squelchFromTyped(uint32_t dbm)
     }
     return best;
 }
+#endif
 
 /**
  * The range of the selected menu item, when it is a number that can be typed.
@@ -9060,10 +9103,20 @@ static bool _ui_menuNumberRange(uint32_t *min, uint32_t *max, bool *zero)
             switch (ui_state.menu_selected)
             {
                 case FM_SQUELCH:
+#ifdef CONFIG_NOISE_SQUELCH
+                    *max = SETTINGS_SQL_MAX; /* Not of the RSSI alone */
+#else
                     *min = (uint32_t)(-sql_levelToDbm(15));
                     *max = (uint32_t)(-sql_levelToDbm(1));
                     *zero = true;
+#endif
                     return true;
+#ifdef CONFIG_RX_NR
+                case FM_NR_FM:
+                case FM_NR_AM:
+                    *max = RX_NR_LEVELS;
+                    return true;
+#endif
                 default:
                     return false;
             }
@@ -9071,8 +9124,8 @@ static bool _ui_menuNumberRange(uint32_t *min, uint32_t *max, bool *zero)
             switch (_ui_radioItemAt(SETTINGS_RADIO, ui_state.menu_selected))
             {
                 case R_POWER:
-                    *min = 1;
-                    *max = 5;
+                    *min = ui_powers[0] / 1000;
+                    *max = ui_powers[UI_POWERS - 1] / 1000;
                     return true;
 #ifdef CONFIG_VOX
                 case R_VOX:
@@ -9167,8 +9220,20 @@ static void _ui_menuNumberSet(uint32_t value, bool *sync_rtx)
             switch (ui_state.menu_selected)
             {
                 case FM_SQUELCH:
-                    state.settings.sqlLevel = _ui_squelchFromTyped(value);
+#ifdef CONFIG_NOISE_SQUELCH
+                    state_setSqlLevel(&state, (uint8_t)value);
+#else
+                    state_setSqlLevel(&state, _ui_squelchFromTyped(value));
+#endif
                     break;
+#ifdef CONFIG_RX_NR
+                case FM_NR_FM:
+                case FM_NR_AM:
+                    settings_setRxNr(&state.settings,
+                                     ui_state.menu_selected == FM_NR_AM,
+                                     (uint8_t)value);
+                    break;
+#endif
                 default:
                     break;
             }
@@ -11093,7 +11158,7 @@ void ui_updateFSM(bool *sync_rtx)
                             memset(&ch, 0, sizeof(ch));
                             ch.mode = OPMODE_FM;
                             ch.bandwidth = BW_12_5;
-                            ch.power = 1000;
+                            ch.power = ui_powers[0];
                             ch.rx_frequency = hz;
                             ch.tx_frequency = hz;
                             ch.rx_only = _ui_freq_check_limits(hz) ? 0 : 1;
@@ -12641,6 +12706,12 @@ void ui_updateFSM(bool *sync_rtx)
                 break;
             case TX_REFUSE_CODEC:
                 ui_toast("M17: codec err", 2500, UI_TOAST_ERR);
+                break;
+            case TX_REFUSE_POWER:
+                ui_toast("Invalid TX power", 2500, UI_TOAST_ERR);
+                break;
+            case TX_REFUSE_HW:
+                ui_toast("TX hardware error", 2500, UI_TOAST_ERR);
                 break;
             default:
                 break;

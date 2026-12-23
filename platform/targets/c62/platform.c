@@ -31,10 +31,11 @@ static const hwInfo_t hwInfo = {
     .hw_version = 0,
     .uhf_band = 1,
     .vhf_band = 1,
-    .uhf_maxFreq = 480,
-    .uhf_minFreq = 400,
-    .vhf_maxFreq = 174,
-    .vhf_minFreq = 137,
+    /* Received and, but for the airband, transmitted on */
+    .uhf_maxFreq = 600,
+    .uhf_minFreq = 200,
+    .vhf_maxFreq = 180,
+    .vhf_minFreq = 100,
 };
 
 // ADC

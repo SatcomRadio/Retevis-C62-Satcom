@@ -54,6 +54,9 @@ extern "C" {
  *                        D-STAR), as the mode key would; not while transmitting
  *   @s <key> <value> change a setting, as the menus would, saved like one
  *                    (keys and ranges: pclink_settings_c62.c)
+ *   @S <token> <key> <value> the same; the settings packet then has the
+ *                    token (1 to 4294967295) in "sack", the result in "sok"
+ *                    and a count of the changes asked for in "srev"
  *   @g               send the settings packet now
  *   @v               send the whole screen again
  *   @p <1|0>         the computer's PTT: down, up (FM: its audio is sent)
@@ -193,6 +196,14 @@ void pclink_settingsRequest(void);
  * @return how many.
  */
 size_t pclink_settingsText(char *buf, size_t cap);
+
+/**
+ * Note a change asked for, for the settings text.
+ *
+ * @param token: of "@S", 0 for "@s".
+ * @param taken: whether it was made (and saved, where it is saved at once).
+ */
+void pclink_settingsResult(uint32_t token, bool taken);
 
 /**
  * Change a setting, as the menus would.

@@ -40,6 +40,10 @@ Nothing to install.
   tinted status badges, vector battery/signal/lock icons, segmented meters,
   and a new animated-style beacon splash screen.
 - FM receive and transmit, CTCSS / DCS tones, repeater shift, 12.5 / 25 kHz.
+- Airband AM receive, 118-137 MHz, tuned in FM mode.
+- Noise reduction for received FM and AM, 10 levels each.
+- Squelch 0-9 on signal, noise and glitches, set for VHF and UHF apart.
+- 5 to 10 W, from the radio's own factory calibration, adjustable from the PC.
 - Monitor (open squelch) and Reverse (listen on the repeater input).
 - Time-out timer (60 / 120 / 180 s), busy channel lockout (carrier or tone).
 - VOX, DTMF and 1750 Hz tone burst.
@@ -154,7 +158,10 @@ More detail:
 - You need a licence to transmit. Check your local band plan first.
 - TETRA and trunked P25 sites are receive only in the firmware.
 - Pager messages can be private by law. Only receive what you may.
-- The C62 is made for 137–174 MHz and 400–480 MHz.
+- The C62 is made for 137–174 MHz and 400–480 MHz. It receives and
+  transmits on 100–180 and 200–600 MHz (not in the airband): outside those
+  the output power and harmonics are not known, so check them and your licence
+  first.
 - Keep an antenna or dummy load on before pressing PTT.
 
 ---
@@ -198,7 +205,7 @@ it; press it again to unlatch.
 | **5** | Mode picker: FM, M17, T, D, N, P, Y, S (press 1–8, or Up / Down and Green) |
 | **1 / 2 / 3** | FM: tone mode / tone down / tone up |
 | **4** | FM: 12.5 / 25 kHz. DMR: timeslot |
-| **6** | Power (1 / 2.5 / 5 W) |
+| **6** | Power (5 to 10 W) |
 | **7 / 8** | Brightness down / up |
 | **9** | Lock / unlock the keypad |
 | **0** | Band scope (from any mode) |

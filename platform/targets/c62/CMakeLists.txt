@@ -35,6 +35,7 @@ target_sources(app
     ${OPENRTX_ROOT}/platform/targets/c62/platform.c
     ${OPENRTX_ROOT}/platform/targets/c62/crash_c62.c
     ${OPENRTX_ROOT}/platform/targets/c62/hwconfig.c
+    ${OPENRTX_ROOT}/platform/targets/c62/rf_cal_c62.c
     ${OPENRTX_ROOT}/platform/targets/c62/dsp.c
     ${OPENRTX_ROOT}/platform/targets/c62/lsf.c
     ${OPENRTX_ROOT}/platform/targets/c62/selftest_c62.c
@@ -300,6 +301,14 @@ if(C62_TETRA)
   target_sources(app PRIVATE
     ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraSpeech.c)
 endif()
+
+# Noise reduction of received audio (CONFIG_RX_NR in hwconfig.h), for speed:
+# it shares the audio worker with the speaker's samples
+target_sources(app PRIVATE
+  ${OPENRTX_ROOT}/openrtx/src/core/rx_nr.c
+  ${OPENRTX_ROOT}/openrtx/src/core/rx_nr_model.c)
+set_source_files_properties(${OPENRTX_ROOT}/openrtx/src/core/rx_nr.c
+  PROPERTIES COMPILE_OPTIONS "-O2;-ffp-contract=fast;-fno-math-errno")
 
 # Channel zones saved on the radio, after the channel list's channels
 # (core/memch.h, flash access in platform/drivers/NVM/nvmem_c62.c)

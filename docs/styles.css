@@ -2207,6 +2207,44 @@ summary:focus-visible {
   color: var(--text-secondary);
 }
 
+.setting-row-wide {
+  grid-column: 1 / -1;
+}
+
+.settings-group > summary {
+  cursor: pointer;
+}
+
+.settings-group > summary > h4 {
+  display: inline-block;
+}
+
+.sql-cal-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+  align-items: end;
+}
+
+.sql-cal-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sql-cal-row label > span {
+  min-height: 1.75em;
+  font-size: .68rem;
+  line-height: 1.1;
+  text-align: center;
+}
+
+.sql-cal-row .sql-live {
+  color: var(--accent);
+  background: #101927;
+}
+
 .setting-row-check {
   flex-direction: row;
   align-items: center;
@@ -2251,6 +2289,10 @@ summary:focus-visible {
 
   .step-card {
     padding: 18px 16px;
+  }
+
+  .sql-cal-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .flash-launch,

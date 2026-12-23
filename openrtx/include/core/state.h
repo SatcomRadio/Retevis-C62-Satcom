@@ -89,6 +89,18 @@ enum DeviceStatus {
 };
 
 extern state_t state;
+
+/** @return the squelch level in use: that of the channel's band. */
+static inline uint8_t state_sqlLevel(const state_t *s)
+{
+    return settings_sqlLevel(&s->settings, s->channel.rx_frequency);
+}
+
+/** Set the squelch level of the channel's band. */
+static inline void state_setSqlLevel(state_t *s, uint8_t level)
+{
+    settings_setSqlLevel(&s->settings, s->channel.rx_frequency, level);
+}
 extern pthread_mutex_t state_mutex;
 
 /**

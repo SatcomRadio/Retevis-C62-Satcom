@@ -21,6 +21,10 @@
 #include "interfaces/remote_audio.h"
 #endif
 #include "core/replay.h"
+#include "core/airband.h"
+#ifdef CONFIG_NOISE_SQUELCH
+#include "core/noise_squelch.h"
+#endif
 #include "interfaces/audio.h"
 #include "core/audio_path.h"
 #include "core/audio_stream.h"
@@ -62,6 +66,24 @@ static bool borrowed;
 static bool rxChanOpen;
 #endif
 static long long rfSqlCloseTick;
+
+#ifdef CONFIG_NOISE_SQUELCH
+// Squelch of a scan when the one set would stop it on noise
+#define SCAN_SQL_FM 5
+#define SCAN_SQL_AM 7
+#endif
+
+/** Whether what is received is AM, not FM: the airband */
+static bool amReceive(const rtxStatus_t *status)
+{
+#ifdef CONFIG_AIRBAND_AM
+    return airband_contains(status->rxFrequency);
+#else
+    (void) status;
+    return false;
+#endif
+}
+
 static bool txRefused;
 static bool prevKeyed;
 
@@ -186,6 +208,9 @@ void OpMode_FM::disable()
     afOn      = false;
     #ifdef CONFIG_REPLAY
     audio_setRxRecord(false);
+    #endif
+    #ifdef CONFIG_RX_NR
+    audio_setRxNr(0, false);
     #endif
     #ifdef CONFIG_BCAST_FM
     bcast_halt();
@@ -316,8 +341,8 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     #ifdef CONFIG_SPECTRUM
     if(!borrow)
     {
-        bool silent = (sql_levelToDbm(status->sqlLevel)
-                       <= SPECTRUM_SQL_FLOOR_DBM);
+        bool silent = spectrum_sqlOnNoise(status->sqlLevel,
+                                          status->rxFrequency);
         borrow = spectrum_run(rxChanOpen, silent);
         // The sweep sleeps through each point's settle time already: only
         // a short yield here, not another 10 ms per point
@@ -366,17 +391,36 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     if(status->opStatus == RX)
     {
         // RF squelch mechanism (FM-01 / FM-05 / TOOL-01)
-        rssi_t squelch  = sql_levelToDbm(status->sqlLevel);
-        rssi_t effSql   = squelch;
         rssi_t rssi     = rtx_getRssi();
         bool scanRaised = false;
+        // No tone squelch on AM
+        bool toneEn     = (status->rxToneEn != 0) && !amReceive(status);
 
-        if(ui_scanActive() && (status->rxToneEn == 0)
-           && (effSql <= SPECTRUM_SQL_FLOOR_DBM))
-        {
-            effSql     = SPECTRUM_SQL_FLOOR_DBM + 2;
+        // Whether the signal opens the squelch, and whether it closes it: in
+        // between, it stays as it is
+        bool opens, closes;
+        if(ui_scanActive() && !toneEn
+           && spectrum_sqlOnNoise(status->sqlLevel, status->rxFrequency))
             scanRaised = true;
-        }
+
+        #ifdef CONFIG_NOISE_SQUELCH
+        // The noise indicators are of the FM demodulator: AM goes by the RSSI
+        bool am       = amReceive(status);
+        uint8_t level = scanRaised ? (am ? SCAN_SQL_AM : SCAN_SQL_FM)
+                                   : status->sqlLevel;
+        struct noiseSquelch lim;
+        struct rxQuality quality;
+        radio_getSquelch(status->rxFrequency, level, &lim);
+        radio_getRxQuality(&quality);
+        opens  = noiseSquelch_opens(&lim, &quality, am);
+        closes = noiseSquelch_closes(&lim, &quality, am);
+        (void) rssi;
+        #else
+        rssi_t effSql = scanRaised ? (SPECTRUM_SQL_FLOOR_DBM + 2)
+                                   : sql_levelToDbm(status->sqlLevel);
+        opens  = (rssi > (effSql + 2));
+        closes = (rssi < (effSql - 2));
+        #endif
 
         if((status->sqlLevel == 0) && !scanRaised)
         {
@@ -388,7 +432,7 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
             long long now = getTick();
             if(!rfSqlOpen)
             {
-                if(rssi > (effSql + 2))
+                if(opens)
                 {
                     rfSqlOpen      = true;
                     rfSqlCloseTick = 0;
@@ -396,7 +440,7 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
             }
             else
             {
-                if(rssi < (effSql - 2))
+                if(closes)
                 {
                     if(rfSqlCloseTick == 0)
                         rfSqlCloseTick = now;
@@ -414,18 +458,19 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         }
 
         // Local flags for current RF and tone squelch status
-        bool rfSql = ((status->rxToneEn == 0) && rfSqlOpen);
+        bool rfSql = (!toneEn && rfSqlOpen);
         #ifdef CONFIG_SPECTRUM
         // A squelch at the noise floor is always open: the scope sweeps on,
         // silent, rather than holding on noise for good
-        if((squelch <= SPECTRUM_SQL_FLOOR_DBM) && spectrum_requested())
+        if(spectrum_sqlOnNoise(status->sqlLevel, status->rxFrequency)
+           && spectrum_requested())
         {
             rfSql = false;
-            if(status->rxToneEn == 0)
+            if(!toneEn)
                 rfSqlOpen = false;
         }
         #endif
-        toneSql = (status->rxToneEn == 1)
+        toneSql = toneEn
                && (rfSqlOpen || (status->sqlLevel == 0))
                && radio_checkRxDigitalSquelch();
         chanOpen = rfSql || toneSql;
@@ -488,6 +533,15 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         rxChanOpen = chanOpen;
         #endif
     }
+
+    #ifdef CONFIG_RX_NR
+    // Only on the channel's own audio, not the broadcast radio's
+    {
+        bool am = amReceive(status);
+        bool nr = sqlOpen && !bcastPlay && (status->opStatus == RX);
+        audio_setRxNr(nr ? settings_rxNr(&state.settings, am) : 0, am);
+    }
+    #endif
 
     #ifdef CONFIG_REPLAY
     // Instant replay keeps what is heard of the channel

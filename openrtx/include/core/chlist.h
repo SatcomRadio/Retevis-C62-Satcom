@@ -30,7 +30,8 @@ extern "C" {
  *
  *   header, 32 bytes:
  *     0  magic "OCHL"
- *     4  u16 version (2; 1 is read too, it has no priorities)
+ *     4  u16 version (3; 2 and 1 are read too, the channels having no
+ *        power, and 1 no priorities either)
  *     6  u16 header size (32)
  *     8  u32 image size, header included
  *    12  u32 CRC-32 (IEEE) of the bytes after the header
@@ -38,9 +39,10 @@ extern "C" {
  *        u16 identity ranges, u16 reserved (0)
  *    28  u32 offset of the string table from the start of the image
  *   then the records, in that order:
- *     channel 20 bytes: u32 rx Hz, u32 tx Hz, u32 name, u8 mode, u8
+ *     channel 24 bytes, 20 before version 3: u32 rx Hz, u32 tx Hz, u32 name, u8 mode, u8
  *       bandwidth (enum bandwidth), u8 flags (bit 0: receive only), u8 rx
- *       tone, u8 tx tone (bit 7: enabled, bits 6-0: CTCSS index), 3 x u8 0
+ *       tone, u8 tx tone (bit 7: enabled, bits 6-0: CTCSS index), 3 x u8 0,
+ *       u8 transmit power (hundreds of mW, 50 to 100 in tens), 3 x u8 0
  *     filter 4 bytes: u32 name (filter 1 onwards; 0 is "All")
  *     identity 12 bytes: u32 SSI (bits 0-23) and priority (bits 24-31),
  *       u32 name, u32 filter mask
@@ -92,8 +94,11 @@ extern "C" {
  * the SSI minus the base.
  */
 
-#define CHLIST_VERSION 2
-/** Oldest version read: version 1 has no priorities (bits 24-31 zero) */
+#define CHLIST_VERSION 3
+/**
+ * Oldest version read: version 1 has no priorities (bits 24-31 zero), 1 and 2
+ * no transmit power
+ */
 #define CHLIST_VERSION_MIN 1
 #define CHLIST_HEADER_SIZE 32
 /** Filters an image can define, besides "All" */
@@ -113,6 +118,7 @@ struct chlistChannel {
     uint8_t toneFlags; /**< CHLIST_RX_DCS... (or P25 channel flags) */
     uint8_t reserved;  /**< P25 site index (0xFF = none), DMR CC/TS, NXDN LCN lo */
     uint8_t extra;     /**< Byte 19 of channel record (NXDN LCN hi, 0 on old lists) */
+    uint32_t power;    /**< Transmit power, mW, 0 if the list has none */
 };
 
 /* Tone flags of a channel: its tones are DCS codes, and inverted */

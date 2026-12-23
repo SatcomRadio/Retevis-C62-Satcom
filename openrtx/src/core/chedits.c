@@ -115,7 +115,7 @@ void chedits_apply(uint16_t index, channel_t *ch)
     const struct edit *e = find(index, ch->rx_frequency);
     if (e != NULL) {
         ch->bandwidth = e->bandwidth;
-        ch->power = e->power;
+        ch->power = cps_radioPower(e->power);
         if (ch->mode == OPMODE_FM) {
             ch->fm.rxToneEn = (e->flags & F_RX_TONE) ? 1 : 0;
             ch->fm.rxTone = e->rxTone;

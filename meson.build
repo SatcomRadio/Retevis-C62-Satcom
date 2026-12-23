@@ -1443,6 +1443,17 @@ startup_sound_test = executable('startup_sound_test',
                                            'tests/unit/startup_sound.cpp'],
                                 kwargs  : unit_test_opts)
 
+rx_audio_test = executable('rx_audio_test',
+                           sources : ['openrtx/src/core/rx_nr.c',
+                                      'openrtx/src/core/rx_nr_model.c',
+                                      'openrtx/src/core/crc.c',
+                                      'platform/targets/c62/rf_cal_c62.c',
+                                      'tests/unit/rx_audio.cpp'],
+                           kwargs  : unit_test_opts + {
+                               'include_directories' :
+                                   [linux_inc,
+                                    include_directories('platform/targets/c62')]})
+
 tetra_roam_test = executable('tetra_roam_test',
                              sources : ['openrtx/src/protocols/TETRA/TetraRoam.c',
                                         'tests/unit/tetra_roam.cpp'],
@@ -1570,6 +1581,7 @@ test('Memory Zones Test',    memch_test)
 test('TETRA Calls Test',     tetra_calls_test)
 test('TETRA Roam Test',      tetra_roam_test)
 test('Startup Sound Test',   startup_sound_test)
+test('Received Audio Test',  rx_audio_test)
 test('TETRA Log Test',       tetra_log_test)
 test('TETRA Focus Test',     tetra_focus_test)
 test('DMR Receive Test',     dmr_rx_test)

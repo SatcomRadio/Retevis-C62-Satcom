@@ -118,6 +118,19 @@ extern const uint16_t dcs_code[];
 #endif
 
 /**
+ * A stored transmit power, made one the radio has: on the C62 5 to 10 W in
+ * steps of 1 W, anything else (1 and 2.5 W of older firmware) being 5 W.
+ */
+static inline uint32_t cps_radioPower(uint32_t mw)
+{
+#ifdef PLATFORM_C62
+    if ((mw < 5000u) || (mw > 10000u) || ((mw % 1000u) != 0u))
+        return CPS_DEFAULT_POWER;
+#endif
+    return mw;
+}
+
+/**
  * Data structure defining an analog-specific channel information such as tones.
  */
 typedef struct

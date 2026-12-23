@@ -10,6 +10,53 @@ All notable releases of **Ultra 62** firmware and Web Tools for the Retevis C62.
 
 ---
 
+## Unreleased
+
+- **DSP changed?** No (`dsp_firmware.bin` unchanged).
+- **Channel-list format changed?** Yes, `OCHL` version 3 (a transmit power per
+  channel). Older lists are still read, at 5 W; older firmware does not read
+  the new ones.
+- **Tested on the radio?** Not yet: unit tests, builds and a simulated PC link
+  only. Before transmitting into an antenna, check the power on a 50 ohm dummy
+  load.
+
+The changes follow the GPL-3.0-or-later firmware "Ultra62 Adaptive 291 AM-DNS"
+and its CPS, which came without firmware source. The noise reduction, its
+trained weights, the calibration records and the squelch table were worked out
+from the binary; the web tools' part comes from the CPS.
+
+### Firmware Highlights
+- **Airband AM:** FM mode receives 117.975-137 MHz as AM. Receive only, no
+  tones; the main screen shows `AM`.
+- **Noise reduction** for received FM and AM, 0-10 each (**Settings > FM >
+  DNS RX** and **AM DNS RX**). Off by default. Adds 17 ms of delay. In FM a
+  small neural network helps tell speech from noise.
+- **Transmit power 5 to 10 W** in steps of 1 W, from the factory's own
+  calibration of the radio at `0x3B0000` (never written). 1 and 2.5 W are
+  gone: channels saved with them become 5 W. So does the low battery limit.
+  Without a valid factory calibration, 5 W only.
+- **Squelch 0-9**, for VHF and UHF apart, on signal, noise and glitches; the
+  airband goes by signal alone. The old level becomes the nearest new one.
+- **Calibration from the PC:** the power at 10 frequencies and the squelch at
+  10 frequencies and 9 levels, kept on the radio and tied to its factory
+  calibration.
+- **Wider bands:** 100-180 and 200-600 MHz, receive and transmit, with no
+  transmission in the airband. The radio is made for 137-174 and 400-480 MHz:
+  past them the power and the harmonics are not known. APRS keeps to its own
+  amateur bands.
+
+### PC Tools
+- **Live Monitor:** power and squelch calibration, live RSSI, noise and glitch
+  readings, noise reduction statistics, settings confirmed by the radio
+  (`@S <token> <key> <value>`), and better diagnostics when nothing arrives.
+- **Channels & Zones:** 5-10 W per channel, and by band for all at once. The
+  power is in `channels.bin` and in zones, not in `channels.h`.
+- **Flash Radio:** *Verify Only* reads back and compares, writing nothing. A
+  4 MB image is refused unless it is the release's own.
+- PC Link settings `sqlv`, `sqlu`, `aidns` and `amdns` replace `sql`.
+
+---
+
 ## v2.5.0 (2026-12-16)
 
 - **DSP changed?** No (`dsp_firmware.bin` unchanged).

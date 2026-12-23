@@ -23,6 +23,10 @@
 #ifdef CONFIG_APRS
 #include "core/aprs.h"
 #endif
+#include "core/airband.h"
+#include "core/cps.h"
+#include "core/noise_squelch.h"
+#include "rf_cal_c62.h"
 #include "radioUtils.h"
 #ifdef C62_BASEBAND_DUMP
 #include "../audio/baseband_dump_c62.h"
@@ -30,29 +34,49 @@
 
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/kernel.h>
+#include <zephyr/storage/flash_map.h>
 
 /**
  * Set TX power using PWM on pin A03
  * PWM Period: 1000us (1kHz), adjustable duty cycle for power level
  *
- * @param power_percent: 0-100 (0 = min power, 100 = max power)
+ * @param duty: thousandths, 0 (min power) to 1000 (max power)
+ * @return true if set.
  */
-static void set_tx_power(uint8_t power_percent)
+static bool set_tx_power(uint32_t duty)
 {
-    //TODO: Check if this works... May need to adjust mapping of
-    // power_percent to duty cycle based on actual power output
-    // vs duty cycle curve of the PA, and also consider frequency
-    // dependence of PA efficiency
-
-    // Calculate duty cycle (1000us period = 1kHz)
     uint32_t period_us = 1000; // 1kHz PWM frequency
-    uint32_t pulse_us = (period_us * power_percent) / 100;
+    uint32_t pulse_us = std::min<uint32_t>(duty, period_us);
 
     int ret = pwm_set_dt(&pwm_rf_apc, PWM_USEC(period_us), PWM_USEC(pulse_us));
 
     if (ret < 0) {
         printk("Failed to set TX power PWM: %d\n", ret);
     }
+    return ret >= 0;
+}
+
+/* 5 W without a calibration: a duty safe on every radio seen */
+#define TX_DUTY_DEFAULT 600u
+
+/**
+ * Power control duty for a power, 5 to 10 W, on this radio and at this
+ * frequency (rf_cal_c62.h).
+ *
+ * @param hz: transmit frequency.
+ * @param mw: power, whole watts.
+ * @return the duty, in thousandths, 0 if the radio may not use that power.
+ */
+static uint32_t txDuty(freq_t hz, uint32_t mw)
+{
+    if (cps_radioPower(mw) != mw)
+        return 0;
+    enum rfCalStatus cal = rfCal_powerStatus();
+    /* More than 5 W only on figures known to be this radio's */
+    if ((cal == RF_CAL_NO_FACTORY || cal == RF_CAL_DAMAGED)
+        && mw > RF_CAL_MIN_MW)
+        return 0;
+    return (cal == RF_CAL_NO_FACTORY) ? TX_DUTY_DEFAULT : rfCal_duty(hz, mw);
 }
 
 static const rtxStatus_t
@@ -129,7 +153,17 @@ static volatile int32_t rxOffset;
  */
 static bool vhfLna(uint32_t freq)
 {
-    return freq <= 174000000u;
+    /* Between the receive bands, 100-180 and 200-600 MHz (platform.c) */
+    return freq <= 190000000u;
+}
+
+/**
+ * @return true if the frequency is to be received as AM: FM mode in the
+ * airband.
+ */
+static bool amReceive(freq_t freq)
+{
+    return (radioMode == OPMODE_FM) && airband_contains(freq);
 }
 
 /*
@@ -316,6 +350,13 @@ void radio_init(const rtxStatus_t *rtxState)
     radioMode = OPMODE_FM;
     flatFieldsApplied = false;
 
+    /* Read in place, through the memory-mapped flash */
+    rfCal_init((const uint8_t *)(DT_REG_ADDR(DT_NODELABEL(flash0))
+                                 + FIXED_PARTITION_OFFSET(factory_cal)),
+               FIXED_PARTITION_SIZE(factory_cal));
+    if (rfCal_powerStatus() == RF_CAL_NO_FACTORY)
+        printk("No factory RF calibration: defaults used\n");
+
     BK4819_SetAF(&c62_bk4819, 0);
 
 #ifdef CONFIG_BCAST_FM
@@ -423,12 +464,30 @@ void radio_enableAfOutput()
     if (flatMode(radioMode))
         BK4819_SetAF(&c62_bk4819, BK4819_AF_TYPE_BYPASS);
     else
-        bk4819_set_modulation(&c62_bk4819, true);
+        bk4819_set_modulation(&c62_bk4819, !amReceive(config->rxFrequency));
 }
 
 void radio_disableAfOutput()
 {
     BK4819_SetAF(&c62_bk4819, 0);
+}
+
+/**
+ * The BK4819's own squelch, set as the firmware's (core/noise_squelch.h),
+ * which is the one that decides.
+ */
+static void writeSquelch()
+{
+    if (config->sqlLevel == 0)
+        return;
+    struct noiseSquelch l;
+    rfCal_squelch(config->rxFrequency, config->sqlLevel, &l);
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_4D, 0xA000u | l.closeGlitch);
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_4E, 0x6F00u | l.openGlitch);
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_4F,
+                    (uint16_t)((l.closeNoise << 8) | l.openNoise));
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_78,
+                    (uint16_t)((l.openRssi << 8) | l.closeRssi));
 }
 
 void radio_enableRx()
@@ -457,38 +516,41 @@ void radio_enableRx()
         if (flatFieldsApplied)
             restoreFmFields();
         bk4819_SetFilterBandwidth(&c62_bk4819, config->bandwidth);
-        if (config->rxToneEn)
+        bool am = amReceive(config->rxFrequency);
+        /* No tones on AM */
+        if (config->rxToneEn && !am)
             setTone(config->rxTone, false);
         else
             BK4819_writeReg(&c62_bk4819, BK4819_REG_51, 0);
+
+        /* Retuned across the edge of the airband with the audio on (a scan,
+         * the monitor): the other demodulator, at once */
+        uint16_t af = (BK4819_readReg(&c62_bk4819, BK4819_REG_47) >> 8) & 0x0f;
+        if (af == (am ? BK4819_AF_TYPE_FM : BK4819_AF_TYPE_AM))
+            bk4819_set_modulation(&c62_bk4819, !am);
+        writeSquelch();
     }
 
     bk4819_rx_on(&c62_bk4819);
     radioStatus = RX;
 }
 
-/**
- * Check whether freq lies within the hardware's permitted VHF or UHF TX band.
+/*
+ * The transmit bands: the receive ones of platform_getHwInfo(), less the
+ * airband. The C62 is made and calibrated for 137-174 and 400-480 MHz: past
+ * them the power is that of the nearest calibrated point, and neither it nor
+ * the harmonics are known.
  */
-static bool radio_txFreqAllowed(freq_t freq)
+bool radio_txFreqAllowed(freq_t freq)
 {
     const hwInfo_t *hw = platform_getHwInfo();
-    if (hw == NULL)
+    if (hw == NULL || airband_contains(freq))
         return false;
 
-    if (hw->vhf_band) {
-        freq_t lo = (freq_t)hw->vhf_minFreq * 1000000u;
-        freq_t hi = (freq_t)hw->vhf_maxFreq * 1000000u;
-        if (freq >= lo && freq <= hi)
-            return true;
-    }
-    if (hw->uhf_band) {
-        freq_t lo = (freq_t)hw->uhf_minFreq * 1000000u;
-        freq_t hi = (freq_t)hw->uhf_maxFreq * 1000000u;
-        if (freq >= lo && freq <= hi)
-            return true;
-    }
-    return false;
+    return (hw->vhf_band && freq >= (freq_t)hw->vhf_minFreq * 1000000u
+            && freq <= (freq_t)hw->vhf_maxFreq * 1000000u)
+        || (hw->uhf_band && freq >= (freq_t)hw->uhf_minFreq * 1000000u
+            && freq <= (freq_t)hw->uhf_maxFreq * 1000000u);
 }
 
 void radio_enableTx()
@@ -536,6 +598,14 @@ void radio_enableTx()
         return;
     }
 
+    uint32_t duty = txDuty(config->txFrequency, config->txPower);
+    if (duty == 0) {
+        if (radioStatus == TX)
+            radio_disableRtx();
+        rtx_setTxRefuse(TX_REFUSE_POWER);
+        return;
+    }
+
     gpioDev_clear(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);
     gpioDev_clear(&c62_bk4819_gpio, GPIO_UHF_RX_LNA);
     gpioDev_clear(&c62_bk4819_gpio, GPIO_VHF_TX_PA);
@@ -565,16 +635,11 @@ void radio_enableTx()
 
     gpioDev_set(&c62_bk4819_gpio, GPIO_ALC_TX_LED);
 
-    // depending on power level set PWM duty cycle for APC voltage control
-    // Need table for this instead of quadratic mapping,
-    // and also consider frequency dependence of PA efficiency
-    // and battery voltage, but for now just use a crude quadratic mapping
-    uint64_t p = std::min(config->txPower, 5000U);
-    uint8_t power_percent =
-        static_cast<uint8_t>(std::min(p * p * 100ULL / (5000ULL * 5000ULL), 100ULL));
-    if (power_percent > 60)
-        power_percent = 60; // limit to 60% duty cycle for safety
-    set_tx_power(power_percent);
+    if (!set_tx_power(duty)) {
+        radio_disableRtx();
+        rtx_setTxRefuse(TX_REFUSE_HW);
+        return;
+    }
 
     bk4819_tx_on(&c62_bk4819);
     radioStatus = TX;
@@ -656,6 +721,32 @@ void radio_updateConfiguration()
                 setTx1750(config->toneEn);
         }
     }
+}
+
+/* The RSSI register as last read, half dB from -160 dBm */
+static volatile uint16_t rssiRaw;
+/* For the PC link: torn between two readings at worst */
+static struct rxQuality lastQuality;
+
+void radio_getRxQuality(struct rxQuality *q)
+{
+    uint16_t raw = BK4819_readReg(&c62_bk4819, BK4819_REG_67) & 0x1ff;
+    if (raw != 0x1ff)
+        rssiRaw = raw;
+    q->rssi = rssiRaw;
+    q->noise = BK4819_readReg(&c62_bk4819, BK4819_REG_65) & 0x7f;
+    q->glitch = BK4819_readReg(&c62_bk4819, BK4819_REG_63) & 0xff;
+    lastQuality = *q;
+}
+
+void c62_getRxQuality(struct rxQuality *q)
+{
+    *q = lastQuality;
+}
+
+void radio_getSquelch(freq_t freq, uint8_t level, struct noiseSquelch *lim)
+{
+    rfCal_squelch(freq, level, lim);
 }
 
 rssi_t radio_getRssi()
@@ -772,7 +863,8 @@ bool radio_fastCopyToneResult(uint16_t *tone)
 
 uint16_t radio_readRxTone(void)
 {
-    if (radioStatus != RX || flatMode(radioMode))
+    if (radioStatus != RX || flatMode(radioMode)
+        || amReceive(config->rxFrequency))
         return 0;
 
     uint16_t tone = 0;

@@ -1,5 +1,6 @@
 // Ultra 62 / Super62 channel list compiler, decompiler, and C header parser/exporter.
-// 100% byte-compatible with Super62/scripts/chlist.py ("OCHL" v2 + "DMRC" v2 + "P25X" v1).
+// 100% byte-compatible with Super62/scripts/chlist.py ("OCHL" v3 + "DMRC" v2 + "P25X" v1).
+// OCHL v1/v2 images remain readable; their channels default to 5 W.
 // Zero-dependency vanilla ES module.
 
 export const OPMODE = Object.freeze({
@@ -61,8 +62,10 @@ export const DMR_BLOCK = 0x04000000;
 export const DMR_PRIO_SHIFT = 27;
 export const DMR_PRIO_MASK = 0x78000000;
 
-const VERSION = 2;
+const VERSION = 3;
 const HEADER_SIZE = 32;
+const CHANNEL_SIZE = 24;
+const LEGACY_CHANNEL_SIZE = 20;
 const DMR_VERSION = 2;
 const DMR_HEADER_SIZE = 20;
 const DMR_KEY_ID = 1;
@@ -85,10 +88,21 @@ const DMR_SORT_MASK = 0x01FFFFFF;
 const P25_CH_SITE = 0x01;
 const P25_CH_TXTG = 0x02; // TX TG: reserved = low byte, extra = high byte
 const P25_NO_SITE = 0xFF;
+const DEFAULT_POWER = 50;
+const MIN_POWER = 50;
+const MAX_POWER = 100;
+const POWER_STEP = 10;
 const TX_WRAP_RE = /^\s*TX\s*\((.+)\)\s*$/;
 const LCN_WRAP_RE = /^\s*LCN\s*\((.+)\)\s*$/;
 const SYS_WRAP_RE = /^\s*SYS\s*\((.+)\)\s*$/;
 const TG_WRAP_RE = /^\s*TG\s*\((.+)\)\s*$/;
+
+/** Exact software bands requested for the Retevis C62 / Ultra62. */
+export function isC62Frequency(hz) {
+  return Number.isInteger(hz)
+    && ((hz >= 100000000 && hz <= 180000000)
+      || (hz >= 200000000 && hz <= 600000000));
+}
 
 const OPMODE_BY_MACRO = Object.freeze({
   OPMODE_FM: OPMODE.FM,
@@ -109,6 +123,17 @@ const MACROS = new Set([
 ]);
 
 const FORMAT_RE = /%(%|[0-]*\d{0,2}u|.?)/g;
+
+function normalizeChannelPower(value, context) {
+  const power = value === undefined || value === null || value === ""
+    ? DEFAULT_POWER
+    : Number(value);
+  if (!Number.isInteger(power) || power < MIN_POWER || power > MAX_POWER
+      || (power - MIN_POWER) % POWER_STEP !== 0) {
+    throw new Error(`${context}: power must be 50, 60, 70, 80, 90 or 100`);
+  }
+  return power;
+}
 
 // Precomputed IEEE 802.3 CRC-32 lookup table.
 const CRC32_TABLE = new Uint32Array(256);
@@ -521,8 +546,8 @@ function buildP25xBlock(p25Tgs, p25Rids, p25Sites) {
       throw new Error(`P25 site ${JSON.stringify(site.name)}: needs 1 to 16 control channel frequencies`);
     }
     for (const f of ccs) {
-      if (!Number.isInteger(f) || f < 1 || f >= 0x100000000) {
-        throw new Error(`P25 site ${JSON.stringify(site.name)}: bad frequency ${f}`);
+      if (!isC62Frequency(f)) {
+        throw new Error(`P25 site ${JSON.stringify(site.name)}: frequency ${f} is outside the bands 100-180 / 200-600 MHz`);
       }
     }
     const nameOff = strtab.ref(String(site.name ?? ""), `P25 site ${i}`);
@@ -580,7 +605,7 @@ export function compileChannelList(model) {
   }
 
   const strtab = new StringTable();
-  const body = new ByteWriter(channels.length * 20 + 256);
+  const body = new ByteWriter(channels.length * CHANNEL_SIZE + 256);
   const dmrKeys = [];
 
   for (let i = 0; i < channels.length; i++) {
@@ -594,16 +619,17 @@ export function compileChannelList(model) {
 
     const name = String(ch.name ?? "");
     let rxHz = Number(ch.rxHz);
-    if (!Number.isInteger(rxHz) || rxHz < 1 || rxHz >= 0x100000000) {
-      throw new Error(`channel ${i + 1} (${name}): bad RX frequency ${ch.rxHz}`);
+    if (!isC62Frequency(rxHz)) {
+      throw new Error(`Channel ${i + 1} (${name}): RX frequency ${ch.rxHz} is outside the bands 100-180 / 200-600 MHz`);
     }
 
     let txHz = ch.txHz !== undefined && ch.txHz !== null ? Number(ch.txHz) : rxHz;
-    if (!Number.isInteger(txHz) || txHz < 0 || txHz >= 0x100000000) {
-      throw new Error(`channel ${i + 1} (${name}): bad TX frequency ${ch.txHz}`);
-    }
     const rxOnly = Boolean(ch.rxOnly) || (mode === OPMODE.FM && txHz === 0);
     if (txHz === 0) txHz = rxHz;
+    if (!isC62Frequency(txHz)) {
+      throw new Error(`Channel ${i + 1} (${name}): TX frequency ${ch.txHz} is outside the bands 100-180 / 200-600 MHz`);
+    }
+    const power = normalizeChannelPower(ch.power, `Channel ${i + 1} (${name})`);
 
     let bwByte;
     if (ch.bw === 12500 || ch.bandwidth === BW_12_5) {
@@ -743,6 +769,10 @@ export function compileChannelList(model) {
     body.u8(tflags);
     body.u8(res);
     body.u8(extra);
+    body.u8(power);
+    body.u8(0);
+    body.u8(0);
+    body.u8(0);
   }
 
   for (let i = 0; i < tetraFilters.length; i++) {
@@ -883,13 +913,15 @@ export function parseChannelListBin(input) {
   const nr = view.getUint16(24, true);
   const strAt = view.getUint32(28, true);
 
-  if ((ver !== 1 && ver !== 2) || hsize !== HEADER_SIZE) {
+  if ((ver !== 1 && ver !== 2 && ver !== VERSION) || hsize !== HEADER_SIZE) {
     throw new Error(`unsupported OCHL version ${ver} or header size ${hsize}`);
   }
   if (size < HEADER_SIZE || size > data.length) {
     throw new Error(`bad OCHL image size ${size} (buffer ${data.length})`);
   }
-  const expectedBodyEnd = HEADER_SIZE + nc * 20 + nf * 4 + ni * 12 + nl * 8 + nr * 20;
+  const channelSize = ver >= VERSION ? CHANNEL_SIZE : LEGACY_CHANNEL_SIZE;
+  const expectedBodyEnd = HEADER_SIZE + nc * channelSize + nf * 4
+    + ni * 12 + nl * 8 + nr * 20;
   if (strAt !== expectedBodyEnd || strAt >= size || data[size - 1] !== 0) {
     throw new Error(`bad OCHL string table offset ${strAt}`);
   }
@@ -912,13 +944,21 @@ export function parseChannelListBin(input) {
     const tflags = data[at + 17];
     const res = data[at + 18];
     const extra = data[at + 19];
-    at += 20;
+    const power = ver >= VERSION
+      ? normalizeChannelPower(data[at + 20], `Channel ${i + 1}`)
+      : DEFAULT_POWER;
+    if (ver >= VERSION && (data[at + 21] !== 0 || data[at + 22] !== 0
+        || data[at + 23] !== 0)) {
+      throw new Error(`Channel ${i + 1}: the reserved bytes after the power must be zero`);
+    }
+    at += channelSize;
 
     const ch = {
       name: readCString(data, strAt, nameOff, size),
       mode,
       rxHz,
       txHz,
+      power,
       bw,
       rxOnly: Boolean(flags & RX_ONLY_FLAG),
       rxTone: "",
@@ -1572,6 +1612,7 @@ function makeDefaultChannel(overrides) {
     mode: OPMODE.FM,
     rxHz: 146520000,
     txHz: 146520000,
+    power: DEFAULT_POWER,
     bw: 12500,
     rxOnly: true,
     rxTone: "",
@@ -2459,6 +2500,7 @@ export const SAMPLE_CHANNEL_LIST = Object.freeze({
       mode: OPMODE.FM,
       rxHz: 146520000,
       txHz: 146520000,
+      power: DEFAULT_POWER,
       bw: 25000,
       rxOnly: false,
       rxTone: "",
@@ -2474,6 +2516,7 @@ export const SAMPLE_CHANNEL_LIST = Object.freeze({
       mode: OPMODE.FM,
       rxHz: 443150000,
       txHz: 448150000,
+      power: DEFAULT_POWER,
       bw: 12500,
       rxOnly: false,
       rxTone: "103.5",
@@ -2489,6 +2532,7 @@ export const SAMPLE_CHANNEL_LIST = Object.freeze({
       mode: OPMODE.DMR,
       rxHz: 441000000,
       txHz: 441000000,
+      power: DEFAULT_POWER,
       bw: 12500,
       rxOnly: false,
       rxTone: "",
@@ -2504,6 +2548,7 @@ export const SAMPLE_CHANNEL_LIST = Object.freeze({
       mode: OPMODE.P25,
       rxHz: 146580000,
       txHz: 146580000,
+      power: DEFAULT_POWER,
       bw: 12500,
       rxOnly: true,
       rxTone: "",
@@ -2519,6 +2564,7 @@ export const SAMPLE_CHANNEL_LIST = Object.freeze({
       mode: OPMODE.YSF,
       rxHz: 446100000,
       txHz: 446100000,
+      power: DEFAULT_POWER,
       bw: 12500,
       rxOnly: true,
       rxTone: "",
@@ -2534,6 +2580,7 @@ export const SAMPLE_CHANNEL_LIST = Object.freeze({
       mode: OPMODE.DSTAR,
       rxHz: 433612500,
       txHz: 433612500,
+      power: DEFAULT_POWER,
       bw: 12500,
       rxOnly: false,
       rxTone: "",
@@ -2549,6 +2596,7 @@ export const SAMPLE_CHANNEL_LIST = Object.freeze({
       mode: OPMODE.TETRA,
       rxHz: 421012500,
       txHz: 421012500,
+      power: DEFAULT_POWER,
       bw: 25000,
       rxOnly: true,
       rxTone: "",
@@ -2564,6 +2612,7 @@ export const SAMPLE_CHANNEL_LIST = Object.freeze({
       mode: OPMODE.M17,
       rxHz: 433475000,
       txHz: 433475000,
+      power: DEFAULT_POWER,
       bw: 25000,
       rxOnly: true,
       rxTone: "",

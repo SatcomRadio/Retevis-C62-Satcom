@@ -18,7 +18,7 @@
 #define EEEP_PAGE_ACTIVE      (0x000000FF)
 #define EEEP_PAGE_INACTIVE    (0x00000000)
 #define EEEP_PAGE_HDR_SIZE    sizeof(uint32_t)
-#define EEEP_MAX_ENTRIES      (8)
+#define EEEP_MAX_ENTRIES      (12)
 
 enum RecordStatus
 {

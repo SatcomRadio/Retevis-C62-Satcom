@@ -14,6 +14,7 @@
 #include "core/event.h"
 #include "core/state.h"
 #include "core/battery.h"
+#include "core/utils.h"
 #include "hwconfig.h"
 #include "interfaces/platform.h"
 #include "interfaces/nvmem.h"
@@ -49,6 +50,38 @@ const uint32_t freq_steps[] = { 1000,  5000,  6250,  10000, 12500,
                                 15000, 20000, 25000, 50000, 100000 };
 const size_t n_freq_steps = sizeof(freq_steps) / sizeof(freq_steps[0]);
 
+#ifdef CONFIG_SQL_PER_BAND
+/** The level nearest to a squelch in dBm of an older firmware, 0 if open */
+static uint8_t sqlFromDbm(int dbm)
+{
+    if (dbm < -127)
+        return 0;
+    uint8_t best = SETTINGS_SQL_MAX;
+    for (uint8_t l = SETTINGS_SQL_MAX; l > 0; l--)
+        if (abs((int)sql_levelToDbm(l) - dbm)
+            < abs((int)sql_levelToDbm(best) - dbm))
+            best = l;
+    return best;
+}
+
+/**
+ * Squelch levels by band from what older firmware left: one level of -106 to
+ * -64 dBm for both, or (firmware Ultra62 Adaptive) a byte each in dBm.
+ */
+static void migrateSql(settings_t *s)
+{
+    int both = (s->sqlLevel == 0) ? -130 : -106 + 3 * (s->sqlLevel - 1);
+    uint8_t *raw[] = { &s->sqlVhfRaw, &s->sqlUhfRaw };
+    for (size_t i = 0; i < 2; i++) {
+        uint8_t v = *raw[i];
+        if (settings_sqlRawOk(v))
+            continue;
+        int dbm = (v >= 0x81 && v <= 0xC3) ? (v & 0x7F) - 0x83 : both;
+        *raw[i] = (uint8_t)(0xD0u | sqlFromDbm(dbm));
+    }
+}
+#endif
+
 static void state_sanitiseSettings(void)
 {
     settings_t *s = &state.settings;
@@ -57,6 +90,9 @@ static void state_sanitiseSettings(void)
         s->brightness = 100;
     if (s->sqlLevel > 15)
         s->sqlLevel = 15;
+#ifdef CONFIG_SQL_PER_BAND
+    migrateSql(s);
+#endif
     if (s->display_timer > TIMER_1H)
         s->display_timer = TIMER_30S;
     if (s->dimTimer > TIMER_1H)
@@ -179,6 +215,7 @@ void state_init()
         state.channel = cps_getDefaultChannel();
     }
     state.channel.name[sizeof(state.channel.name) - 1] = '\0';
+    state.channel.power = cps_radioPower(state.channel.power);
 
     /*
      * The VFO is stored from the current channel, maybe a receive-only one

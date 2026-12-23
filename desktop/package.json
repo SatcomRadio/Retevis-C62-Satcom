@@ -1,0 +1,25 @@
+{
+  "name": "ultra62-web-tools",
+  "productName": "Ultra 62 Tools",
+  "version": "2.5.1",
+  "description": "Ultra 62 Web Tools for the Retevis C62 in a window of their own, usable offline",
+  "author": "Ultra 62",
+  "license": "GPL-3.0-or-later",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable --x64"
+  },
+  "build": {
+    "appId": "org.ultra62.tools",
+    "artifactName": "Ultra62Tools-${version}.${ext}",
+    "npmRebuild": false,
+    "files": ["main.js", "package.json"],
+    "extraResources": [{ "from": "../docs", "to": "docs" }],
+    "win": { "signAndEditExecutable": false }
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  }
+}

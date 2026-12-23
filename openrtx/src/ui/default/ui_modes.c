@@ -25,6 +25,10 @@
     || defined(CONFIG_BCAST_FM) || defined(CONFIG_FAST_COPY)
 
 #include "core/utils.h"
+#include "core/airband.h"
+#ifdef CONFIG_TX_BAND_CHECK
+#include "interfaces/radio.h"
+#endif
 #include "interfaces/delays.h"
 #include "interfaces/platform.h"
 #include "rtx/rtx.h"
@@ -704,12 +708,30 @@ static void _ui_drawFmInfo(bool rx, bool tx)
     size_t n = 0;
     char t[10], r[10];
 
-    snprintf(b[n].text, sizeof(b[n].text), "FM");
+    bool am = false;
+    bool rxOnly = ch->rx_only;
+#ifdef CONFIG_AIRBAND_AM
+    am = airband_contains(ch->rx_frequency);
+    rxOnly = rxOnly || am;
+#endif
+#ifdef CONFIG_TX_BAND_CHECK
+    rxOnly = rxOnly || !radio_txFreqAllowed(ch->tx_frequency);
+#endif
+
+    snprintf(b[n].text, sizeof(b[n].text), am ? "AM" : "FM");
     b[n++].kind = tx ? UI_BADGE_TX : (rx ? UI_BADGE_RX : UI_BADGE_ACCENT);
 
     snprintf(b[n].text, sizeof(b[n].text), "%s",
              (ch->bandwidth == BW_12_5) ? "12.5k" : "25k");
     b[n++].kind = UI_BADGE_NEUTRAL;
+
+    if (am) {
+        /* No tones or shift, and no transmission */
+        snprintf(b[n].text, sizeof(b[n].text), "RX");
+        b[n++].kind = UI_BADGE_NEUTRAL;
+        _ui_mdBadgeRow((int16_t)(UI_CONTENT_Y + 6), b, n);
+        return;
+    }
 
     _ui_toneName(t, sizeof(t), ch->fm.txTone, ch->txDcs, ch->txDcsInv);
     _ui_toneName(r, sizeof(r), ch->fm.rxTone, ch->rxDcs, ch->rxDcsInv);
@@ -743,7 +765,7 @@ static void _ui_drawFmInfo(bool rx, bool tx)
         b[n++].kind = UI_BADGE_WARN;
     }
 
-    if (ch->rx_only) {
+    if (rxOnly) {
         snprintf(b[n].text, sizeof(b[n].text), "RX");
         b[n++].kind = UI_BADGE_NEUTRAL;
     } else if (!callsign_isSet(last_state.settings.callsign)) {
@@ -855,7 +877,7 @@ void _ui_drawFmMain(ui_state_t *ui_state, bool memory)
     _ui_mdStatusLine(small, badge, badgeKind, text, smallColor);
 
     /* Signal with squelch tick, and SQL or MIC */
-    uint8_t sql = last_state.settings.sqlLevel;
+    uint8_t sql = state_sqlLevel(&last_state);
     unsigned slevel = rssiToSlevel(last_state.rssi);
     unsigned mark = (sql == 0) ? 0 : rssiToSlevel(sql_levelToDbm(sql));
     if (tx)
@@ -1266,8 +1288,9 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
     spectrum_get(&s);
     gfx_clearScreen();
 
-    rssi_t sql = sql_levelToDbm(last_state.settings.sqlLevel);
-    bool silent = (sql <= SPECTRUM_SQL_FLOOR_DBM);
+    rssi_t sql = sql_levelToDbm(state_sqlLevel(&last_state));
+    bool silent = spectrum_sqlOnNoise(state_sqlLevel(&last_state),
+                                      last_state.channel.rx_frequency);
 
     /* The graph, two pixels a point */
     const uint16_t topBarH = 14;
@@ -1344,11 +1367,11 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
         stInk = UI_COLOR_WARN;
         stFill = _ui_tint(UI_COLOR_WARN, 56);
     } else if (silent) {
-        snprintf(stTag, sizeof(stTag), "SQ%u", last_state.settings.sqlLevel);
+        snprintf(stTag, sizeof(stTag), "SQ%u", state_sqlLevel(&last_state));
         stInk = UI_COLOR_WARN;
         stFill = _ui_tint(UI_COLOR_WARN, 48);
     } else {
-        snprintf(stTag, sizeof(stTag), "SQ%u", last_state.settings.sqlLevel);
+        snprintf(stTag, sizeof(stTag), "SQ%u", state_sqlLevel(&last_state));
     }
     uint16_t fEnd = (uint16_t)(4 + _ui_mdTextWidth(FONT_SIZE_6PT, freq) + 3);
     uint16_t stW = _ui_pillWidth(FONT_SIZE_5PT, stTag);
@@ -1371,7 +1394,8 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
     /* The graph, from a little under the noise floor to the top */
     int32_t lo4 = (specFloor / 16 - SPEC_BASE) * 4;
     int32_t span4 = specTop / 4 - lo4;
-    rssi_t barSql = silent ? SPECTRUM_SQL_FLOOR_DBM : sql;
+    rssi_t barSql = (silent || sql < SPECTRUM_SQL_FLOOR_DBM)
+                  ? SPECTRUM_SQL_FLOOR_DBM : sql;
     for (int i = 0; bars && i < SPECTRUM_BINS; i++) {
         int32_t x = i + shift;
         if (x < 0 || x >= SPECTRUM_BINS)
@@ -2299,7 +2323,7 @@ void _ui_drawRangeScan(ui_state_t *ui_state)
 
     _ui_drawHeader("Range Scan", 0, 0);
     snprintf(sqTag, sizeof(sqTag), "SQ%u",
-             (unsigned)last_state.settings.sqlLevel);
+             (unsigned)state_sqlLevel(&last_state));
     _ui_drawBadgeRight((int16_t)(UI_SCREEN_W - UI_MARGIN), 2, sqTag,
                        UI_BADGE_NEUTRAL);
 
@@ -2365,7 +2389,7 @@ void _ui_drawRangeScan(ui_state_t *ui_state)
                         ? (uint16_t)(dbmX - 24 - UI_GAP)
                         : 40;
     unsigned slevel = rssiToSlevel(last_state.rssi);
-    uint8_t sql = last_state.settings.sqlLevel;
+    uint8_t sql = state_sqlLevel(&last_state);
     unsigned mark = (sql == 0) ? 0 : rssiToSlevel(sql_levelToDbm(sql));
     _ui_drawMeter(mp, barW, 5, (uint16_t)slevel, 11,
                   ui_state->rscan_busy ? UI_COLOR_RX
@@ -2545,7 +2569,7 @@ static void _ui_drawDmrTx(bool memory, long long since)
                    encrypted ? UI_COLOR_WARN : UI_COLOR_TX, hero, UI_COLOR_TX,
                    "from ", src, UI_COLOR_TEXT, meta, UI_COLOR_TEXT_2);
 
-    _ui_mdMeter("PWR", ch->power / 100, 50, UI_COLOR_TX, 0, "MIC",
+    _ui_mdMeter("PWR", ch->power / 100, UI_POWER_MAX, UI_COLOR_TX, 0, "MIC",
                 _ui_micBar(), 255, UI_COLOR_TX);
 }
 #endif
@@ -2843,7 +2867,7 @@ static void _ui_drawNxdnTx(bool memory, long long since)
                    UI_COLOR_TX, "from ", src, UI_COLOR_TEXT, meta,
                    UI_COLOR_TEXT_2);
 
-    _ui_mdMeter("PWR", ch->power / 100, 50, UI_COLOR_TX, 0, "MIC",
+    _ui_mdMeter("PWR", ch->power / 100, UI_POWER_MAX, UI_COLOR_TX, 0, "MIC",
                 _ui_micBar(), 255, UI_COLOR_TX);
 }
 #endif
@@ -3069,7 +3093,7 @@ static void _ui_drawP25Tx(bool memory, long long since)
                    UI_COLOR_TX, "from ", src, UI_COLOR_TEXT, meta,
                    UI_COLOR_TEXT_2);
 
-    _ui_mdMeter("PWR", ch->power / 100, 50, UI_COLOR_TX, 0, "MIC",
+    _ui_mdMeter("PWR", ch->power / 100, UI_POWER_MAX, UI_COLOR_TX, 0, "MIC",
                 _ui_micBar(), 255, UI_COLOR_TX);
 }
 #endif
@@ -3607,7 +3631,7 @@ static void _ui_drawYsfTx(bool memory, long long since)
                    call, UI_COLOR_TX, NULL, sub, UI_COLOR_TEXT,
                    memory ? ch->name : freq, UI_COLOR_TEXT_2);
 
-    _ui_mdMeter("PWR", ch->power / 100, 50, UI_COLOR_TX, 0, "MIC",
+    _ui_mdMeter("PWR", ch->power / 100, UI_POWER_MAX, UI_COLOR_TX, 0, "MIC",
                 _ui_micBar(), 255, UI_COLOR_TX);
 }
 #endif
@@ -3917,7 +3941,7 @@ static void _ui_drawDstarTx(bool memory, long long since)
                    UI_COLOR_TX, "-> ", ur[0] ? ur : "CQCQCQ", UI_COLOR_TEXT,
                    meta, UI_COLOR_TEXT_2);
 
-    _ui_mdMeter("PWR", ch->power / 100, 50, UI_COLOR_TX, 0, "MIC",
+    _ui_mdMeter("PWR", ch->power / 100, UI_POWER_MAX, UI_COLOR_TX, 0, "MIC",
                 _ui_micBar(), 255, UI_COLOR_TX);
 }
 #endif

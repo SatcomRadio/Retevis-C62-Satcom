@@ -330,9 +330,19 @@ enum settingsM17Items
 #endif
 };
 
+/* Full scale of the transmit power meters, hundreds of mW */
+#ifdef PLATFORM_C62
+#define UI_POWER_MAX 100
+#else
+#define UI_POWER_MAX 50
+#endif
+
 enum settingsFMItems
 {
     FM_SQUELCH = 0,
+#ifdef CONFIG_RX_NR
+    FM_NR_FM,
+#endif
     FM_WIDTH,
     FM_TX_TONE,
     FM_RX_TONE,
@@ -342,6 +352,9 @@ enum settingsFMItems
 #endif
 #ifdef CONFIG_TETRA_CALLREC
     FM_SAVE_CALLS,
+#endif
+#ifdef CONFIG_RX_NR
+    FM_NR_AM,
 #endif
 };
 

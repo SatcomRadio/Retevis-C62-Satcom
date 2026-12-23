@@ -28,7 +28,9 @@
  * are read by the log sender, which has time for them.
  */
 
+#include <errno.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/sys_io.h>
@@ -168,7 +170,7 @@ static struct k_timer padTimer;
  * failsafe dropped the call after 0.8 s, nothing sent).
  */
 #define CMD_POLL_MS 5
-#define CMD_STACK_SIZE 2048
+#define CMD_STACK_SIZE 4096 /* A calibration saved takes some */
 #define CMD_PRIORITY (K_LOWEST_APPLICATION_THREAD_PRIO - 3)
 static struct k_thread cmdThread;
 Z_KERNEL_STACK_DEFINE_IN(cmdStack, CMD_STACK_SIZE,
@@ -537,10 +539,29 @@ static void execute(char *cmd)
         char *value = strchr(key, ' ');
         if (value != NULL) {
             *value++ = '\0';
-            if (pclink_settingsSet(key, value))
+            bool taken = pclink_settingsSet(key, value);
+            pclink_settingsResult(0, taken);
+            if (taken)
                 commands++;
         }
         /* Taken or not, the page sees the value the radio has */
+        pclink_settingsRequest();
+    } else if ((cmd[0] == 'S') && (cmd[1] == ' ')) {
+        /* As "@s", with a number the settings packet gives back */
+        char *key;
+        errno = 0;
+        unsigned long token = strtoul(cmd + 2, &key, 10);
+        char *value = NULL;
+        if (cmd[2] >= '0' && cmd[2] <= '9' && errno == 0 && token != 0
+            && token <= UINT32_MAX && *key == ' ')
+            value = strchr(++key, ' ');
+        if (value != NULL) {
+            *value++ = '\0';
+            bool taken = pclink_settingsSet(key, value);
+            pclink_settingsResult((uint32_t)token, taken);
+            if (taken)
+                commands++;
+        }
         pclink_settingsRequest();
     } else if ((cmd[0] == 'k') && (cmd[1] == ' ')) {
         char *spec = cmd + 2;

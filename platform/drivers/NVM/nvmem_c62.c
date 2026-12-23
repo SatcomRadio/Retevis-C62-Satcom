@@ -24,6 +24,7 @@
 #include "drivers/NVM/eeep.h"
 #include "drivers/NVM/flash_zephyr.h"
 #include "hwconfig.h"
+#include "rf_cal_c62.h"
 #ifdef CONFIG_TETRA_CALLREC
 #include "core/chlist.h"
 #endif
@@ -45,6 +46,7 @@ BUILD_ASSERT(C62_EEEP_SIZE <= FIXED_PARTITION_SIZE(storage_partition),
 /* eeep record ids, as on the CS7000 */
 #define EEEP_VFO 0x0001
 #define EEEP_SETTINGS 0x0002
+/* 3: chedits.c, 4: TetraIds.c, 5 and 7 to 9: rf_cal_c62.c */
 
 /*
  * The flash controller that holds storage_partition (the "flash" alias
@@ -491,4 +493,18 @@ int nvm_writeSettingsAndVfo(const settings_t *settings, const channel_t *vfo)
     }
 
     return nvm_writeSettings(settings);
+}
+
+int rfCal_load(uint16_t id, void *buf, size_t len)
+{
+    if (!ready)
+        return -1;
+    return (nvm_read(1, 0, id, buf, len) < 0) ? -1 : 0;
+}
+
+int rfCal_store(uint16_t id, const void *buf, size_t len)
+{
+    if (!ready)
+        return -1;
+    return (nvm_write(1, 0, id, buf, len) < 0) ? -1 : 0;
 }

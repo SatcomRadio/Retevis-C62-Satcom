@@ -141,6 +141,18 @@ void audio_setRxRecord(bool on)
 }
 #endif
 
+#ifdef CONFIG_RX_NR
+void audio_setRxNr(uint8_t level, bool am)
+{
+    csk6codec_setRxNr(level, am);
+}
+
+void audio_getRxNrStats(struct rxNrStats *s)
+{
+    csk6codec_getRxNrStats(s);
+}
+#endif
+
 void audio_setMicMonitor(bool on)
 {
     k_mutex_lock(&board_mutex, K_FOREVER);

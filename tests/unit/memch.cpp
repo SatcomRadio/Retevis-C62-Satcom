@@ -302,11 +302,11 @@ TEST_CASE("Out-of-range power and digital fields are clamped on read", "[memch]"
     channel_t a = fm(439125000, "HI");
     memch_init();
     REQUIRE(memch_save(0, &a) == 0);
-    /* Corrupt power byte to 255 (25.5 W > 5.0 W limit) and recompute CRC */
+    /* Corrupt power byte to 255 (25.5 W, over the 10 W limit) and recompute CRC */
     zones[16 + 27] = 255;
     wr32(zones + 12, chlist_crc32(zones + 16, 3200));
     memch_init();
     channel_t ch;
     REQUIRE(memch_read(0, &ch));
-    REQUIRE(ch.power == 5000);
+    REQUIRE(ch.power == CPS_DEFAULT_POWER);
 }

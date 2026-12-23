@@ -144,19 +144,21 @@ static inline int32_t fixedPointToCoord(const int32_t value, const uint8_t unit)
 
 /**
  * Convert squelch level (0..15) to dBm threshold.
- * On C62, level 0 is open (-127 dBm) and levels 1..15 span -106..-64 dBm
- * in 3 dB steps so default level 4 (-97 dBm) sits cleanly above the -101..-104
- * dBm noise floor.
+ * On the C62 levels are 0 to 9 and this is only their RSSI part: noise and
+ * glitches decide as well (core/noise_squelch.h), except on AM. The noise
+ * floor is at -101 to -104 dBm.
  */
 static inline rssi_t sql_levelToDbm(uint8_t level)
 {
+#ifdef TARGET_C62
+    static const int16_t dbm[] = { -160, -133, -133, -133, -133,
+                                   -120, -115, -95,  -75,  -65 };
+    return (rssi_t)dbm[(level > 9u) ? 9u : level];
+#else
     if (level == 0u)
         return -127;
     if (level > 15u)
         level = 15u;
-#ifdef TARGET_C62
-    return (rssi_t)(-106 + ((int)(level - 1u) * 3));
-#else
     return (rssi_t)(-127 + ((int)level * 66) / 15);
 #endif
 }

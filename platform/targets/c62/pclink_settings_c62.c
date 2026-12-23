@@ -16,12 +16,16 @@
  */
 
 #include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <zephyr/kernel.h>
 #include "core/state.h"
 #include "core/settings.h"
+#include "core/rx_nr.h"
+#include "interfaces/audio.h"
+#include "interfaces/nvmem.h"
 #include "core/ui.h"
 #include "core/voicePrompts.h"
 #include "rtx/rtx.h"
@@ -38,6 +42,7 @@
 #include "core/aprs.h"
 #endif
 #include "pclink_c62.h"
+#include "rf_cal_c62.h"
 
 enum kind {
     NUMBER, /* min to max (unsigned) */
@@ -83,7 +88,11 @@ static const struct item items[] = {
     { "scanall", ON, 0, 1, 0 },
 #endif
     /* FM */
-    { "sql", NUMBER, 0, 15, 0 },
+    { "sqlv", NUMBER, 0, SETTINGS_SQL_MAX, 0 },
+    { "sqlu", NUMBER, 0, SETTINGS_SQL_MAX, 0 },
+    /* Noise reduction, FM and AM */
+    { "aidns", NUMBER, 0, RX_NR_LEVELS, 0 },
+    { "amdns", NUMBER, 0, RX_NR_LEVELS, 0 },
 #ifdef CONFIG_DTMF
     { "hash", NUMBER, 0, 1, 0 },
 #endif
@@ -197,8 +206,14 @@ static int32_t get(const settings_t *s, const struct item *it)
         return s->keyBeep;
     if (!strcmp(k, "ssnd"))
         return s->startupSoundOff;
-    if (!strcmp(k, "sql"))
-        return s->sqlLevel;
+    if (!strcmp(k, "sqlv"))
+        return settings_sqlLevel(s, 144000000U);
+    if (!strcmp(k, "sqlu"))
+        return settings_sqlLevel(s, 430000000U);
+    if (!strcmp(k, "aidns"))
+        return settings_rxNr(s, false);
+    if (!strcmp(k, "amdns"))
+        return settings_rxNr(s, true);
 #ifdef CONFIG_ROGER_BEEP
     if (!strcmp(k, "tp"))
         return s->talkPermit;
@@ -348,8 +363,14 @@ static void set(settings_t *s, const struct item *it, int32_t v)
         s->keyBeep = v ? 1u : 0u;
     else if (!strcmp(k, "ssnd"))
         s->startupSoundOff = v ? 1u : 0u;
-    else if (!strcmp(k, "sql"))
-        s->sqlLevel = (uint8_t)v;
+    else if (!strcmp(k, "sqlu"))
+        settings_setSqlLevel(s, 430000000U, (uint8_t)v);
+    else if (!strcmp(k, "sqlv"))
+        settings_setSqlLevel(s, 144000000U, (uint8_t)v);
+    else if (!strcmp(k, "aidns"))
+        settings_setRxNr(s, false, (uint8_t)v);
+    else if (!strcmp(k, "amdns"))
+        settings_setRxNr(s, true, (uint8_t)v);
 #ifdef CONFIG_ROGER_BEEP
     else if (!strcmp(k, "tp"))
         s->talkPermit = v;
@@ -479,6 +500,132 @@ static void set(settings_t *s, const struct item *it, int32_t v)
         s->vpPhoneticSpell = v ? 1u : 0u;
 }
 
+/* Changes asked for so far, and the last one's token and result. Written by
+ * the command thread; the revision last, read first */
+static volatile uint32_t revision;
+static volatile uint32_t ackToken;
+static volatile bool ackOk;
+
+void pclink_settingsResult(uint32_t token, bool taken)
+{
+    ackToken = token;
+    ackOk = taken;
+    __DMB();
+    revision++;
+}
+
+/** Text being written: fields that do not fit whole are left out */
+struct text {
+    char *buf;
+    size_t cap;
+    size_t n;
+};
+
+static void put(struct text *t, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int w = vsnprintf(t->buf + t->n, t->cap - t->n, fmt, ap);
+    va_end(ap);
+    if (w > 0 && (size_t)w < t->cap - t->n)
+        t->n += (size_t)w;
+}
+
+/* The calibration's bands, by the letter in the keys */
+static const char bands[] = { 'v', 'u' };
+
+/**
+ * The calibration: pv0 to pu4, the duties of 5 to 10 W at a frequency, and
+ * kv01 to ku49, the limits of a squelch level.
+ */
+static void putCalibration(struct text *t)
+{
+    for (size_t b = 0; b < sizeof(bands); b++) {
+        bool vhf = bands[b] == 'v';
+        for (uint8_t p = 0; p < RF_CAL_POINTS; p++) {
+            uint32_t hz;
+            uint16_t d[RF_CAL_POWERS];
+            if (rfCal_getPower(vhf, p, &hz, d))
+                put(t, "\tp%c%u=%lu:%u,%u,%u,%u,%u,%u", bands[b], p,
+                    (unsigned long)hz, d[0], d[1], d[2], d[3], d[4], d[5]);
+        }
+    }
+    for (size_t b = 0; b < sizeof(bands); b++) {
+        bool vhf = bands[b] == 'v';
+        for (uint8_t p = 0; p < RF_CAL_POINTS; p++) {
+            for (uint8_t l = 1; l <= NOISE_SQL_LEVELS; l++) {
+                uint32_t hz;
+                struct noiseSquelch s;
+                if (rfCal_getSquelch(vhf, p, l, &hz, &s))
+                    put(t, "\tk%c%u%u=%lu:%u,%u,%u,%u,%u,%u", bands[b], p, l,
+                        (unsigned long)hz, s.openRssi, s.closeRssi,
+                        s.openNoise, s.closeNoise, s.openGlitch,
+                        s.closeGlitch);
+            }
+        }
+    }
+}
+
+/**
+ * "Hz:a,b,c,d,e,f", digits only.
+ *
+ * @return true if it is just that, every number of the six at most max.
+ */
+static bool parseRow(const char *v, uint32_t *hz, uint16_t out[6],
+                     uint16_t max)
+{
+    for (int i = -1; i < 6; i++) {
+        char *end;
+        if (*v < '0' || *v > '9')
+            return false;
+        errno = 0;
+        unsigned long x = strtoul(v, &end, 10);
+        if (errno != 0 || *end != ((i < 0) ? ':' : (i < 5) ? ',' : '\0'))
+            return false;
+        if (i < 0) {
+            *hz = (uint32_t)x;
+        } else {
+            if (x > max)
+                return false;
+            out[i] = (uint16_t)x;
+        }
+        v = end + 1;
+    }
+    return true;
+}
+
+/**
+ * Set a row of the calibration.
+ *
+ * @param mine: set to whether the key is one.
+ * @return true if taken and saved.
+ */
+static bool setCalibration(const char *key, const char *value, bool *mine)
+{
+    size_t len = strlen(key);
+    bool isPower = (key[0] == 'p') && (len == 3);
+    bool isSql = (key[0] == 'k') && (len == 4);
+    *mine = (isPower || isSql) && (key[1] == 'v' || key[1] == 'u')
+         && key[2] >= '0' && key[2] < '0' + RF_CAL_POINTS
+         && (isPower || (key[3] >= '1' && key[3] <= '9'));
+    if (!*mine)
+        return false;
+
+    bool vhf = key[1] == 'v';
+    uint8_t point = (uint8_t)(key[2] - '0');
+    uint32_t hz;
+    uint16_t v[6];
+    if (isPower)
+        return parseRow(value, &hz, v, 1000)
+            && rfCal_setPower(vhf, point, hz, v);
+
+    if (!parseRow(value, &hz, v, 255))
+        return false;
+    struct noiseSquelch s = { (uint8_t)v[0], (uint8_t)v[1], (uint8_t)v[2],
+                              (uint8_t)v[3], (uint8_t)v[4], (uint8_t)v[5] };
+    return rfCal_setSquelch(vhf, point, (uint8_t)(key[3] - '0'), hz, &s);
+}
+
 size_t pclink_settingsText(char *buf, size_t cap)
 {
     settings_t s;
@@ -494,7 +641,12 @@ size_t pclink_settingsText(char *buf, size_t cap)
 #endif
     pthread_mutex_unlock(&state_mutex);
 
-    size_t n = 0;
+    struct text t = { buf, cap, 0 };
+    uint32_t rev = revision;
+    __DMB();
+    put(&t, "srev=%lu\tsack=%lu\tsok=%u", (unsigned long)rev,
+        (unsigned long)ackToken, ackOk ? 1u : 0u);
+    size_t n = t.n;
     for (size_t i = 0; i < ITEMS && n < cap; i++) {
         int32_t val = (m17Mem && !strcmp(items[i].key, "can")) ? (int32_t)m17Can
                                                                : get(&s, &items[i]);
@@ -510,6 +662,25 @@ size_t pclink_settingsText(char *buf, size_t cap)
             return n;
         n += (size_t)w;
     }
+
+    /* The noise reduction is ready once it is built in. Whether it is at
+     * work is in the status packet: here 1 if on, 3 if it had to stop */
+    struct rxNrStats nr;
+    audio_getRxNrStats(&nr);
+    t.n = n;
+    put(&t, "\taidnsok=1\taidnsrun=%u\taidnsbackend=2\tamdnsrun=%u",
+        (settings_rxNr(&s, false) == 0)   ? 0u
+        : (nr.state == 3 && !nr.am) ? 3u
+                                          : 1u,
+        (settings_rxNr(&s, true) == 0)   ? 0u
+        : (nr.state == 3 && nr.am) ? 3u
+                                         : 1u);
+    put(&t, "\tscalst=%u\tscalmask=%u\tscalrows=%u\tpcalst=%u\tpcalmask=%u",
+        (unsigned)rfCal_squelchStatus(), (unsigned)rfCal_squelchMask(),
+        (unsigned)rfCal_squelchRows(), (unsigned)rfCal_powerStatus(),
+        (unsigned)rfCal_powerMask());
+    putCalibration(&t);
+    n = t.n;
 #ifdef CONFIG_M17
     s.callsign[CALLSIGN_MAX] = '\0';
     s.M17_meta_text[META_MAX] = '\0';
@@ -543,6 +714,14 @@ static bool textOk(const char *v, size_t max)
 
 bool pclink_settingsSet(const char *key, const char *value)
 {
+    bool calibration;
+    bool taken = setCalibration(key, value, &calibration);
+    if (calibration) {
+        /* The receiver takes the new limits with its settings */
+        if (taken)
+            ui_settingsChanged();
+        return taken;
+    }
 #ifdef CONFIG_M17
     bool call = !strcmp(key, "call");
     if (call || !strcmp(key, "meta")) {
@@ -624,6 +803,7 @@ bool pclink_settingsSet(const char *key, const char *value)
         }
         pthread_mutex_lock(&state_mutex);
         set(&state.settings, &items[i], val);
+        settings_t copy = state.settings;
 #ifdef CONFIG_APRS
         bool updCall = !strcmp(key, "assid");
         bool updPath = !strcmp(key, "apath");
@@ -643,6 +823,9 @@ bool pclink_settingsSet(const char *key, const char *value)
             aprs_setPath(aprsPath);
 #endif
         ui_settingsChanged();
+        /* The page is told that these two are saved */
+        if (!strcmp(key, "aidns") || !strcmp(key, "amdns"))
+            return nvm_writeSettings(&copy) == 0;
         return true;
     }
     return false;
