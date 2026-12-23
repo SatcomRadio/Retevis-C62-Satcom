@@ -106,6 +106,7 @@ static volatile bool stopRequest;
 static struct k_mutex fifoMutex;
 static unsigned fifoHead;
 static unsigned fifoTail;
+static volatile uint32_t dropGen;
 static volatile bool dropRequest;
 
 static volatile pathId writerPath;
@@ -185,7 +186,9 @@ static void toPcm(struct gainState *g, float *a, stream_sample_t *out)
 
 static void resetVocoder(void)
 {
+    mbe_openrtxLock();
     mbe_initMbeParms(&mbeDtcmCur, &mbeDtcmPrev, &mbeDtcmEnh);
+    mbe_openrtxUnlock();
     lastCodecGroup = CODEC_GROUP_NONE;
 }
 
@@ -201,9 +204,8 @@ static void decodeFrame(struct ysfVoiceData *f, stream_sample_t *out)
         return;
     }
 
-    /* Reset vocoder state whenever switching between AMBE and IMBE */
-    if (lastCodecGroup != CODEC_GROUP_NONE && lastCodecGroup != group)
-        mbe_initMbeParms(&mbeDtcmCur, &mbeDtcmPrev, &mbeDtcmEnh);
+    bool codecChanged = (lastCodecGroup != CODEC_GROUP_NONE)
+                     && (lastCodecGroup != group);
     lastCodecGroup = group;
 
     mbe_process_result res;
@@ -213,6 +215,9 @@ static void decodeFrame(struct ysfVoiceData *f, stream_sample_t *out)
     int errs = 0;
 
     mbe_openrtxLock();
+    /* Reset vocoder state whenever switching between AMBE and IMBE */
+    if (codecChanged)
+        mbe_initMbeParms(&mbeDtcmCur, &mbeDtcmPrev, &mbeDtcmEnh);
     switch (f->codec) {
         case YSF_CODEC_AMBE2450_D: {
             for (unsigned i = 0u; i < 49u; i++)
@@ -270,16 +275,15 @@ static void decodeFrame(struct ysfVoiceData *f, stream_sample_t *out)
             memset(mbeDtcmAout, 0, sizeof(mbeDtcmAout));
             break;
     }
+    if (errs < 0)
+        memset(out, 0, FRAME_SAMPLES * sizeof(*out));
+    else
+        toPcm(&live, mbeDtcmAout, out);
     mbe_openrtxUnlock();
 
     uint32_t us = k_cyc_to_us_floor32(k_cycle_get_32() - start);
     if (us > statDecodeUs)
         statDecodeUs = us;
-
-    if (errs < 0)
-        memset(mbeDtcmAout, 0, sizeof(mbeDtcmAout));
-
-    toPcm(&live, mbeDtcmAout, out);
 }
 
 static unsigned fifoCount(void)
@@ -294,6 +298,7 @@ static void resetFifo(void)
 {
     k_mutex_lock(&fifoMutex, K_FOREVER);
     fifoTail = fifoHead;
+    dropGen++;
     k_mutex_unlock(&fifoMutex);
 }
 
@@ -302,22 +307,27 @@ static bool decodeOne(void)
     k_mutex_lock(&fifoMutex, K_FOREVER);
     unsigned count = fifoHead - fifoTail;
     unsigned slot = fifoHead % PCM_FIFO;
+    uint32_t gen = dropGen;
     k_mutex_unlock(&fifoMutex);
 
     struct ysfVoiceData f;
     if (count >= PCM_FIFO || !popFrame(&f))
         return false;
 
-    stream_sample_t *out = &mbeOpenrtxPcmFifo[slot * FRAME_SAMPLES];
-    decodeFrame(&f, out);
-    if (dropRequest)
-        return false;
-#ifdef CONFIG_REPLAY
-    replay_record(OPMODE_YSF, out, FRAME_SAMPLES);
-#endif
+    stream_sample_t tmp[FRAME_SAMPLES];
+    decodeFrame(&f, tmp);
+
     k_mutex_lock(&fifoMutex, K_FOREVER);
+    if (dropRequest || gen != dropGen) {
+        k_mutex_unlock(&fifoMutex);
+        return false;
+    }
+    memcpy(&mbeOpenrtxPcmFifo[slot * FRAME_SAMPLES], tmp, sizeof(tmp));
     fifoHead++;
     k_mutex_unlock(&fifoMutex);
+#ifdef CONFIG_REPLAY
+    replay_record(OPMODE_YSF, tmp, FRAME_SAMPLES);
+#endif
     return true;
 }
 
@@ -394,6 +404,7 @@ static void playBurst(void)
     k_mutex_lock(&fifoMutex, K_FOREVER);
     fifoHead = 0u;
     fifoTail = 0u;
+    dropGen++;
     k_mutex_unlock(&fifoMutex);
 
     for (unsigned i = 0u; i < PCM_PREFILL; i++)
