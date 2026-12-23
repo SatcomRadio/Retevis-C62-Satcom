@@ -26,9 +26,7 @@
 #include "protocols/TETRA/TetraSpeech.h"
 #include "protocols/TETRA/TetraStatus.h"
 #include "rtx/OpMode_TETRA.hpp"
-#ifdef CONFIG_TETRA_AFC
 #include "core/state.h"
-#endif
 
 /* 30 ms per half buffer: room for libtetra's per-slot decoding */
 #define HALF_SAMPLES 1440
@@ -198,6 +196,12 @@ static bool homeNetworkSet;
 static uint16_t homeMcc;
 static uint16_t homeMnc;
 static bool userSearch;
+/* The search asked for started where the radio goes back to if it finds
+ * nothing: a VFO or direct mode frequency, else 0 */
+static uint32_t searchFrom;
+/* Tracking since the VFO was tuned: no channel of the list is searched */
+static bool roamVfo;
+static uint32_t dmoFreq; // Direct mode was last received here
 #endif
 
 #ifdef CONFIG_TETRA_LOG
@@ -433,6 +437,15 @@ static void moveCell(uint32_t freq)
     tune();
 }
 
+static void roamInit(uint32_t home);
+static void roamAddList();
+
+/** In the VFO: settings.memChannel is the memory channel + 1 */
+static bool vfoMode()
+{
+    return state.settings.memChannel == 0;
+}
+
 /**
  * One step of cell tracking: measure another carrier for a few
  * milliseconds, or move to another cell and synchronise there.
@@ -453,13 +466,19 @@ static void roamStep()
     bool busy = ts.call || follower.selected;
     bool decoding = getTick() - lastGoodBlock < TETRA_ROAM_DEAF_MS;
     enum tetraRoamState before = roam.state;
+    /* A direct mode channel, until trunked mode is heard there */
+    if (ts.sync && ts.dmo)
+        dmoFreq = rtxCfg->rxFrequency;
+    else if (ts.sync && dmoFreq == rtxCfg->rxFrequency)
+        dmoFreq = 0;
+    bool dmoHere = dmoFreq != 0 && dmoFreq == rtxCfg->rxFrequency;
 
     /*
      * Locked to a secondary carrier (a search found it): move to the cell's
      * main carrier, where calls are set up and followed from
      */
     const struct tetra_cell *cell = tetra_tmo_cell(&tmo);
-    if (ts.sync && cell != NULL && cell->have_sysinfo) {
+    if (ts.sync && !ts.dmo && cell != NULL && cell->have_sysinfo) {
         uint32_t main = cell->dl_freq_hz;
         int32_t off = (int32_t)(roam.serving - main);
         if (off > TETRA_FOLLOW_MAX_TUNING_HZ
@@ -478,10 +497,27 @@ static void roamStep()
     /* Search for the best signal, asked for on the keypad */
     if (tetraStatus_searchRequests() != searchRequests) {
         searchRequests = tetraStatus_searchRequests();
+        if (!userSearch)
+            searchFrom = (roamVfo || dmoHere) ? roam.serving : 0;
         userSearch = true;
+        if (roamVfo)
+            roamAddList();
         tetraRoam_search(&roam, getTick());
         TLOG("roam: search asked, measuring %u carriers", roam.nCand);
         before = roam.state;
+    }
+
+    /*
+     * Only a search asked for leaves a direct mode channel, quiet between
+     * calls, or a VFO frequency no neighbour cell is known of
+     */
+    if (!userSearch
+        && (dmoHere || (roamVfo && !ts.sync && tetraRoam_alone(&roam)))) {
+        roam.state = TETRA_ROAM_LOCKED;
+        tetraRoam_hold(&roam, getTick());
+        tetraStatus_setSearching(false);
+        tetraStatus_setRoamState((uint8_t)roam.state);
+        return;
     }
 
     int rssi = radio_getRssi();
@@ -524,6 +560,24 @@ static void roamStep()
             homeMnc = ts.mnc;
             homeNetworkSet = true;
         }
+        /* The VFO stays on what was found */
+        if (roamVfo) {
+            roam.nScan = 0;
+            tetraRoam_addScan(&roam, roam.serving);
+        }
+    }
+
+    /* Nothing found from the VFO or a direct mode channel: back there */
+    if (userSearch && searchFrom != 0 && !roam.requested
+        && roam.state != TETRA_ROAM_LOCKED) {
+        TLOG("roam: nothing found, back to %s", mhz(searchFrom));
+        userSearch = false;
+        if (roam.serving != searchFrom)
+            moveCell(searchFrom);
+        roamInit(searchFrom);
+        tetraStatus_setSearching(false);
+        tetraStatus_setRoamState((uint8_t)roam.state);
+        return;
     }
 
     switch (s.action) {
@@ -568,17 +622,12 @@ static bool freqInHwBands(uint32_t hz)
     return false;
 }
 
-/**
- * Start tracking from the configured frequency, with the TETRA channels of
- * the channel list as the carriers to search.
- */
-static void roamInit(uint32_t home)
+/** The TETRA channels of the channel list, as carriers to search */
+static void roamAddList()
 {
     channel_t ch;
     unsigned truncated = 0;
 
-    tetraRoam_init(&roam, home, getTick());
-    searchRequests = tetraStatus_searchRequests();
     for (uint16_t i = 0; cps_readChannel(&ch, i) == 0; i++) {
         if (ch.mode != OPMODE_TETRA || !freqInHwBands(ch.rx_frequency))
             continue;
@@ -600,6 +649,22 @@ static void roamInit(uint32_t home)
         TLOG("roam: scan list truncated (%u extra channels, max %u)", truncated,
              (unsigned)TETRA_ROAM_MAX_SCAN);
 }
+
+/**
+ * Start tracking from the configured frequency. The carriers to search are
+ * the TETRA channels of the channel list; in the VFO only the frequency
+ * tuned, besides the neighbours its cell names.
+ */
+static void roamInit(uint32_t home)
+{
+    tetraRoam_init(&roam, home, getTick());
+    searchRequests = tetraStatus_searchRequests();
+    roamVfo = vfoMode();
+    if (roamVfo)
+        tetraRoam_addScan(&roam, home);
+    else
+        roamAddList();
+}
 #endif
 
 /**
@@ -616,6 +681,14 @@ static void onEvent(void *user, const struct tetra_event *ev)
     if (!passed)
         return;
 
+#ifdef CONFIG_TETRA_FOLLOW
+    if (ev->type == TETRA_EV_TRAFFIC) {
+        uint16_t id = ev->u.traffic.call_id;
+        const struct callMeta *m = findCallMeta(id);
+        tetraStatus_setCallee(id, m != NULL ? m->dst : 0,
+                              m != NULL && m->group);
+    }
+#endif
     tetraStatus_onEvent(user, ev);
 
 #ifdef CONFIG_TETRA_ROAM
@@ -845,13 +918,16 @@ static uint32_t lastCrc; /* CRC passes the demodulator was told of */
  * Slow and small steps: on a C62 at -86 to -95 dBm the readings are noisy,
  * and with 2 s periods, a gain of 3 and steps of up to 300 Hz the
  * correction wandered by a kilohertz from one 10 s log line to the next,
- * once to -3000 Hz while decoding got worse
+ * once to -3000 Hz while decoding got worse. With 4 s periods and a
+ * deadband of 25 Hz it still did: the mean of 4 s scatters by 113 Hz
+ * (Super62, on a C62 at -80 to -93 dBm). So 8 s, and only beyond twice the
+ * scatter: about 1 kHz of real offset, below which decoding is the same.
  */
-#define AFC_PERIOD_MS 4000
+#define AFC_PERIOD_MS 8000
 #define AFC_GAIN 2          /* Hz of correction per Hz of mean reading */
-#define AFC_STEP_MAX 120    /* Hz per period */
-#define AFC_MIN_READINGS 40 /* Blocks measured in a period, to steer */
-#define AFC_DEADBAND 25     /* Hz of mean reading */
+#define AFC_STEP_MAX 200    /* Hz per period: every step, past the deadband */
+#define AFC_MIN_READINGS 80 /* Blocks measured in a period, to steer */
+#define AFC_DEADBAND 160    /* Hz of mean reading */
 #define AFC_RANGE 4000 /* Hz, either way: the C62 decodes about 4 kHz off */
 #define AFC_CRC_RECENT_MS 1000
 /*
@@ -860,6 +936,12 @@ static uint32_t lastCrc; /* CRC passes the demodulator was told of */
  * have the wrong sign, and at 25 to 30% it is noisy on a weak signal
  */
 #define AFC_ERROR_MAX 25
+/*
+ * and only this many symbols (0.45 s) after the demodulator re-acquired:
+ * its phase error average starts again from zero, so that at first a poor
+ * signal passes for a good one
+ */
+#define AFC_SETTLED_SYMBOLS 8192
 /*
  * Nothing decoded this long: the correction may be wrong for this signal
  * (another cell, a jump). Go back to the stored one, or from the stored one
@@ -937,6 +1019,7 @@ static void afcUpdate(void)
     /* Measure only while blocks decode: never steer on noise */
     long long now = getTick();
     if (tetra_tmo_locked(&tmo) && (now - lastCrcTick) < AFC_CRC_RECENT_MS
+        && demod.acquired && demod.symbols >= AFC_SETTLED_SYMBOLS
         && tetraDemod_phaseError(&demod) < AFC_ERROR_MAX) {
         afcSum += tetraDemod_carrierOffset(&demod);
         afcCount++;
@@ -1242,9 +1325,14 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
      * A new frequency is a new cell: start from scratch. Other settings keep
      * the receiver. While following a call the radio has just been tuned
      * back to the main carrier: tune() below retunes it. The remote control
-     * can also ask for a restart.
+     * can also ask for a restart. Between a channel and the VFO on the same
+     * frequency too: cell tracking may have moved, and differs.
      */
-    if ((newCfg || homeFreq == 0) && rtx->rxFrequency != homeFreq) {
+    bool retuned = rtx->rxFrequency != homeFreq;
+#ifdef CONFIG_TETRA_ROAM
+    retuned = retuned || vfoMode() != roamVfo;
+#endif
+    if ((newCfg || homeFreq == 0) && retuned) {
         homeFreq = rtx->rxFrequency;
         resetRequest = false;
         lastDecode = getTick();
@@ -1492,6 +1580,15 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
     if (cellMoved) {
         cellMoved = false;
         resync(false);
+        if (tetra_dmo_locked(&dmo)) {
+            /* Left a direct mode channel: not a lock on the next carrier */
+            struct tetra_event ev;
+            memset(&ev, 0, sizeof(ev));
+            ev.type = TETRA_EV_SYNC;
+            ev.mode = TETRA_MODE_DMO;
+            tetraStatus_onEvent(NULL, &ev);
+            resetDmo();
+        }
     }
 #endif
 

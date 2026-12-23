@@ -553,6 +553,7 @@ int main(int argc, char **argv)
     receiverInit();
     state.settings = default_settings;
     state.settings.tetraAfcOff = 1;
+    state.settings.memChannel = 1; /* Not the VFO: the list is searched */
     tetraConfig_set(true, true, true, true);
 
     memset(&rtx, 0, sizeof(rtx));

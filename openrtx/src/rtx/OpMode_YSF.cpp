@@ -255,9 +255,14 @@ static const struct ysfLinkCallbacks linkCallbacks = {
  * frames.
  */
 #define TX_FINISH_MAX_MS 3000
-/* Outer deviation 1944 Hz, scaled from M17's 2400 Hz (OpMode_DMR.cpp) */
+/*
+ * Outer deviation, scaled from M17's 2400 Hz (OpMode_DMR.cpp). C4FM is
+ * +-2700 Hz, but the filter's peaks are 1.83 times the outer level: above
+ * 1980 Hz they clip in 16 bits. 2700 Hz needs more deviation from the
+ * BK4819 (REG_40, radio_C62.cpp), not larger samples.
+ */
 #define M17_RRC_GAIN 23000.0f
-#define DMR_OVER_M17 (1944.0f / 2400.0f)
+#define YSF_OVER_M17 (1944.0f / 2400.0f)
 
 #ifdef CONFIG_DMR_TX
 extern int16_t dmrTxBuffer[2 * DMR_MOD_PERIOD_SAMPLES];
@@ -339,7 +344,7 @@ static bool txBegin(const rtxStatus_t *rtx)
     float dc = 0.0f;
     for (size_t i = 0; i < M17::rrc_taps_48k.size(); i += YSF_MOD_SPS)
         dc += M17::rrc_taps_48k[i];
-    float outer = 3.0f * M17_RRC_GAIN * dc * DMR_OVER_M17;
+    float outer = 3.0f * M17_RRC_GAIN * dc * YSF_OVER_M17;
 #ifdef CONFIG_TX_BASEBAND_INVERT
     /* The modulator inverts, as for M17, DMR, and NXDN */
     outer = -outer;
