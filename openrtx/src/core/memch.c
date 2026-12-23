@@ -207,10 +207,15 @@ static int storeZone(uint8_t z)
                       ZONE_BYTES, &zoneSeq[z], &zoneBank[z]);
 }
 
+static int storeNamesBody(const struct namesBody *body)
+{
+    return storeBanks(NAMES_OFF, NAMES_MAGIC, MEMCH_ZONES, 0, body,
+                      sizeof(*body), &namesSeq, &namesBank);
+}
+
 static int storeNames(void)
 {
-    return storeBanks(NAMES_OFF, NAMES_MAGIC, MEMCH_ZONES, 0, &names,
-                      sizeof(names), &namesSeq, &namesBank);
+    return storeNamesBody(&names);
 }
 
 static bool usedLocked(uint16_t slot);
@@ -295,7 +300,10 @@ void memch_init(void)
 
 bool memch_ready(void)
 {
-    return ready;
+    pthread_mutex_lock(&mutex);
+    bool r = ready;
+    pthread_mutex_unlock(&mutex);
+    return r;
 }
 
 static bool usedLocked(uint16_t slot)
@@ -330,6 +338,9 @@ static bool validMode(uint8_t mode)
 
 bool memch_read(uint16_t slot, channel_t *ch)
 {
+    if (ch == NULL)
+        return false;
+
     pthread_mutex_lock(&mutex);
     if (!usedLocked(slot)) {
         pthread_mutex_unlock(&mutex);
@@ -372,7 +383,7 @@ bool memch_read(uint16_t slot, channel_t *ch)
                 ch->dmr.txFlags |= DMR_CH_CC_SET;
             if (r->flags & MEMCH_F_TX_TONE)
                 ch->dmr.txFlags |= DMR_CH_PRIVATE;
-            if (r->flags & MEMCH_F_RX_DCS)
+            if ((r->flags & MEMCH_F_RX_DCS) && ch->dmr.dmr_timeslot != 0u)
                 ch->dmr.txFlags |= DMR_CH_TS_SET;
             if (ch->dmr.txFlags == 0u && ch->dmr.dmr_timeslot != 0u)
                 ch->dmr.txFlags = DMR_CH_CC_SET | DMR_CH_TS_SET;
@@ -424,7 +435,7 @@ static int replaceLocked(uint16_t slot, const struct memchRecord *r)
 
 int memch_save(uint16_t slot, const channel_t *ch)
 {
-    if (slot >= MEMCH_SLOTS || !validMode(ch->mode))
+    if (ch == NULL || slot >= MEMCH_SLOTS || !validMode(ch->mode))
         return -1;
 
     struct memchRecord r;
@@ -505,6 +516,9 @@ int memch_save(uint16_t slot, const channel_t *ch)
 
 int memch_rename(uint16_t slot, const char *name)
 {
+    if (name == NULL)
+        return -1;
+
     pthread_mutex_lock(&mutex);
     int ret = -1;
     if (usedLocked(slot)) {
@@ -551,7 +565,10 @@ uint16_t memch_zoneCount(uint8_t zone)
 
 uint16_t memch_count(void)
 {
-    return memch_zoneCount(names.current);
+    pthread_mutex_lock(&mutex);
+    uint16_t n = zoneCountLocked(names.current);
+    pthread_mutex_unlock(&mutex);
+    return n;
 }
 
 int memch_nth(uint16_t n)
@@ -585,21 +602,28 @@ int memch_indexOf(uint16_t slot)
 
 uint8_t memch_zone(void)
 {
-    return names.current;
+    pthread_mutex_lock(&mutex);
+    uint8_t z = names.current;
+    pthread_mutex_unlock(&mutex);
+    return z;
 }
 
 int memch_setZone(uint8_t zone)
 {
-    if (zone >= MEMCH_ZONES || !ready)
+    if (zone >= MEMCH_ZONES)
         return -1;
     pthread_mutex_lock(&mutex);
+    if (!ready) {
+        pthread_mutex_unlock(&mutex);
+        return -1;
+    }
     int ret = 0;
-    uint8_t old = names.current;
-    if (zone != old) {
-        names.current = zone;
-        ret = storeNames();
-        if (ret < 0)
-            names.current = old;
+    if (zone != names.current) {
+        struct namesBody next = names;
+        next.current = zone;
+        ret = storeNamesBody(&next);
+        if (ret == 0)
+            names.current = zone;
     }
     pthread_mutex_unlock(&mutex);
     return ret;
@@ -607,6 +631,8 @@ int memch_setZone(uint8_t zone)
 
 void memch_zoneName(uint8_t zone, char *buf, size_t len)
 {
+    if (buf == NULL || len == 0)
+        return;
     if (zone >= MEMCH_ZONES) {
         snprintf(buf, len, "?");
         return;
@@ -621,7 +647,7 @@ void memch_zoneName(uint8_t zone, char *buf, size_t len)
 
 int memch_renameZone(uint8_t zone, const char *name)
 {
-    if (zone >= MEMCH_ZONES || !ready)
+    if (name == NULL || zone >= MEMCH_ZONES)
         return -1;
 
     char clean[MEMCH_NAME_LEN + 1];
@@ -632,12 +658,15 @@ int memch_renameZone(uint8_t zone, const char *name)
     }
 
     pthread_mutex_lock(&mutex);
-    char old[MEMCH_NAME_LEN + 1];
-    memcpy(old, names.names[zone], sizeof(old));
-    memcpy(names.names[zone], clean, sizeof(clean));
-    int ret = storeNames();
-    if (ret < 0)
-        memcpy(names.names[zone], old, sizeof(old));
+    if (!ready) {
+        pthread_mutex_unlock(&mutex);
+        return -1;
+    }
+    struct namesBody next = names;
+    memcpy(next.names[zone], clean, sizeof(clean));
+    int ret = storeNamesBody(&next);
+    if (ret == 0)
+        memcpy(names.names[zone], clean, sizeof(clean));
     pthread_mutex_unlock(&mutex);
     return ret;
 }

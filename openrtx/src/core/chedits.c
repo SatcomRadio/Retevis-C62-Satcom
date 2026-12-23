@@ -50,8 +50,13 @@ struct cheditsStore {
     struct edit edits[CHEDITS_MAX];
 } __attribute__((packed));
 
+#ifdef __cplusplus
+static_assert(sizeof(struct cheditsStore) <= 254,
+              "cheditsStore exceeds eeep 254-byte record limit");
+#else
 _Static_assert(sizeof(struct cheditsStore) <= 254,
                "cheditsStore exceeds eeep 254-byte record limit");
+#endif
 
 static struct cheditsStore record;
 
@@ -264,6 +269,39 @@ void chedits_task(void)
 #endif
 }
 
+void chedits_flush(void)
+{
+    struct cheditsStore snap;
+
+    pthread_mutex_lock(&mutex);
+    bool write = dirty;
+    if (write) {
+        uint16_t count = 0;
+        for (int i = 0; i < CHEDITS_MAX; i++)
+            if (record.edits[i].flags & F_USED)
+                count++;
+        record.count = count;
+        snap = record;
+    }
+    pthread_mutex_unlock(&mutex);
+
+    if (write
+        && nvm_write(STORE_INDEX, 0, RECORD_ID, &snap, sizeof(snap)) == 0) {
+        pthread_mutex_lock(&mutex);
+        dirty = false;
+        pthread_mutex_unlock(&mutex);
+    }
+#ifdef CONFIG_MEMCH
+    pthread_mutex_lock(&mutex);
+    if (savedPending) {
+        savedPending = false;
+        if (memch_used(savedSlot))
+            (void)memch_save(savedSlot, &savedChannel);
+    }
+    pthread_mutex_unlock(&mutex);
+#endif
+}
+
 #else  /* CONFIG_CHEDITS */
 
 void chedits_init(void)
@@ -296,6 +334,10 @@ void chedits_cancelSaved(uint16_t slot)
 }
 
 void chedits_task(void)
+{
+}
+
+void chedits_flush(void)
 {
 }
 
