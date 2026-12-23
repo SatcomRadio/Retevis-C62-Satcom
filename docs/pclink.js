@@ -22,7 +22,7 @@ export const SCREEN_WIDTH = 160;
 export const SCREEN_HEIGHT = 128;
 
 const MAGIC = new Uint8Array([0xDA, 0xA5, 0xBE, 0xC3]);
-const MAX_PAYLOAD = 900;
+const MAX_PAYLOAD = 1280;
 const MAX_RAW_PACKET = 4 + MAX_PAYLOAD + 2;
 const MAX_LOG_LINE = 4096;
 
