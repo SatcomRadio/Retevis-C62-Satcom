@@ -653,6 +653,7 @@ OpMode_NXDN::~OpMode_NXDN()
 void OpMode_NXDN::reset()
 {
     settle = SETTLE_SAMPLES;
+    dmrSpeech_drop();
     nxdnLink_reset(&receiver);
     nxdnStatus_reset(freq);
 
@@ -693,6 +694,7 @@ static int rxPrio;
 static bool rxPrioRaised;
 #endif
 static bool cfgPending;
+static uint16_t lastChannelSeq;
 
 void OpMode_NXDN::enable()
 {
@@ -704,6 +706,7 @@ void OpMode_NXDN::enable()
     }
     freq = 0;
     homeFreq = 0;
+    lastChannelSeq = 0u;
     cfgPending = false;
     reset();
     startRx = true;
@@ -1056,9 +1059,12 @@ void OpMode_NXDN::update(rtxStatus_t *const rtx, const bool newCfg)
     rtxCfg = rtx;
     bool applyCfg = cfgPending;
     cfgPending = false;
-    if ((applyCfg || homeFreq == 0) && rtx->rxFrequency != homeFreq) {
+    bool chChanged = (rtx->rxFrequency != homeFreq)
+                  || (rtx->channelSeq != lastChannelSeq);
+    if ((applyCfg || homeFreq == 0) && chChanged) {
         homeFreq = rtx->rxFrequency;
         freq = homeFreq;
+        lastChannelSeq = rtx->channelSeq;
         reset();
     } else if (applyCfg && freq != 0 && rtx->rxFrequency != freq) {
         rtx->rxFrequency = freq;

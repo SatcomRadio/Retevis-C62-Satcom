@@ -232,10 +232,16 @@ static void logCall(const struct dmrEvent *ev)
 #endif
 }
 
+/* Active channel identity snapshotted in rtxStatus_t (under state_mutex) */
+#ifdef CONFIG_CHLIST
+static uint16_t rxChIndex;
+static bool rxChIsChlist;
+#endif
+static uint16_t lastChannelSeq;
+
 /**
- * The Enhanced Privacy key of the channel in use: the channel list's DMR
- * channel of this name and frequency, if it has one (a VFO has no name, and
- * no key).
+ * The Enhanced Privacy key of the channel in use: only for channels from the
+ * read-only channel list (never zone channels or VFO).
  *
  * @param hz: the channel's frequency.
  * @param key: destination, 5 bytes.
@@ -246,15 +252,12 @@ static bool channelKey(uint32_t hz, uint8_t key[DMR_CRYPT_KEY_BYTES],
                        uint8_t *keyId)
 {
 #ifdef CONFIG_CHLIST
-    if (state.channel.name[0] == '\0')
+    if (!rxChIsChlist)
         return false;
-    for (size_t i = 0; i < chlist_channelCount(); i++) {
-        struct chlistChannel c;
-        if (chlist_channel(i, &c) && c.mode == OPMODE_DMR && c.rxHz == hz
-            && strncmp(c.name, state.channel.name, sizeof(state.channel.name))
-                   == 0)
-            return chlist_dmrKey(i, key, keyId);
-    }
+    struct chlistChannel c;
+    if (chlist_channel(rxChIndex, &c) && c.mode == OPMODE_DMR
+        && c.rxHz == hz)
+        return chlist_dmrKey(rxChIndex, key, keyId);
 #else
     (void)hz;
     (void)key;
@@ -469,6 +472,7 @@ OpMode_DMR::~OpMode_DMR()
 void OpMode_DMR::reset()
 {
     settle = SETTLE_SAMPLES;
+    dmrSpeech_drop();
     dmrLink_reset(&receiver);
     dmrStatus_reset(freq);
 #ifdef CONFIG_TETRA_LOG
@@ -488,6 +492,11 @@ void OpMode_DMR::enable()
         initialised = true;
     }
     freq = 0;
+    lastChannelSeq = 0u;
+#ifdef CONFIG_CHLIST
+    rxChIndex = 0u;
+    rxChIsChlist = false;
+#endif
     reset();
     startRx = true;
 #ifdef CONFIG_DMR_TX
@@ -1007,6 +1016,10 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
 #ifndef CONFIG_DMR_TX
     (void)newCfg;
 #endif
+#ifdef CONFIG_CHLIST
+    rxChIndex = rtx->channelIndex;
+    rxChIsChlist = (rtx->channelIsChlist != 0u);
+#endif
     switch (rtx->opStatus) {
         case OFF:
             radio_disableRtx();
@@ -1102,9 +1115,10 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
         startRx = false;
     }
 
-    /* A new frequency: a new signal */
-    if (rtx->rxFrequency != freq) {
+    /* A new frequency or channel/routing change: a new signal */
+    if (rtx->rxFrequency != freq || rtx->channelSeq != lastChannelSeq) {
         freq = rtx->rxFrequency;
+        lastChannelSeq = rtx->channelSeq;
         reset();
     }
     rxHz = freq;

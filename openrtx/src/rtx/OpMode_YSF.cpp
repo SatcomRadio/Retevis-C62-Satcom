@@ -544,6 +544,8 @@ void OpMode_YSF::reset()
 #endif
 }
 
+static uint16_t lastChannelSeq;
+
 void OpMode_YSF::enable()
 {
     /* PSRAM is NOLOAD (not zeroed at boot): clear explicitly on enable */
@@ -552,6 +554,7 @@ void OpMode_YSF::enable()
     ysfLink_init(&receiver.link, &linkCallbacks, NULL);
 
     freq = 0u;
+    lastChannelSeq = 0u;
     reset();
     enabled = true;
     startRx = true;
@@ -745,8 +748,9 @@ void OpMode_YSF::update(rtxStatus_t *const rtx, const bool newCfg)
         startRx = false;
     }
 
-    if (rtx->rxFrequency != freq) {
+    if (rtx->rxFrequency != freq || rtx->channelSeq != lastChannelSeq) {
         freq = rtx->rxFrequency;
+        lastChannelSeq = rtx->channelSeq;
         reset();
     }
     rxHz = freq;
