@@ -101,6 +101,36 @@ TEST_CASE("A held key repeats along with the status events", "[ui]")
     event(key(0));
 }
 
+TEST_CASE("event_t preserves kbd_msg_t.repeat and blocks repeat off-screen",
+          "[ui]")
+{
+    /* Verify bit 30 (repeat) survives packing into event_t.payload */
+    kbd_msg_t in;
+    in.value = 0;
+    in.keys = KEY_UP;
+    in.repeat = 1;
+
+    event_t ev;
+    ev.type = EVENT_KBD;
+    ev.payload = in.value;
+
+    kbd_msg_t out;
+    out.value = ev.payload;
+    REQUIRE(ev.type == EVENT_KBD);
+    REQUIRE(out.keys == KEY_UP);
+    REQUIRE(out.repeat == 1);
+    REQUIRE(out.long_press == 0);
+
+    /* On a non-repeat screen (LOW_BAT), repeat events must be ignored */
+    start();
+    state.charge = 0;
+    event(0, EVENT_STATUS);
+    REQUIRE(state.ui_screen == LOW_BAT);
+    event(in.value);
+    REQUIRE(state.ui_screen == LOW_BAT);
+    REQUIRE_FALSE(state.emergency);
+}
+
 TEST_CASE("Low battery screen: no transmission, until charged", "[ui]")
 {
     for (uint8_t screen : { MAIN_VFO, MAIN_MEM, MENU_TOP }) {

@@ -102,7 +102,11 @@ long long getTick()
 #ifndef CONFIG_MEMCH
 #define CONFIG_MEMCH
 #endif
+#ifndef CONFIG_CHLIST
+#define CONFIG_CHLIST
+#endif
 #include "../../openrtx/src/core/chedits.c"
+#include "../../platform/drivers/CPS/cps_io_builtin.c"
 
 static uint32_t rd32(const uint8_t *p)
 {
@@ -576,4 +580,268 @@ TEST_CASE("chedits flush, cancel, and deleted-slot protection", "[memch]")
     REQUIRE(memch_delete(7) == 0);
     chedits_flush();
     REQUIRE(!memch_used(7));
+}
+
+TEST_CASE("All supported modes round-trip through memch", "[memch]")
+{
+    blank();
+    memch_init();
+
+    // 0: FM with CTCSS RX + inverted DCS TX
+    channel_t chFm;
+    memset(&chFm, 0, sizeof(chFm));
+    chFm.mode = OPMODE_FM;
+    chFm.bandwidth = BW_25;
+    chFm.rx_frequency = 146880000u;
+    chFm.tx_frequency = 146280000u;
+    chFm.power = 5000u;
+    chFm.fm.rxToneEn = 1;
+    chFm.fm.rxTone = CTCSS_88_5;
+    chFm.fm.txToneEn = 1;
+    chFm.fm.txTone = 0; /* DCS 023 */
+    chFm.txDcs = 1;
+    chFm.txDcsInv = 1;
+    strcpy(chFm.name, "FM Rpt");
+
+    // 1: AM Airband (stored as OPMODE_FM, forced rx_only)
+    channel_t chAm;
+    memset(&chAm, 0, sizeof(chAm));
+    chAm.mode = OPMODE_FM;
+    chAm.bandwidth = BW_12_5;
+    chAm.rx_frequency = 118100000u;
+    chAm.tx_frequency = 118100000u;
+    chAm.power = 1000u;
+    chAm.rx_only = 0;
+    strcpy(chAm.name, "Tower AM");
+
+    // 2: DMR
+    channel_t chDmr;
+    memset(&chDmr, 0, sizeof(chDmr));
+    chDmr.mode = OPMODE_DMR;
+    chDmr.bandwidth = BW_12_5;
+    chDmr.rx_frequency = 439125000u;
+    chDmr.tx_frequency = 439125000u;
+    chDmr.power = 2500u;
+    chDmr.dmr.rxColorCode = 3;
+    chDmr.dmr.txColorCode = 5;
+    chDmr.dmr.dmr_timeslot = 2;
+    chDmr.dmr.txTg = 50500u;
+    chDmr.dmr.txFlags = DMR_CH_CC_SET | DMR_CH_TS_SET | DMR_CH_PRIVATE;
+    strcpy(chDmr.name, "DMR HS");
+
+    // 3: M17
+    channel_t chM17;
+    memset(&chM17, 0, sizeof(chM17));
+    chM17.mode = OPMODE_M17;
+    chM17.bandwidth = BW_12_5;
+    chM17.rx_frequency = 433475000u;
+    chM17.tx_frequency = 433475000u;
+    chM17.power = 5000u;
+    chM17.m17.rxCan = 7;
+    chM17.m17.txCan = 9;
+    strcpy(chM17.name, "M17 Simp");
+
+    // 4: TETRA
+    channel_t chTetra;
+    memset(&chTetra, 0, sizeof(chTetra));
+    chTetra.mode = OPMODE_TETRA;
+    chTetra.bandwidth = BW_25;
+    chTetra.rx_only = 1;
+    chTetra.rx_frequency = 390125000u;
+    chTetra.tx_frequency = 390125000u;
+    chTetra.power = 1000u;
+    strcpy(chTetra.name, "TETRA");
+
+    // 5: NXDN
+    channel_t chNxdn;
+    memset(&chNxdn, 0, sizeof(chNxdn));
+    chNxdn.mode = OPMODE_NXDN;
+    chNxdn.bandwidth = BW_12_5;
+    chNxdn.rx_frequency = 439125000u;
+    chNxdn.tx_frequency = 439125000u;
+    chNxdn.power = 1000u;
+    chNxdn.nxdn.ran = 13; /* RAN 12 */
+    chNxdn.nxdn.txTg = 1024u;
+    chNxdn.nxdn.lcn = 42u;
+    strcpy(chNxdn.name, "NXDN48");
+
+    // 6: P25
+    channel_t chP25;
+    memset(&chP25, 0, sizeof(chP25));
+    chP25.mode = OPMODE_P25;
+    chP25.bandwidth = BW_12_5;
+    chP25.rx_frequency = 439125000u;
+    chP25.tx_frequency = 439125000u;
+    chP25.power = 5000u;
+    chP25.p25.rxNac = 0x293u + 1u;
+    chP25.p25.txTg = 1024u;
+    chP25.p25.flags = 0u;
+    strcpy(chP25.name, "P25 Conv");
+
+    // 7: YSF
+    channel_t chYsf;
+    memset(&chYsf, 0, sizeof(chYsf));
+    chYsf.mode = OPMODE_YSF;
+    chYsf.bandwidth = BW_12_5;
+    chYsf.rx_frequency = 439125000u;
+    chYsf.tx_frequency = 439125000u;
+    chYsf.power = 2500u;
+    chYsf.ysf.rxDgId = 10u;
+    chYsf.ysf.txDgId = 21u; /* TX DG-ID 20 */
+    strcpy(chYsf.name, "YSF Room");
+
+    // 8: D-STAR
+    channel_t chDstar;
+    memset(&chDstar, 0, sizeof(chDstar));
+    chDstar.mode = OPMODE_DSTAR;
+    chDstar.bandwidth = BW_12_5;
+    chDstar.rx_frequency = 439125000u;
+    chDstar.tx_frequency = 439125000u;
+    chDstar.power = 1000u;
+    strcpy(chDstar.name, "DSTAR HS");
+
+    const channel_t *all[] = { &chFm, &chAm, &chDmr, &chM17, &chTetra,
+                               &chNxdn, &chP25, &chYsf, &chDstar };
+    for (uint16_t i = 0; i < 9; i++)
+        REQUIRE(memch_save(i, all[i]) == 0);
+
+    // Reload from flash and verify every mode and parameter
+    memch_init();
+    REQUIRE(memch_count() == 9);
+    REQUIRE(memch_slotToIndex(7) == 7);
+    REQUIRE(memch_indexToSlot(7) == 7);
+    REQUIRE(((MEMCH_PERSIST_FLAG | 7u) & MEMCH_PERSIST_MASK) == 7u);
+
+    channel_t out;
+    REQUIRE(memch_read(0, &out));
+    REQUIRE(out.mode == OPMODE_FM);
+    REQUIRE(out.bandwidth == BW_25);
+    REQUIRE(out.fm.rxToneEn == 1);
+    REQUIRE(out.fm.rxTone == CTCSS_88_5);
+    REQUIRE(out.fm.txToneEn == 1);
+    REQUIRE(out.txDcs == 1);
+    REQUIRE(out.txDcsInv == 1);
+
+    REQUIRE(memch_read(1, &out));
+    REQUIRE(out.mode == OPMODE_FM);
+    REQUIRE(out.rx_frequency == 118100000u);
+    REQUIRE(out.rx_only == 1);
+
+    REQUIRE(memch_read(2, &out));
+    REQUIRE(out.mode == OPMODE_DMR);
+    REQUIRE(out.dmr.rxColorCode == 3);
+    REQUIRE(out.dmr.txColorCode == 5);
+    REQUIRE(out.dmr.dmr_timeslot == 2);
+    REQUIRE(out.dmr.txTg == 50500u);
+    REQUIRE(out.dmr.txFlags == (DMR_CH_CC_SET | DMR_CH_TS_SET | DMR_CH_PRIVATE));
+
+    REQUIRE(memch_read(3, &out));
+    REQUIRE(out.mode == OPMODE_M17);
+    REQUIRE(out.m17.rxCan == 7);
+    REQUIRE(out.m17.txCan == 9);
+
+    REQUIRE(memch_read(4, &out));
+    REQUIRE(out.mode == OPMODE_TETRA);
+    REQUIRE(out.rx_only == 1);
+
+    REQUIRE(memch_read(5, &out));
+    REQUIRE(out.mode == OPMODE_NXDN);
+    REQUIRE(out.nxdn.ran == 13);
+    REQUIRE(out.nxdn.txTg == 1024u);
+    REQUIRE(out.nxdn.lcn == 42u);
+
+    REQUIRE(memch_read(6, &out));
+    REQUIRE(out.mode == OPMODE_P25);
+    REQUIRE(out.p25.rxNac == 0x293u + 1u);
+    REQUIRE(out.p25.txTg == 1024u);
+    REQUIRE(out.p25.siteIdx == 0xFFu);
+
+    REQUIRE(memch_read(7, &out));
+    REQUIRE(out.mode == OPMODE_YSF);
+    REQUIRE(out.ysf.rxDgId == 10u);
+    REQUIRE(out.ysf.txDgId == 21u);
+
+    REQUIRE(memch_read(8, &out));
+    REQUIRE(out.mode == OPMODE_DSTAR);
+    REQUIRE(out.rx_frequency == 439125000u);
+}
+
+TEST_CASE("cps_readChannel combines chlist and active zone cleanly",
+          "[memch][chlist][cps]")
+{
+    blank();
+    memch_init();
+
+    // Build a minimal 2-channel OCHL image: [0]=FM, [1]=DMR
+    static const char listNames[] = "ListFM\0ListDMR";
+    uint8_t img[CHLIST_HEADER_SIZE + 2 * 20 + sizeof(listNames)];
+    memset(img, 0, sizeof(img));
+    memcpy(img, "OCHL", 4);
+    img[4] = CHLIST_VERSION;
+    img[6] = CHLIST_HEADER_SIZE;
+    wr32(img + 8, (uint32_t)sizeof(img));
+    img[16] = 2; /* 2 channels */
+    uint32_t strAt = CHLIST_HEADER_SIZE + 2 * 20;
+    wr32(img + 28, strAt);
+
+    // Channel 0: FM
+    uint8_t *c0 = img + CHLIST_HEADER_SIZE;
+    wr32(c0 + 0, 146520000u);
+    wr32(c0 + 4, 146520000u);
+    wr32(c0 + 8, 0u);
+    c0[12] = OPMODE_FM;
+    c0[13] = BW_25;
+
+    // Channel 1: DMR
+    uint8_t *c1 = img + CHLIST_HEADER_SIZE + 20;
+    wr32(c1 + 0, 439125000u);
+    wr32(c1 + 4, 439125000u);
+    wr32(c1 + 8, 7u);
+    c1[12] = OPMODE_DMR;
+    c1[13] = BW_12_5;
+
+    memcpy(img + strAt, listNames, sizeof(listNames));
+    wr32(img + 12, chlist_crc32(img + CHLIST_HEADER_SIZE,
+                                sizeof(img) - CHLIST_HEADER_SIZE));
+    REQUIRE(chlist_open(img, sizeof(img)) == 0);
+    REQUIRE(chlist_channelCount() == 2);
+
+    // Save 2 channels in Zone 1 (YSF, P25) and 1 channel in Zone 2 (D-STAR)
+    channel_t z1a = fm(439125000u, "Z1_YSF");
+    z1a.mode = OPMODE_YSF;
+    channel_t z1b = fm(439250000u, "Z1_P25");
+    z1b.mode = OPMODE_P25;
+    channel_t z2a = fm(439500000u, "Z2_DSTAR");
+    z2a.mode = OPMODE_DSTAR;
+    REQUIRE(memch_save(2, &z1a) == 0);
+    REQUIRE(memch_save(10, &z1b) == 0);
+    REQUIRE(memch_save(105, &z2a) == 0);
+
+    channel_t ch;
+    REQUIRE(cps_readChannel(&ch, 0) == 0);
+    REQUIRE(ch.mode == OPMODE_FM);
+    REQUIRE(std::string(ch.name) == "ListFM");
+    REQUIRE(cps_readChannel(&ch, 1) == 0);
+    REQUIRE(ch.mode == OPMODE_DMR);
+    REQUIRE(std::string(ch.name) == "ListDMR");
+    REQUIRE(cps_readChannel(&ch, 2) == 0);
+    REQUIRE(ch.mode == OPMODE_YSF);
+    REQUIRE(std::string(ch.name) == "Z1_YSF");
+    REQUIRE(cps_readChannel(&ch, 3) == 0);
+    REQUIRE(ch.mode == OPMODE_P25);
+    REQUIRE(std::string(ch.name) == "Z1_P25");
+    REQUIRE(cps_readChannel(&ch, 4) == -1);
+
+    // Switching active zone swaps only the zone tail after chlist
+    REQUIRE(memch_setZone(1) == 0);
+    REQUIRE(cps_readChannel(&ch, 0) == 0);
+    REQUIRE(ch.mode == OPMODE_FM);
+    REQUIRE(cps_readChannel(&ch, 1) == 0);
+    REQUIRE(ch.mode == OPMODE_DMR);
+    REQUIRE(cps_readChannel(&ch, 2) == 0);
+    REQUIRE(ch.mode == OPMODE_DSTAR);
+    REQUIRE(std::string(ch.name) == "Z2_DSTAR");
+    REQUIRE(cps_readChannel(&ch, 3) == -1);
+
+    chlist_close();
 }

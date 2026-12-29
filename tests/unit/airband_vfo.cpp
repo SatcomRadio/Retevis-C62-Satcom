@@ -78,12 +78,15 @@ TEST_CASE("VFO typed into and out of the airband", "[airband][ui]")
 
     typeVfo("1181000");
     VFO(118100000, 118100000);
+    REQUIRE(state.channel.rx_only == 1);
     typeVfo("1080000");
     VFO(108000000, 108000000);
+    REQUIRE(state.channel.rx_only == 1);
     typeVfo("1079999"); // Not in any band: refused
     VFO(108000000, 108000000);
     typeVfo("1460000");
     VFO(146000000, 146000000);
+    REQUIRE(state.channel.rx_only == 0);
 }
 
 TEST_CASE("VFO tuned across the top of the airband", "[airband][ui]")
@@ -92,13 +95,17 @@ TEST_CASE("VFO tuned across the top of the airband", "[airband][ui]")
 
     press(KEY_DOWN);
     VFO(136987500, 136987500);
+    REQUIRE(state.channel.rx_only == 1);
     press(KEY_DOWN);
     VFO(136975000, 136975000);
+    REQUIRE(state.channel.rx_only == 1);
     press(KEY_UP);
     press(KEY_UP);
     VFO(137000000, 137000000);
+    REQUIRE(state.channel.rx_only == 0);
     press(KEY_UP);
     VFO(137012500, 137012500);
+    REQUIRE(state.channel.rx_only == 0);
 }
 
 TEST_CASE("VFO stops at the bottom of the airband", "[airband][ui]")
