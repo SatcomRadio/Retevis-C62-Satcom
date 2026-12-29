@@ -57,6 +57,11 @@ typedef struct
     char     M17_link[10];             /**  M17 LSF traffic originator */
     char     M17_refl[10];             /**  M17 LSF reflector module   */
     char     M17_meta_text[53];        /**< M17 Meta Text              */
+
+    uint16_t channelSeq;               /**< Increments on channel/routing change */
+    uint16_t channelIndex;             /**< Active memory channel index          */
+    uint8_t  channelIsChlist : 1,      /**< 1 if active channel is from chlist   */
+             _chPad          : 7;
 }
 rtxStatus_t;
 

@@ -42,6 +42,14 @@ extern "C" {
 /** Saved channel slots, all zones */
 #define MEMCH_SLOTS (MEMCH_ZONES * MEMCH_ZONE_SLOTS)
 
+/**
+ * Bit 15 in settings.memChannel encodes a stable zone slot (0..MEMCH_SLOTS-1)
+ * instead of a flat chlist+zone index, so external chlist or zone edits never
+ * shift a persisted zone channel onto the wrong channel or protocol on boot.
+ */
+#define MEMCH_PERSIST_FLAG 0x8000u
+#define MEMCH_PERSIST_MASK 0x7FFFu
+
 /** Characters of a saved channel's name, and of a zone's */
 #define MEMCH_NAME_LEN 15
 
@@ -122,6 +130,18 @@ int memch_nth(uint16_t n);
  * (memch_nth() the other way), or -1 if it is empty or in another zone.
  */
 int memch_indexOf(uint16_t slot);
+
+/** Alias of memch_indexOf(): active-zone ordinal 0..memch_count()-1 or -1. */
+static inline int memch_slotToIndex(uint16_t slot)
+{
+    return memch_indexOf(slot);
+}
+
+/** Alias of memch_nth(): active-zone ordinal -> global slot 0..1999 or -1. */
+static inline int memch_indexToSlot(uint16_t idx)
+{
+    return memch_nth(idx);
+}
 
 /** @return the current zone, 0..19. */
 uint8_t memch_zone(void);

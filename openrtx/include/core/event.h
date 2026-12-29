@@ -27,12 +27,18 @@ enum eventType_t
  * But if we keep the size under 32 bits, we can sent the
  * entire message, casting it to a void * pointer.
  */
+#ifdef __cplusplus
+static_assert(EVENT_STATUS <= 1, "eventType_t must fit in 1 bit");
+#else
+_Static_assert(EVENT_STATUS <= 1, "eventType_t must fit in 1 bit");
+#endif
+
 typedef union
 {
     struct
     {
-        uint32_t type    : 2,
-                 payload : 30;
+        uint32_t type    : 1,
+                 payload : 31;
     };
 
     uint32_t value;
