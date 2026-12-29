@@ -284,7 +284,7 @@
               </div>
               <div class="variant-tagline" id="variant-full-tagline">All Modes + Digital Voice + TX</div>
               <p class="variant-desc" id="variant-full-desc">
-                FM, Band Scope, APRS RX/TX, P25 Phase 1 + Trunking + TX, D-STAR RX/TX, YSF DN/VW + TX, DMR Voice/TX, NXDN48 TX, TETRA, and M17.
+                FM, AM Airband RX, Mixed-Protocol Zones, Pager, Band Scope, APRS RX/TX, P25 Phase 1 + Trunking + TX, D-STAR RX/TX, YSF DN/VW + TX, DMR Voice/TX, NXDN48 TX, TETRA, and M17.
               </p>
               <div class="variant-meta mono-muted" id="variant-full-meta">ultra62-full.bin</div>
             </label>
@@ -297,7 +297,7 @@
               </div>
               <div class="variant-tagline" id="variant-novoice-tagline">All Modes without AMBE/IMBE Vocoders</div>
               <p class="variant-desc" id="variant-novoice-desc">
-                FM, Band Scope, APRS RX/TX, M17, TETRA, plus P25, D-STAR, YSF, DMR, and NXDN digital metadata without vocoder audio.
+                FM, AM Airband RX, Mixed-Protocol Zones, Pager, Band Scope, APRS RX/TX, M17, TETRA, plus P25, D-STAR, YSF, DMR, and NXDN digital metadata without vocoder audio.
               </p>
               <div class="variant-meta mono-muted" id="variant-novoice-meta">ultra62-novoice.bin</div>
             </label>
@@ -866,6 +866,14 @@
       <div class="info-block">
         <h2 class="section-heading">What's New in Ultra 62</h2>
         <div class="mini-grid">
+          <article class="mini-card">
+            <h3>Mixed-Protocol Zones &amp; Channel Routing</h3>
+            <p>Step through mixed-protocol zones with Up/Down or direct keypad jumps, keep saved boot slots stable across edits, reset digital decoders cleanly even on the same frequency, and reject incompatible Super62 channel lists on boot. New in v2.6.1.</p>
+          </article>
+          <article class="mini-card">
+            <h3>Settings, RX-Only &amp; M17 Fixes</h3>
+            <p>FM settings and Tone Picker now protect digital channels, P25 Private Calls shows the right On/Skip state, Reset to Defaults lands cleanly in VFO, receive-only stays consistent across bands and scans, Repeater Offset syncs and warns if rejected, and idle short Red in M17 toggles VFO/memory. Fixed in v2.6.1.</p>
+          </article>
           <article class="mini-card">
             <h3>Saved Channels Stay Saved</h3>
             <p>In v2.5.0, changing mode in memory mode could overwrite a saved channel. Fixed in v2.6.0, with many other fixes for DMR, YSF, TETRA, tones and zones. Channels already overwritten do not come back: check your zones.</p>

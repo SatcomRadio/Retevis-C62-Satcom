@@ -4,7 +4,7 @@
  - SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# Ultra 62 v2.6 for the Retevis C62
+# Ultra 62 v2.6.1 for the Retevis C62
 
 Open-source firmware that turns the Retevis C62 into an 8-mode analog and
 digital radio and scanner. Based on [Super62](https://github.com/jkzh0u/Super62)

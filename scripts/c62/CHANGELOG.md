@@ -10,6 +10,67 @@ All notable releases of **Ultra 62** firmware and Web Tools for the Retevis C62.
 
 ---
 
+## v2.6.1 (2026-12-29)
+
+- **DSP changed?** No (`dsp_firmware.bin` unchanged).
+- **Channel-list format changed?** No. Settings, zones and channels are kept.
+- **Tested on the radio?** The channel/zone routing fixes (`channels_fix`) passed
+  a full hardware and RF bench test on 439.125 MHz / 1 W (0 crashes/reboots
+  across all menus, 14 Settings submenus, zones, Channel Edit, FM, Band Scope,
+  Airband RX UI, all 7 digital modes, APRS and Pager). The 8 audit and bench
+  fixes below pass 44/44 unit tests and emulator checks, and the final Full Voice
+  v2.6.1 image was flashed and readback-MD5 verified on COM17 (2026-12-29);
+  on-radio bench retest of the 8 fixes is pending. The No-Voice build was not
+  flashed.
+
+### Channels, zones and routing
+- **Mixed-protocol zones:** Up/Down and direct keypad jumps step through every
+  valid channel in the active zone regardless of protocol, showing the 1-based
+  zone slot number (including `Ch<N>` prefixes on digital screens). Pressing
+  **Red** from VFO enters digital-only zones cleanly, and switching to a mode
+  not present in the active zone returns cleanly to VFO without keeping a stale
+  channel name.
+- **Stable boot channel persistence:** saved zone channels are persisted by
+  zone slot (`MEMCH_PERSIST_FLAG`) so external channel-list or zone edits never
+  shift the active channel onto the wrong slot or mode on reboot.
+- **Same-frequency digital channel changes:** DMR, NXDN, P25, YSF and D-STAR
+  reset their decoders cleanly on channel or routing changes even on the same
+  frequency, and DMR Enhanced Privacy key lookups only apply to read-only
+  channel-list entries (never zone channels or VFO).
+- **Channel-list safety:** incompatible Super62 channel lists (mode 6 or `TGFM`
+  extension) are rejected safely on boot, and invalid channels are hidden from
+  **Menu > Channels**.
+- **Held-key repeat:** `event_t.payload` widened to 31 bits so `kbd_msg_t.repeat`
+  (bit 30) is preserved and blocked cleanly on non-repeat screens.
+
+### Fixes from audit and hardware bench (2026-12-29)
+- **Settings > FM and Tone Picker on digital channels:** channel-specific FM
+  settings (`Width`, `TX tone`, `RX tone`, `TSQ`) now display `FM only` and
+  refuse edits whenever a digital mode is active, preventing corruption of the
+  shared digital `channel_t` union and accidental flash writes. Global items
+  (`Squelch`, `TX #`, `Save calls`) remain editable.
+- **Settings > P25 > Private calls:** fixed inverted `On` / `Skip` label so it
+  matches the receiver (`p25FollowUu`: `0` = follow / `On`, `1` = `Skip`).
+- **Settings > Reset to defaults:** now resets VFO/memory state, bank, reverse,
+  step index, mode caches, backlight, NXDN/APRS runtime filters, requests a
+  quick save, and syncs RTX so leaving menus lands cleanly in VFO mode.
+- **Receive-only (`rx_only`) consistency:** airband (108–137 MHz), out-of-TX-band,
+  TETRA, P25 site, and receive-only D-STAR VFO channels keep `rx_only` set
+  across mode switches, keypad/step tuning, `Edit VFO`, Band Scope, and Range
+  Scan, and clear it when tuning back into a transmit band.
+- **Settings > Repeater > Offset:** syncs RTX when a valid offset is applied,
+  and exits edit mode with a warning toast (`Airband RX only` / `Offset out of
+  band`) when rejected.
+- **Channel edit save:** saving into a later slot preserves the remembered
+  active slot (`lastMemoryIndex`) across VFO/memory toggles.
+- **Settings > Radio:** `P1`/`P2` short and long key rows show their action
+  names on builds without `CONFIG_TORCH` or `CONFIG_REPLAY` instead of `0Hz`.
+- **M17 VFO/memory toggle:** short **Red** (`ESC`) while idle in M17 now
+  toggles VFO ↔ memory mode instead of always triggering `Skipped`; active
+  decoded calls (`lsfOk`) still skip.
+
+---
+
 ## v2.6.0 (2026-12-24)
 
 - **DSP changed?** No (`dsp_firmware.bin` unchanged).
