@@ -21,7 +21,8 @@ extern "C" {
  * (RDCH, direction inbound): a header frame twice (VCALL in both FACCH1),
  * voice frames in superframes of four (the VCALL spread over their SACCH,
  * four AMBE+2 frames each), then a TX_REL frame. Then the 4FSK modulator:
- * 2400 symbols/s, root raised cosine (roll-off 0.2), to 48 kHz.
+ * 2400 symbols/s, root raised cosine (roll-off 0.2) times the sinc of a
+ * held symbol (NXDN TS 1-A), to 48 kHz.
  */
 
 #define NXDN_TX_HEADERS 2

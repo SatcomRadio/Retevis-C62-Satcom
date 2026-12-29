@@ -40,6 +40,7 @@ openrtx/include/calibration/calibInfo_CS7000.h
 openrtx/include/calibration/calibInfo_GDx.h
 openrtx/include/calibration/calibInfo_MDx.h
 openrtx/include/calibration/calibInfo_Mod17.h
+openrtx/include/core/airband.h
 openrtx/include/core/audio_path.h
 openrtx/include/core/audio_stream.h
 openrtx/include/core/backup.h

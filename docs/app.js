@@ -496,14 +496,14 @@ function compareSemver(a, b) {
   return 0;
 }
 
-// Received, 118-137 MHz as AM
+// Received, 108-137 MHz as AM
 function isInC62Band(hz) {
   return (hz >= 100000000 && hz <= 180000000) || (hz >= 200000000 && hz <= 600000000);
 }
 
 // Transmitted on: all of them but the airband
 function isInC62TxBand(hz) {
-  return isInC62Band(hz) && !(hz >= 117975000 && hz < 137000000);
+  return isInC62Band(hz) && !(hz >= 108000000 && hz < 137000000);
 }
 
 // ---------------------------------------------------------------------------

@@ -25,7 +25,7 @@ extern "C" {
 
 /* What is sent when the settings (settings_t dmrTx*) hold zero */
 #ifndef C62_DMR_TX_TG
-#define C62_DMR_TX_TG 37270
+#define C62_DMR_TX_TG 9 /* Local */
 #endif
 #ifndef C62_DMR_TX_SRC
 #define C62_DMR_TX_SRC 37271

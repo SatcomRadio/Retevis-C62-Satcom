@@ -12,6 +12,7 @@
 #else
 #include "ui/ui_default.h"
 #endif
+#include "core/airband.h"
 #include "core/state.h"
 #include "core/threads.h"
 #include "core/graphics.h"
@@ -23,7 +24,11 @@
 #include "interfaces/radio.h"
 #include "core/event.h"
 #include "rtx/rtx.h"
+#include <stddef.h>
 #include <string.h>
+#ifdef CONFIG_CHLIST
+#include "core/chlist.h"
+#endif
 #include "core/utils.h"
 #include "core/input.h"
 #include "core/backup.h"
@@ -71,11 +76,26 @@ void *ui_threadFunc(void *arg)
 {
     (void) arg;
 
-    kbd_msg_t   kbd_msg;
     rtxStatus_t rtx_cfg = { 0 };
     bool        sync_rtx = true;
     bool        prev_low_bat_cap = false;
     long long   time     = 0;
+
+    typedef struct {
+        uint16_t channel_index;
+        uint8_t  bank_enabled;
+        uint8_t  in_mem;
+        uint8_t  mode;
+        freq_t   rx_frequency;
+        freq_t   tx_frequency;
+        char     name[CPS_STR_SIZE];
+        uint8_t  routing[8];
+    } rtxChanSnap_t;
+    _Static_assert(sizeof(channel_t) - offsetof(channel_t, fm) <= 8u,
+                   "channel_t routing union exceeds snapshot buffer");
+    rtxChanSnap_t prev_chan_snap = { 0 };
+    bool          have_chan_snap = false;
+    uint16_t      channel_seq    = 0u;
 
     // Load initial state and update the UI
     ui_saveState();
@@ -97,12 +117,14 @@ void *ui_threadFunc(void *arg)
         time = getTick();
 #ifdef TARGET_C62
         platform_wdtHeartbeat(0);
-#endif
-
+#else
+        // On the C62 main_thread() does it
+        kbd_msg_t kbd_msg;
         if(input_scanKeyboard(&kbd_msg))
         {
             ui_pushEvent(EVENT_KBD, kbd_msg.value);
         }
+#endif
 
         pthread_mutex_lock(&state_mutex);   // Lock r/w access to radio state
         ui_updateFSM(&sync_rtx);            // Update UI FSM
@@ -211,8 +233,11 @@ void *ui_threadFunc(void *arg)
                 next_cfg.txPower = lowPower;
             }
 
-            // Enable Tx if channel allows it and we are in UI main screen
-            next_cfg.txDisable = state.channel.rx_only || state.txDisable;
+            // Enable Tx if channel allows it and we are in UI main screen.
+            // The UI's own lock is applied at the end, apart from the others
+            next_cfg.txDisable = state.channel.rx_only;
+            bool uiLock  = state.txDisable;
+            bool pttEnds = ui_pttToMain();
 
             // Dual-Watch priority peek: override RX frequency without mutating
             // state.channel, open carrier squelch, and lock out TX on dwFreq.
@@ -236,6 +261,40 @@ void *ui_threadFunc(void *arg)
             strncpy(next_cfg.source_address,      state.settings.callsign, 10);
             strncpy(next_cfg.destination_address, state.settings.m17_dest, 10);
             low_bat_scr = (state.ui_screen == LOW_BAT);
+
+            // Snapshot channel identity & mode-specific routing under state_mutex
+            // so digital OpModes reset cleanly on same-frequency channel changes.
+            rtxChanSnap_t cur_snap = { 0 };
+            bool in_mem = (state.settings.memChannel != 0u);
+            cur_snap.channel_index = in_mem ? state.channel_index : 0u;
+            cur_snap.bank_enabled  = state.bank_enabled ? 1u : 0u;
+            cur_snap.in_mem        = in_mem ? 1u : 0u;
+            cur_snap.mode          = state.channel.mode;
+            cur_snap.rx_frequency  = state.channel.rx_frequency;
+            cur_snap.tx_frequency  = state.channel.tx_frequency;
+            memcpy(cur_snap.name, state.channel.name, sizeof(cur_snap.name));
+            memcpy(cur_snap.routing, &state.channel.fm,
+                   sizeof(channel_t) - offsetof(channel_t, fm));
+            if(!have_chan_snap
+               || (memcmp(&cur_snap, &prev_chan_snap, sizeof(cur_snap)) != 0))
+            {
+                prev_chan_snap = cur_snap;
+                have_chan_snap = true;
+                channel_seq++;
+                if(channel_seq == 0u)
+                    channel_seq = 1u;
+            }
+            next_cfg.channelSeq   = channel_seq;
+            next_cfg.channelIndex = state.channel_index;
+#ifdef CONFIG_CHLIST
+            next_cfg.channelIsChlist =
+                (in_mem && !state.bank_enabled
+                 && ((size_t)state.channel_index < chlist_channelCount()))
+                    ? 1u
+                    : 0u;
+#else
+            next_cfg.channelIsChlist = 0u;
+#endif
             pthread_mutex_unlock(&state_mutex);
 
 #ifdef CONFIG_APRS
@@ -255,6 +314,7 @@ void *ui_threadFunc(void *arg)
                 // The UI's menu TX lock is for the PTT, which APRS ignores:
                 // it keys up only for the PC link's frames
                 next_cfg.txDisable   = 0;
+                uiLock               = false;
             }
 #endif
 #ifdef CONFIG_PAGER
@@ -291,6 +351,24 @@ void *ui_threadFunc(void *arg)
             if(low_bat_scr)
             {
                 next_cfg.txDisable = 1;
+            }
+
+            // Airband: receive only and without tones, whatever mode,
+            // channel or tool set the frequency above: after all of them
+            if(airband_isAm(next_cfg.rxFrequency))
+            {
+                next_cfg.rxToneEn  = 0;
+                next_cfg.txToneEn  = 0;
+                next_cfg.toneEn    = false;
+                next_cfg.txDisable = 1;
+            }
+
+            // Locked by the UI alone, on a screen the PTT leaves: the rtx
+            // waits for that instead of refusing
+            if(uiLock && (next_cfg.txDisable == 0))
+            {
+                next_cfg.txDisable  = 1;
+                next_cfg.txMenuLock = pttEnds;
             }
 
             pthread_mutex_lock(&rtx_mutex);
@@ -356,6 +434,18 @@ void *main_thread(void *arg)
         state_task();
 
         #ifdef TARGET_C62
+        // Keypad, as often as the UI's loop would. Not from there: with the
+        // rtx busy (TETRA without a signal) a frame takes up to 0.5 s, and
+        // shorter presses fell in between. This thread's priority is higher
+        static long long lastScan = 0;
+        kbd_msg_t kbd_msg;
+        if((time - lastScan) >= 25)
+        {
+            lastScan = time;
+            if(input_scanKeyboard(&kbd_msg))
+                ui_pushEvent(EVENT_KBD, kbd_msg.value);
+        }
+
         platform_wdtFeed();
         #endif
 

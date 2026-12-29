@@ -99,6 +99,12 @@ bool ui_vfoMode(void);
 bool ui_dwActive(void);
 
 /**
+ * \brief Whether the PTT leaves the screen shown for the main screen, where
+ * it transmits (read by threads.c: rtxStatus_t.txMenuLock).
+ */
+bool ui_pttToMain(void);
+
+/**
  * \brief Whether an FM scanner (Range scan or FM VFO/mem scan) is active.
  */
 bool ui_scanActive(void);

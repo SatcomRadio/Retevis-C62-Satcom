@@ -12,6 +12,7 @@
 #include <cstring>
 #include <random>
 #include <vector>
+#include "core/state.h"
 #include "protocols/DMR/DmrCrypt.h"
 #include "protocols/DMR/DmrDemod.h"
 #include "protocols/DMR/DmrFec.h"
@@ -20,6 +21,9 @@
 #include "protocols/DMR/DmrMod.h"
 #include "protocols/DMR/DmrTx.h"
 #include "protocols/DMR/DmrVoice.h"
+
+/* The radio's own ID, for private calls (DmrStatus.c) */
+state_t state;
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -805,6 +809,106 @@ TEST_CASE("DMR call stopped on the keypad is hidden and silent until it ends",
     dmr_getStatus(&st);
     REQUIRE(dmr_shownCall(&st, 2300) == nullptr);
     REQUIRE_FALSE(dmrStatus_stopCall(2400));
+}
+
+static bool callEvent(enum dmrCallWhat what, uint32_t dst, uint32_t src,
+                      bool group, long long at)
+{
+    struct dmrEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = DMR_EV_CALL;
+    ev.u.call.what = what;
+    ev.u.call.call.colourCode = 1;
+    ev.u.call.call.ids = true;
+    ev.u.call.call.group = group;
+    ev.u.call.call.dst = dst;
+    ev.u.call.call.src = src;
+    return dmrStatus_onEvent(&ev, at);
+}
+
+/* A voice burst of the call on: played, and shown as such? */
+static bool heard(long long at)
+{
+    struct dmrEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = DMR_EV_VOICE;
+    ev.u.voice.colourCode = 0xff;
+    bool played = dmrStatus_onEvent(&ev, at);
+    struct dmrStatus st;
+    dmr_getStatus(&st);
+    REQUIRE(st.slot[0].active == played);
+    return played;
+}
+
+static const uint32_t OWN_ID = 5051270;
+
+static void statusStart(void)
+{
+    state.settings.dmrTxId = OWN_ID;
+    dmrStatus_setFilter(DMR_SLOTS_BOTH, 0);
+    dmrStatus_holdTg(0);
+    dmrStatus_reset(439125000);
+}
+
+TEST_CASE("DMR held talkgroup: other calls are neither shown nor played",
+          "[dmr][status]")
+{
+    statusStart();
+    REQUIRE(callEvent(DMR_CALL_START, 1024, 123456, true, 1000));
+    REQUIRE(heard(1060));
+    REQUIRE(callEvent(DMR_CALL_END, 1024, 123456, true, 2000));
+    dmrStatus_holdTg(1024);
+
+    REQUIRE(callEvent(DMR_CALL_START, 1024, 123456, true, 3000));
+    REQUIRE(heard(3060));
+    REQUIRE(callEvent(DMR_CALL_END, 1024, 123456, true, 4000));
+
+    REQUIRE_FALSE(callEvent(DMR_CALL_START, 2222, 123456, true, 5000));
+    REQUIRE_FALSE(heard(5060));
+    REQUIRE_FALSE(callEvent(DMR_CALL_UPDATE, 2222, 123456, true, 5300));
+    REQUIRE_FALSE(heard(5360));
+    /* The hold changed during a call: both follow */
+    dmrStatus_holdTg(0);
+    REQUIRE(heard(5420));
+    dmrStatus_holdTg(1024);
+    REQUIRE_FALSE(heard(5480));
+    REQUIRE_FALSE(callEvent(DMR_CALL_END, 2222, 123456, true, 6000));
+
+    /* A private call, to this radio too: nor called back */
+    REQUIRE_FALSE(callEvent(DMR_CALL_START, OWN_ID, 123456, false, 7000));
+    REQUIRE_FALSE(heard(7060));
+    REQUIRE_FALSE(callEvent(DMR_CALL_END, OWN_ID, 123456, false, 8000));
+    REQUIRE(dmrStatus_startReply(8100) == 0);
+
+    /* The held one again, not judged by the call before */
+    REQUIRE(callEvent(DMR_CALL_START, 1024, 123456, true, 9000));
+    REQUIRE(heard(9060));
+    REQUIRE(callEvent(DMR_CALL_END, 1024, 123456, true, 9500));
+    dmrStatus_holdTg(0);
+}
+
+TEST_CASE("DMR private reply: 10 s from the end of the call", "[dmr][status]")
+{
+    struct dmrStatus st;
+    statusStart();
+    REQUIRE(dmrStatus_startReply(500) == 0);
+    REQUIRE(callEvent(DMR_CALL_START, OWN_ID, 123456, false, 1000));
+    REQUIRE(callEvent(DMR_CALL_END, OWN_ID, 123456, false, 21000));
+    REQUIRE(dmrStatus_startReply(30900) == 123456);
+    dmr_getStatus(&st);
+    REQUIRE(st.replyTo == 123456);
+    REQUIRE(dmrStatus_startReply(31000) == 0);
+    dmr_getStatus(&st);
+    REQUIRE(st.replyTo == 0);
+
+    /* Not a call to another radio, nor after a change of frequency */
+    REQUIRE(callEvent(DMR_CALL_START, 77, 88, false, 40000));
+    REQUIRE(callEvent(DMR_CALL_END, 77, 88, false, 41000));
+    REQUIRE(dmrStatus_startReply(41100) == 0);
+    REQUIRE(callEvent(DMR_CALL_START, OWN_ID, 99, false, 50000));
+    REQUIRE(callEvent(DMR_CALL_END, OWN_ID, 99, false, 51000));
+    dmrStatus_reset(439125000);
+    REQUIRE(dmrStatus_startReply(51100) == 0);
 }
 
 TEST_CASE("DMR voice burst to AMBE+2 frames", "[dmr][voice]")

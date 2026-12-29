@@ -24,7 +24,8 @@ typedef struct
             txDisable : 1,  /**< Disable TX operation          */
             scan      : 1,  /**< Scan enabled                  */
             opStatus  : 2,  /**< Operating status (OFF, ...)   */
-            _padding  : 2;  /**< Padding to 8 bits             */
+            txMenuLock : 1, /**< txDisable by a menu the PTT leaves */
+            _padding  : 1;  /**< Padding to 8 bits             */
 
     freq_t rxFrequency;     /**< RX frequency, in Hz           */
     freq_t txFrequency;     /**< TX frequency, in Hz           */
@@ -56,6 +57,11 @@ typedef struct
     char     M17_link[10];             /**  M17 LSF traffic originator */
     char     M17_refl[10];             /**  M17 LSF reflector module   */
     char     M17_meta_text[53];        /**< M17 Meta Text              */
+
+    uint16_t channelSeq;               /**< Increments on channel/routing change */
+    uint16_t channelIndex;             /**< Active memory channel index          */
+    uint8_t  channelIsChlist : 1,      /**< 1 if active channel is from chlist   */
+             _chPad          : 7;
 }
 rtxStatus_t;
 

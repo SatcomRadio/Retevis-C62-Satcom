@@ -56,6 +56,7 @@
 #include <string.h>
 #include "interfaces/delays.h"
 #include "interfaces/platform.h"
+#include "core/airband.h"
 #include "core/state.h"
 #include "rtx/rtx.h"
 #include "core/chlist.h"
@@ -94,6 +95,9 @@
 #include "core/airband.h"
 #include "interfaces/audio.h"
 #include "rf_cal_c62.h"
+#ifdef CONFIG_BCAST_FM
+#include "core/bcast.h"
+#endif
 
 /* The tone as the menus and the FM screen name it (ui_menu.c) */
 extern void _ui_toneName(char *buf, size_t len, uint8_t index, bool dcs,
@@ -180,6 +184,17 @@ static struct dstarStatus dstar __attribute__((section(".psram_section")));
 
 void pclink_pushSample(int16_t sample)
 {
+#ifdef CONFIG_BCAST_FM
+    /*
+     * The broadcast radio goes to the speaker without the codec, which then
+     * hears only noise: silence instead, to keep the receiver's timing. Not
+     * while the FM channel is heard, or transmitting: that is the codec's
+     */
+    struct bcastStatus bc;
+    bcast_get(&bc);
+    if (bc.state != BCAST_OFF && !bc.channelBusy)
+        sample = 0;
+#endif
     uint32_t head = ringHead;
     uint32_t tail = __atomic_load_n(&ringTail, __ATOMIC_ACQUIRE);
     if (head - tail >= RING_SAMPLES) {
@@ -777,7 +792,7 @@ static bool statusPacket(long long now)
         const channel_t *ch = &state.channel;
         field("bw", "%u", (ch->bandwidth == BW_12_5) ? 125u : 250u);
         field("pw", "%lu", (unsigned long)ch->power);
-        field("ro", "%d", ch->rx_only);
+        field("ro", "%d", ch->rx_only || airband_isAm(ch->rx_frequency));
         field("txf", "%lu", (unsigned long)ch->tx_frequency);
         field("st", "%lu", (unsigned long)freq_steps[state.step_index]);
         if (mode == OPMODE_FM) {
@@ -797,7 +812,7 @@ static bool statusPacket(long long now)
             field("rr", "%u", (unsigned)q.rssi);
             field("n", "%u", (unsigned)q.noise);
             field("g", "%u", (unsigned)q.glitch);
-            nrStatus(airband_contains(freq));
+            nrStatus(airband_isAm(freq));
         }
     }
 

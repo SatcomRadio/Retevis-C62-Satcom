@@ -165,7 +165,7 @@ option(C62_DSTAR "D-STAR DV receive mode" ON)
 option(C62_DSTAR_VOICE "D-STAR AMBE 3600x2400 speech, with mbelib-neo" OFF)
 option(C62_DSTAR_TX "D-STAR DV transmit" OFF)
 set(C62_DMR_TX_SRC 37271 CACHE STRING "DMR transmit test: this radio's ID")
-set(C62_DMR_TX_TG 37270 CACHE STRING "DMR transmit test: talkgroup called")
+set(C62_DMR_TX_TG 9 CACHE STRING "DMR transmit test: talkgroup called")
 set(C62_REG43_SWEEP_MS 1400 CACHE STRING "REG_43 sweep dwell time, ms")
 # C62_CHANNELS: also build the channel list image build_c62/zephyr/
 #   channels.bin from this list, to flash at 0x2c0000 next to the firmware.

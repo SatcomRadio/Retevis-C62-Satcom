@@ -16,6 +16,8 @@
 #include <string>
 #include <vector>
 #include "core/chlist.h"
+#include "interfaces/cps_io.h"
+#include "rtx/rtx.h"
 
 static std::vector<uint8_t> load()
 {
@@ -402,4 +404,106 @@ TEST_CASE("P25X multi-system talkgroups and channel extra byte", "[chlist]")
     REQUIRE_FALSE(chlist_p25TgAllowedSys(100u, 0x2B3u, &prio));
 
     chlist_close();
+}
+
+TEST_CASE("A list channel of an unknown mode keeps its place", "[chlist][cps]")
+{
+    static const char names[] = "FM 1\0UNKN\0FM 2";
+    static const uint8_t modes[] = { OPMODE_FM, OPMODE_PAGER, OPMODE_FM };
+    static const uint8_t bad[] = { OPMODE_NONE, OPMODE_PAGER, 11, 0xff };
+    std::vector<uint8_t> image(CHLIST_HEADER_SIZE + 3 * 20);
+    auto put32 = [&image](size_t at, uint32_t x) {
+        for (int i = 0; i < 4; i++)
+            image[at + i] = (uint8_t)(x >> (8 * i));
+    };
+    std::memcpy(image.data(), "OCHL", 4);
+    image[4] = 2; /* 20 byte channels */
+    image[6] = CHLIST_HEADER_SIZE;
+    image[16] = 3;
+    put32(28, (uint32_t)image.size());
+    for (size_t i = 0; i < 3; i++) {
+        size_t at = CHLIST_HEADER_SIZE + 20 * i;
+        put32(at, 145000000 + (uint32_t)i);
+        put32(at + 4, 145000000 + (uint32_t)i);
+        put32(at + 8, (uint32_t)(5 * i));
+        image[at + 12] = modes[i];
+    }
+    image.insert(image.end(), names, names + sizeof(names));
+    put32(8, (uint32_t)image.size());
+
+    for (uint8_t mode : bad) {
+        image[CHLIST_HEADER_SIZE + 20 + 12] = mode;
+        reseal(image);
+        REQUIRE(chlist_open(image.data(), image.size()) == 0);
+
+        // Read, for the channels after it, but not one that can be selected
+        channel_t ch;
+        REQUIRE(cps_readChannel(&ch, 1) == 0);
+        REQUIRE(ch.mode == OPMODE_NONE);
+        REQUIRE(ch.rx_frequency == 0);
+        REQUIRE(ch.tx_frequency == 0);
+        REQUIRE(std::strcmp(ch.name, "UNKN") == 0);
+
+        REQUIRE(cps_readChannel(&ch, 2) == 0);
+        REQUIRE(ch.mode == OPMODE_FM);
+        REQUIRE(ch.rx_frequency == 145000002);
+        REQUIRE(cps_readChannel(&ch, 3) == -1);
+    }
+    chlist_close();
+}
+
+TEST_CASE("Super62 channel lists are rejected", "[chlist][cps]")
+{
+    // 1. Any channel using mode 6 (Super62 P25, OPMODE_APRS in Ultra 62)
+    static const char names[] = "FM 1\0S62P\0FM 2";
+    static const uint8_t modes[] = { OPMODE_FM, 6u, OPMODE_FM };
+    std::vector<uint8_t> image(CHLIST_HEADER_SIZE + 3 * 20);
+    auto put32 = [&image](size_t at, uint32_t x) {
+        for (int i = 0; i < 4; i++)
+            image[at + i] = (uint8_t)(x >> (8 * i));
+    };
+    std::memcpy(image.data(), "OCHL", 4);
+    image[4] = 2; /* 20 byte channels */
+    image[6] = CHLIST_HEADER_SIZE;
+    image[16] = 3;
+    put32(28, (uint32_t)image.size());
+    for (size_t i = 0; i < 3; i++) {
+        size_t at = CHLIST_HEADER_SIZE + 20 * i;
+        put32(at, 439000000 + (uint32_t)i);
+        put32(at + 4, 439000000 + (uint32_t)i);
+        put32(at + 8, (uint32_t)(5 * i));
+        image[at + 12] = modes[i];
+    }
+    image.insert(image.end(), names, names + sizeof(names));
+    put32(8, (uint32_t)image.size());
+    reseal(image);
+
+    REQUIRE(chlist_open(image.data(), image.size()) == CHLIST_ERR_SUPER62);
+    REQUIRE_FALSE(chlist_valid());
+    REQUIRE(chlist_channelCount() == 0);
+    channel_t ch;
+    REQUIRE(cps_readChannel(&ch, 0) == -1);
+
+    // 2. Super62 TGFM extension after DMRC
+    std::vector<uint8_t> withDmr = load();
+    withDmr.resize((withDmr.size() + 3) & ~(size_t)3, 0);
+    std::vector<uint8_t> ext = dmrExtension();
+    withDmr.insert(withDmr.end(), ext.begin(), ext.end());
+    withDmr.resize((withDmr.size() + 3) & ~(size_t)3, 0);
+    const uint8_t tgfm[] = { 'T', 'G', 'F', 'M', 1, 0, 0, 0 };
+    withDmr.insert(withDmr.end(), tgfm, tgfm + sizeof(tgfm));
+
+    REQUIRE(chlist_open(withDmr.data(), withDmr.size()) == CHLIST_ERR_SUPER62);
+    REQUIRE_FALSE(chlist_valid());
+    REQUIRE(chlist_channelCount() == 0);
+    REQUIRE(chlist_dmrCount() == 0);
+
+    // 3. Super62 TGFM extension directly after OCHL (no DMRC)
+    std::vector<uint8_t> noDmr = load();
+    noDmr.resize((noDmr.size() + 3) & ~(size_t)3, 0);
+    noDmr.insert(noDmr.end(), tgfm, tgfm + sizeof(tgfm));
+
+    REQUIRE(chlist_open(noDmr.data(), noDmr.size()) == CHLIST_ERR_SUPER62);
+    REQUIRE_FALSE(chlist_valid());
+    REQUIRE(chlist_channelCount() == 0);
 }

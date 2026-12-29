@@ -103,6 +103,8 @@ extern "C" {
 #define CHLIST_HEADER_SIZE 32
 /** Filters an image can define, besides "All" */
 #define CHLIST_MAX_FILTERS 30
+/** chlist_open() error: incompatible Super62 image (mode 6 or TGFM block) */
+#define CHLIST_ERR_SUPER62 (-6)
 
 #define CHLIST_RX_ONLY 0x01
 
@@ -156,7 +158,7 @@ struct chlistRange {
  * @param maxSize: bytes readable from image.
  * @return 0 if the image is used, a negative number saying why not: -1 no
  * image (erased flash), -2 other version, -3 bad size or layout, -4 bad
- * CRC, -5 bad string or name format.
+ * CRC, -5 bad string or name format, -6 incompatible Super62 list.
  */
 int chlist_open(const void *image, size_t maxSize);
 

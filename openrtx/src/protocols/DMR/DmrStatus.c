@@ -267,6 +267,15 @@ bool dmrStatus_stopCall(long long now)
     return best >= 0;
 }
 
+uint32_t dmrStatus_startReply(long long now)
+{
+    pthread_mutex_lock(&statusMutex);
+    uint32_t to = (now - status.callerLast < DMR_REPLY_MS) ? status.caller : 0;
+    status.replyTo = to;
+    pthread_mutex_unlock(&statusMutex);
+    return to;
+}
+
 bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
 {
     bool wanted = true;
@@ -290,6 +299,8 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
                 s->decrypted = false;
                 slotAlias[si][0] = '\0';
             }
+            if (ev->u.call.what == DMR_CALL_END)
+                s->call.ids = false; /* No voice of it comes any more */
             wanted = wantedCheck(c, s->decrypted);
             /* Stopped on the keypad: until it ends, or another starts */
             if (stopped[si]) {
@@ -304,13 +315,14 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
             }
             if (!wanted) {
                 /*
-                 * Hidden: keep metadata if suppressed only by dmrHideEnc so
-                 * dmrStatus_setDecrypted(slot, true) can reveal a decrypted
-                 * call once its PI header and channel key match.
+                 * Hidden: keep its metadata, for its voice bursts to be
+                 * judged by, and so that dmrStatus_setDecrypted(slot, true)
+                 * can reveal a decrypted call once its PI header and channel
+                 * key match.
                  */
                 if (ev->u.call.what == DMR_CALL_END) {
                     s->decrypted = false;
-                } else if (c->encrypted && wantedCheck(c, true)) {
+                } else {
                     s->call = *c;
                     if (ev->u.call.what == DMR_CALL_START)
                         s->start = now;
@@ -319,6 +331,14 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
                 s->active = false;
                 break;
             }
+#ifdef CONFIG_DMR_RX
+            /* The time to reply runs from its last event, the end */
+            if (c->ids && !c->group && state.settings.dmrTxId != 0u
+                && c->dst == state.settings.dmrTxId) {
+                status.caller = c->src;
+                status.callerLast = now;
+            }
+#endif
             switch (ev->u.call.what) {
                 case DMR_CALL_START:
                     s->call = *c;
@@ -342,6 +362,7 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
                     s->last = now;
                     s->active = false;
                     addRecent(s);
+                    s->call.ids = false;
                     s->decrypted = false;
                     break;
             }
@@ -364,9 +385,14 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
                 wanted = false;
             if (stopped[si])
                 wanted = false;
-            if (wanted && status.slot[si].call.ids
-                && !wantedTgAllowed(&status.slot[si].call))
-                wanted = false;
+            /* Shown and played by the same rule, which can change during
+             * the call (hold) */
+            struct dmrStatusCall *s = &status.slot[si];
+            if (s->call.ids && !stopped[si]) {
+                s->active = wantedCheck(&s->call, s->decrypted);
+                if (!wantedTgAllowed(&s->call))
+                    wanted = false;
+            }
             break;
         }
 

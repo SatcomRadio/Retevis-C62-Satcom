@@ -195,31 +195,32 @@ void bk4819_SetFilterBandwidth(const struct BK4819 *dev, uint8_t bandwidth)
     }
 }
 
+/**
+ * REG_07 word of a CTCSS tone in 0.1 Hz units; 26 MHz XTAL: Hz * 20.64888.
+ * In 64 bits: above 208 Hz the product does not fit in 32.
+ */
+static uint16_t ctcssWord(uint16_t frequency)
+{
+    return (uint16_t)(((uint64_t)frequency * 2064888u + 500000u) / 1000000u);
+}
+
 void bk4819_enable_tx_ctcss(const struct BK4819 *dev, uint16_t frequency)
 {
-    /* frequency is in 0.1 Hz units; 26 MHz XTAL: freq_hz * 20.64888 */
-    uint32_t ctcss_reg_value =
-        ((uint32_t)frequency * 2064888u + 500000u) / 1000000u;
-
     BK4819_writeReg(dev, BK4819_REG_51,
                     BK4819_REG51_TX_CTCDSS_ENABLE
                         | BK4819_REG51_CTCSCSS_MODE_SEL
                         | BK4819_REG51_CTCDCSS_TX_GAIN1T(
                             BK4819_CTCDCSS_TX_GAIN1));
-    BK4819_writeReg(dev, BK4819_REG_07, (uint16_t)ctcss_reg_value);
+    BK4819_writeReg(dev, BK4819_REG_07, ctcssWord(frequency));
 }
 
 void bk4819_enable_rx_ctcss(const struct BK4819 *dev, uint16_t frequency)
 {
-    /* frequency is in 0.1 Hz units; 26 MHz XTAL: freq_hz * 20.64888 */
-    uint32_t ctcss_reg_value =
-        ((uint32_t)frequency * 2064888u + 500000u) / 1000000u;
-
     BK4819_writeReg(dev, BK4819_REG_51,
                     BK4819_REG51_CTCSCSS_MODE_SEL
                         | BK4819_REG51_CTCDCSS_TX_GAIN1T(
                             BK4819_CTCDCSS_TX_GAIN1));
-    BK4819_writeReg(dev, BK4819_REG_07, (uint16_t)ctcss_reg_value);
+    BK4819_writeReg(dev, BK4819_REG_07, ctcssWord(frequency));
 }
 
 void bk4819_enable_ctcss2(const struct BK4819 *dev, uint16_t frequency)

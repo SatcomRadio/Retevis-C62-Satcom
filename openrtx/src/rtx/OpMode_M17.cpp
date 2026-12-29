@@ -134,6 +134,8 @@ bool OpMode_M17::txAllowed(const rtxStatus_t *status)
 
     if(status->txDisable != 0)
     {
+        if(status->txMenuLock != 0)
+            return false; // The UI is about to leave the menu
         txFailed = true;
         rtx_setTxRefuse(TX_REFUSE_RX_ONLY);
         return false;

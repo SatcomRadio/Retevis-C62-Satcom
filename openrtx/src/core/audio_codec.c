@@ -247,18 +247,33 @@ static void *encodeFunc(void *arg)
     struct CODEC2 *codec2 = NULL;
     stream_sample_t *adcBuf = NULL;
     struct dcBlock dcBlock;
+#if !defined(CONFIG_MIC_FIR)
     struct decimatorState decimator;
+#elif defined(CONFIG_CODEC2_STACK_SECTION)
+    // Not on the stack, codec2 needs most of it: 1.5 kB of filter
+    static struct firDecimatorState decimator
+        __attribute__((section(CONFIG_CODEC2_STACK_SECTION), aligned(4)));
+#else
+    static struct firDecimatorState decimator;
+#endif
 
     codec2 = codec2_create(CODEC2_MODE_3200);
     if (codec2 == NULL)
         goto exit;
 
+#ifdef CONFIG_CODEC2_STACK_SECTION
+    // In that section, as the stack: the heap is kept for codec2_create()
+    static stream_sample_t micBuf[DMA_BUF_SAMPLES * CONFIG_MIC_OVERSAMPLE]
+        __attribute__((section(CONFIG_CODEC2_STACK_SECTION), aligned(4)));
+    adcBuf = micBuf;
+#else
     // Allocate on the heap, as the stack isn't big enough for oversampling
     // above 2 or so.
     adcBuf = malloc(DMA_BUF_SAMPLES * CONFIG_MIC_OVERSAMPLE
                     * sizeof(stream_sample_t));
     if (adcBuf == NULL)
         goto exit;
+#endif
 
     iStream = audioStream_start(iPath, adcBuf,
                                 DMA_BUF_SAMPLES * CONFIG_MIC_OVERSAMPLE,
@@ -268,7 +283,11 @@ static void *encodeFunc(void *arg)
         goto exit;
 
     dsp_resetState(dcBlock);
+#ifdef CONFIG_MIC_FIR
+    dsp_firDecimatorInit(&decimator, CONFIG_MIC_OVERSAMPLE);
+#else
     dsp_resetState(decimator);
+#endif
 
     while (reqStop == false) {
         // Invalid audio path, quit
@@ -282,22 +301,31 @@ static void *encodeFunc(void *arg)
         // Each inputStream_getData call returns exactly
         // CODEC2_FRAME_SAMPLES * CONFIG_MIC_OVERSAMPLE raw samples
         // (one half of the double-buffered DMA transfer).  Decimate
-        // by averaging each group of CONFIG_MIC_OVERSAMPLE samples.
+        // through a low-pass FIR (CONFIG_MIC_FIR) or by averaging each
+        // group of CONFIG_MIC_OVERSAMPLE samples.
         size_t outIdx = 0;
         for (size_t i = 0; i < audio.len; i++) {
             int16_t sample = audio.data[i];
 
-#if CONFIG_MIC_OVERSAMPLE > 1
+#ifdef CONFIG_MIC_FIR
+            if (!dsp_firDecimator(&decimator, &sample))
+                continue;
+#elif CONFIG_MIC_OVERSAMPLE > 1
             if (!dsp_decimator(&decimator, &sample, CONFIG_MIC_OVERSAMPLE))
                 continue;
 #endif
 
             sample = dsp_dcBlockFilter(&dcBlock, sample);
             int32_t scaled = (int32_t)sample * CONFIG_MIC_GAIN;
+#ifdef CONFIG_MIC_FIR
+            // Peaks rounded off, not cut flat
+            scaled = dsp_softClip(scaled);
+#else
             if (scaled > 32767)
                 scaled = 32767;
             else if (scaled < -32768)
                 scaled = -32768;
+#endif
             audio.data[outIdx++] = (int16_t)scaled;
         }
 
@@ -332,7 +360,9 @@ static void *encodeFunc(void *arg)
 exit:
     if (codec2 != NULL)
         codec2_destroy(codec2);
+#ifndef CONFIG_CODEC2_STACK_SECTION
     free(adcBuf);
+#endif
 
     pthread_mutex_lock(&data_mutex);
     running = false;

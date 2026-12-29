@@ -4,7 +4,7 @@
  - SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# Ultra 62 v2.5 for the Retevis C62
+# Ultra 62 v2.6.1 for the Retevis C62
 
 Open-source firmware that turns the Retevis C62 into an 8-mode analog and
 digital radio and scanner. Based on [Super62](https://github.com/jkzh0u/Super62)
@@ -28,8 +28,9 @@ Nothing to install.
 - Redesigned dark UI across all screens: rounded cards, cyan focus accent,
   tinted status badges, vector battery/signal/lock icons, segmented meters,
   and a new animated-style beacon splash screen.
+- AM airband receive, 108 to 137 MHz (see [Airband](#airband)).
 - FM receive and transmit, CTCSS / DCS tones, repeater shift, 12.5 / 25 kHz.
-- Airband AM receive, 118-137 MHz, tuned in FM mode.
+- Airband AM receive, 108-137 MHz, tuned in FM mode.
 - Noise reduction for received FM and AM, 10 levels each, and the factory
   firmware's own if you have a dump of it (see "Factory noise reduction").
 - Squelch 0-9 on signal, noise and glitches, set for VHF and UHF apart.
@@ -183,7 +184,9 @@ More detail:
 | Long **P2** | Instant Replay (again for older; **Red** stops) |
 
 P1 and P2 (short and long) can be changed in **Menu > Settings > Radio**:
-Torch, Monitor, Replay, Scan, Power, Mode, Scope, Lock, Dual watch or None.
+Torch, Monitor, Replay, Scan, Power, Mode, Scope, Lock, Dual watch, None or
+Zones. **Zones** opens the zone list of **Menu > Zone** from the main screen:
+**Green** picks a zone, **Red** or the same key closes it.
 
 ### Side key shortcuts
 
@@ -256,6 +259,20 @@ with the main-screen keys or **Menu > Channel edit > Edit VFO**. An empty
 channel field means the built-in default (TG default; CC, RAN, NAC, DG-ID
 Any), never a value from Settings.
 
+### Airband
+
+In FM mode, any receive frequency from 108 MHz up to 137 MHz is demodulated as
+AM, and the badge says `AM` instead of `FM`. There is nothing to set: type
+118.1 in the VFO, or save a channel there. Scans, dual watch and the band
+scope work in it too.
+
+- Receive only. PTT, VOX and the PC never transmit there, in any mode.
+- CTCSS / DCS tones are ignored, the carrier squelch works as usual.
+- **Step** has 8.33 kHz, on the airband's 25 / 3 kHz raster. The display shows
+  the true frequency: channel name 118.010 is 118.00833 MHz.
+- There is no gain control made for AM: expect distortion on very strong
+  signals. The radio is rated from 137 MHz up, so it may hear less well here.
+
 ### Dual watch
 
 Set a priority frequency and switch it on in **Menu > Dual watch**. While idle
@@ -318,8 +335,9 @@ the signal.
   the messages newest first: age, RIC / capcode, type (`T` tone, `N` numeric,
   `A` alphanumeric, `B` binary), bit rate and text. Up / Down scroll, **Red**
   stops. The last 32 messages stay until power off.
-- Not yet tested on the radio. The decoders match multimon-ng on generated
-  POCSAG and FLEX signals, and FLEX 1600 on an off-air HackRF recording.
+- Tested on the radio on the bench (2026-12-24) with generated POCSAG and FLEX
+  signals at all speeds. The decoders also match multimon-ng on generated
+  signals, and FLEX 1600 on an off-air HackRF recording.
 
 ---
 
@@ -392,6 +410,18 @@ the signal.
 
 The channel list has its own flash area (`0x2C0000`, up to 64 KB), so you can
 change channels and talkgroup names without reflashing the firmware.
+
+> **Super62 and Ultra 62 channel lists are not interchangeable.** A list made
+> for Super62 (with its `chlist.py` or the jkzhou.ca editor) loads here without
+> an error, and the other way round, but channels can show the wrong mode or
+> talkgroup, or be skipped. The mode numbers differ (P25 is 6 and D-STAR 7 in
+> Super62, 7 and 9 here) and the DMR fields are packed differently. Make the
+> list again with the tools of the firmware you run.
+>
+> **Going from Ultra 62 to Super62 0.8.0 or newer can overwrite your zones:**
+> its channel editor and log use the same flash, from `0x380000`. Back up the
+> radio first, and after the switch use **Default Settings** in the Settings menu,
+> because the two firmwares store their settings differently.
 
 - **Easiest:** the [Channel Editor](https://ralfstingervip.github.io/Retevis-C62-Ultra62/#channels)
   edits all 8 modes and talkgroup names, imports `.h`, `.bin`, CHIRP CSV or
@@ -525,7 +555,7 @@ delete `Retevis-C62-Ultra62/build_c62` for a clean build.
 | `C62_DMR_VOICE` | `OFF` | DMR & NXDN AMBE+2 voice decode/encode (`mbelib-neo`) |
 | `C62_DMR_TX` | `OFF` | DMR simplex DMO transmit (add `C62_DMR_VOICE=ON` for voice) |
 | `C62_DMR_TX_SRC` | `37271` | Default DMR TX Radio ID until set in `Settings > DMR` |
-| `C62_DMR_TX_TG` | `37270` | Default DMR TX Talkgroup until set in `Settings > DMR` |
+| `C62_DMR_TX_TG` | `9` | Default DMR TX Talkgroup when the channel sets none |
 | `C62_NXDN` | `ON` | NXDN48 conventional & NEXEDGE Type-C trunked receive mode (`N`; needs `C62_DMR`) |
 | `C62_NXDN_TX` | `OFF` | NXDN48 conventional transmit (`ON` in `ultra62-full.bin`; needs `C62_NXDN` & `C62_DMR_TX`) |
 | `C62_TETRA` | `ON` | TETRA TMO downlink & DMO receive mode (`T`, `libtetra`) |

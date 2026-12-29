@@ -7,6 +7,7 @@
 #include <pthread.h>
 #include <string.h>
 #include "hwconfig.h"
+#include "core/airband.h"
 #include "core/spectrum.h"
 #include "interfaces/delays.h"
 #include "interfaces/radio.h"
@@ -14,7 +15,7 @@
 #ifdef CONFIG_SPECTRUM
 
 /* Lowest and highest frequency the radio tunes to receive, Hz */
-#define RX_MIN_HZ 136000000u
+#define RX_MIN_HZ AIRBAND_MIN_HZ
 #define RX_MAX_HZ 600000000u
 
 /*

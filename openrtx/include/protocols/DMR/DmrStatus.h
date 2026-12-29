@@ -27,6 +27,9 @@ extern "C" {
 #define DMR_STATUS_RECENT 8
 /** A call is shown this long after it ended, ms */
 #define DMR_STATUS_HANG_MS 3000
+/** PTT calls back who made a private call to this radio, for this long after
+ * it ended, ms */
+#define DMR_REPLY_MS 10000
 
 /** Timeslot filter */
 enum dmrSlotFilter {
@@ -62,6 +65,9 @@ struct dmrStatus {
     uint32_t goodBursts;
     uint32_t badBursts;
     uint32_t tunedHz;
+    uint32_t caller;      /**< Who called this radio last (private), 0: none */
+    long long callerLast; /**< Tick of the last event of that call */
+    uint32_t replyTo;     /**< Being called back by our transmission, 0: none */
 };
 
 /**
@@ -128,7 +134,19 @@ bool dmrStatus_wanted(const struct dmrCall *c);
  */
 bool dmrStatus_stopCall(long long now);
 
-/** Set or clear talkgroup hold (0 = no hold). */
+/**
+ * A transmission starts: is it the reply to a private call (DMR_REPLY_MS)?
+ *
+ * @param now: tick, ms.
+ * @return the radio to call back, also in the status (replyTo) for the
+ * screen; 0 for the channel's own call.
+ */
+uint32_t dmrStatus_startReply(long long now);
+
+/**
+ * Set or clear talkgroup hold (0 = no hold). Every other call is neither
+ * shown nor played, private calls included.
+ */
 void dmrStatus_holdTg(uint32_t tg);
 
 /** Return the currently held talkgroup ID (0 = none). */

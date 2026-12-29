@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include "core/event.h"
 #include "core/state.h"
+#include "core/airband.h"
 #include "core/battery.h"
 #include "core/utils.h"
 #include "hwconfig.h"
@@ -47,7 +48,8 @@ __attribute__((weak)) bool platform_isCharging(void)
 
 // Commonly used frequency steps, expressed in Hz
 const uint32_t freq_steps[] = { 1000,  5000,  6250,  10000, 12500,
-                                15000, 20000, 25000, 50000, 100000 };
+                                15000, 20000, 25000, 50000, 100000,
+                                AIRBAND_STEP_HZ }; // Append only: saved index
 const size_t n_freq_steps = sizeof(freq_steps) / sizeof(freq_steps[0]);
 
 #ifdef CONFIG_SQL_PER_BAND

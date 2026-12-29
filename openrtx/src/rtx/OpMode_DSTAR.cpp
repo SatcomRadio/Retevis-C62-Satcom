@@ -367,6 +367,8 @@ static bool txWanted(const rtxStatus_t *rtx)
     if (!keyed || txFailed)
         return false;
     if (rtx->txDisable) {
+        if (rtx->txMenuLock)
+            return false; /* The UI is about to leave the menu */
         txFailed = true;
         rtx_setTxRefuse(TX_REFUSE_RX_ONLY);
         return false;
@@ -652,6 +654,8 @@ void OpMode_DSTAR::reset()
 #endif
 }
 
+static uint16_t lastChannelSeq;
+
 void OpMode_DSTAR::enable()
 {
     /* PSRAM is NOLOAD (not zeroed at boot): clear explicitly on enable */
@@ -660,6 +664,7 @@ void OpMode_DSTAR::enable()
     dstarLink_init(&receiver.link, &linkCallbacks, NULL);
 
     freq = 0u;
+    lastChannelSeq = 0u;
     reset();
     enabled = true;
     startRx = true;
@@ -848,8 +853,9 @@ void OpMode_DSTAR::update(rtxStatus_t *const rtx, const bool newCfg)
         startRx = false;
     }
 
-    if (rtx->rxFrequency != freq) {
+    if (rtx->rxFrequency != freq || rtx->channelSeq != lastChannelSeq) {
         freq = rtx->rxFrequency;
+        lastChannelSeq = rtx->channelSeq;
         reset();
     }
     rxHz = freq;

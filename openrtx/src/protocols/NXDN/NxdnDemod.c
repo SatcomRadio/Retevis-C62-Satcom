@@ -8,10 +8,6 @@
 #include <string.h>
 #include "protocols/NXDN/NxdnDemod.h"
 
-#ifndef M_PI
-#define M_PI 3.14159265358979323846
-#endif
-
 #define SPS NXDN_DEMOD_SPS
 #define TAPS NXDN_DEMOD_RRC_TAPS
 #define MASK (NXDN_DEMOD_RING - 1)
@@ -33,7 +29,17 @@
 /* Bit reliability scale, as DMR's: 1/3 of the outer level gives 216 */
 #define SOFT_SCALE 648.0f
 
-static float rrc[TAPS];
+/*
+ * DC tracking across a frame, after its FSW: each symbol's distance from
+ * the level it was decided as moves the DC this much of the way. The C62's
+ * discriminator DC wanders within 80 ms (DMR's demod tracks it the same
+ * way). Kept within DC_TRACK_SPAN of the outer level from the FSW's DC, so
+ * that wrong decisions in noise cannot walk it away.
+ */
+#define DC_TRACK 0.15f
+#define DC_TRACK_SPAN 0.5f
+
+static float rxTaps[TAPS];
 static bool ready;
 
 /* The FSW, -3 +1 -3 +3 -3 -3 +3 +3 -1 +3, in units of the outer level */
@@ -41,33 +47,38 @@ static const float fsw[FSW] = { -1.0f, 1.0f / 3, -1.0f, 1.0f,      -1.0f,
                                 -1.0f, 1.0f,     1.0f,  -1.0f / 3, 1.0f };
 static float fswMean, fswVar;
 
+/*
+ * The receive filter of NXDN TS 1-A 3.5: the root raised cosine H(f)
+ * (roll-off 0.2) times D(f) = pi f T / sin(pi f T), from its inverse
+ * Fourier transform (T = 1, H zero from f = 0.6). Transmitters send H(f)
+ * times sin(pi f T) / (pi f T): together a raised cosine. A root raised
+ * cosine alone left up to a third of the outer level of intersymbol
+ * interference on such a signal (tests/unit/nxdn_rx.cpp). MMDVM and
+ * dsd-neo receive the same way.
+ */
+#define RX_STEPS 240
+
 static void initTables(void)
 {
-    const double a = 0.2;
+    const float pi = 3.14159265f;
 
     if (ready)
         return;
 
-    double sum = 0;
-    for (int i = 0; i < TAPS; i++) {
-        double t = (double)(i - TAPS / 2) / SPS;
-        double h;
-        if (fabs(t) < 1e-9) {
-            h = 1.0 - a + 4.0 * a / M_PI;
-        } else if (fabs(fabs(t) - 1.0 / (4.0 * a)) < 1e-9) {
-            h = a / sqrt(2.0)
-              * ((1.0 + 2.0 / M_PI) * sin(M_PI / (4.0 * a))
-                 + (1.0 - 2.0 / M_PI) * cos(M_PI / (4.0 * a)));
-        } else {
-            h = (sin(M_PI * t * (1.0 - a))
-                 + 4.0 * a * t * cos(M_PI * t * (1.0 + a)))
-              / (M_PI * t * (1.0 - (4.0 * a * t) * (4.0 * a * t)));
-        }
-        rrc[i] = (float)h;
-        sum += h;
+    for (int k = 0; k < RX_STEPS; k++) {
+        float f = ((float)k + 0.5f) * 0.6f / RX_STEPS;
+        float h = (f <= 0.4f) ? 1.0f : cosf(pi * (f - 0.4f) / 0.4f);
+        float hd = h * pi * f / sinf(pi * f);
+        for (int i = 0; i <= TAPS / 2; i++)
+            rxTaps[i] += hd * cosf(2.0f * pi * f * (TAPS / 2 - i) / SPS);
     }
+    for (int i = 0; i < TAPS / 2; i++)
+        rxTaps[TAPS - 1 - i] = rxTaps[i];
+    float sum = 0;
     for (int i = 0; i < TAPS; i++)
-        rrc[i] = (float)(rrc[i] / sum);
+        sum += rxTaps[i];
+    for (int i = 0; i < TAPS; i++)
+        rxTaps[i] /= sum;
 
     float m = 0;
     for (int j = 0; j < FSW; j++)
@@ -145,9 +156,12 @@ static void emitFrame(struct nxdnDemod *d)
     if (d->level <= 0)
         return;
 
+    const float fswDc = d->dc, span = DC_TRACK_SPAN * d->level;
+    float dc = fswDc;
     for (int k = 0; k < NXDN_FRAME_SYMBOLS; k++) {
         uint32_t i = d->syncAt + (uint32_t)((k - (FSW - 1)) * SPS);
-        float v = inv * (at(d, i) - d->dc) / d->level;
+        float x = at(d, i);
+        float v = inv * (x - dc) / d->level;
         uint8_t sign = (v < 0) ? 1 : 0;
         uint8_t outer = (fabsf(v) > 2.0f / 3.0f) ? 1 : 0;
         float ideal = (outer ? 1.0f : 1.0f / 3.0f) * (sign ? -1.0f : 1.0f);
@@ -158,12 +172,23 @@ static void emitFrame(struct nxdnDemod *d)
         f->soft[2 * k] = reliability(fabsf(v));
         f->soft[2 * k + 1] = reliability(fabsf(fabsf(v) - 2.0f / 3.0f));
         err += (v - ideal) * (v - ideal);
+
+        /* After the FSW, whose DC is fitted: follow the DC */
+        if (k >= FSW) {
+            dc += DC_TRACK * ((x - dc) - inv * ideal * d->level);
+            if (dc > fswDc + span)
+                dc = fswDc + span;
+            else if (dc < fswDc - span)
+                dc = fswDc - span;
+        }
     }
+    /* The next frame starts from where it ended (its FSW refines it) */
+    d->dc = dc;
 
     f->syncFound = d->syncFound;
     f->syncScore = d->syncFound ? d->syncScore : 0;
     f->level = d->level;
-    f->dc = d->dc;
+    f->dc = fswDc;
     f->error = sqrtf(err / NXDN_FRAME_SYMBOLS);
     f->index = d->frames++;
 
@@ -184,9 +209,11 @@ void nxdnDemod_reset(struct nxdnDemod *d)
     nxdnDemodFrameFn fn = d->onFrame;
     void *user = d->user;
     bool inverted = d->inverted;
+    bool polarityKnown = d->polarityKnown;
 
     nxdnDemod_init(d, fn, user);
     d->inverted = inverted;
+    d->polarityKnown = polarityKnown;
 }
 
 bool nxdnDemod_locked(const struct nxdnDemod *d)
@@ -201,7 +228,11 @@ static void search(struct nxdnDemod *d, uint32_t cur)
         return;
 
     struct fit f = fitFsw(d, cur);
-    if (fabsf(f.score) >= SEARCH_SCORE && f.residual <= SEARCH_RESIDUAL) {
+    /* Once a message decoded, the polarity is the receiver's: noise matching
+     * the FSW the other way round is not looked at */
+    bool rightSign = !d->polarityKnown || ((f.score < 0) == d->inverted);
+    if (rightSign && fabsf(f.score) >= SEARCH_SCORE
+        && f.residual <= SEARCH_RESIDUAL) {
         if (!d->candidate) {
             d->candidate = true;
             d->candidateEnd = cur + PEAK_SAMPLES;
@@ -282,7 +313,7 @@ void nxdnDemod_process(struct nxdnDemod *d, const int16_t *samples, unsigned n)
         const float *x = &d->in[d->inPos];
         float y = 0;
         for (int i = 0; i < TAPS; i++)
-            y += rrc[i] * x[i];
+            y += rxTaps[i] * x[i];
 
         uint32_t cur = d->n++;
         d->ring[cur & MASK] = y;

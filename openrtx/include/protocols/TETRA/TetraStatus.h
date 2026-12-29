@@ -297,7 +297,8 @@ struct tetraDiag {
     bool dmoLocked;      /**< libtetra DMO lock */
     uint32_t dmoBursts;  /**< DMO: bursts demodulated, noise included */
     uint32_t dmoGood;    /**< DMO: clear bursts */
-    uint32_t updateMax;  /**< Longest processing of a 30 ms block, ms */
+    uint32_t updateMax;  /**< Longest processing of a 30 ms block, ms, since
+                              the last signal line in the log */
     bool eqSeed;         /**< Equalizer started from the measured taps */
     float eq[9];         /**< Equalizer taps */
 };

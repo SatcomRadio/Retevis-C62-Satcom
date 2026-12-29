@@ -232,10 +232,16 @@ static void logCall(const struct dmrEvent *ev)
 #endif
 }
 
+/* Active channel identity snapshotted in rtxStatus_t (under state_mutex) */
+#ifdef CONFIG_CHLIST
+static uint16_t rxChIndex;
+static bool rxChIsChlist;
+#endif
+static uint16_t lastChannelSeq;
+
 /**
- * The Enhanced Privacy key of the channel in use: the channel list's DMR
- * channel of this name and frequency, if it has one (a VFO has no name, and
- * no key).
+ * The Enhanced Privacy key of the channel in use: only for channels from the
+ * read-only channel list (never zone channels or VFO).
  *
  * @param hz: the channel's frequency.
  * @param key: destination, 5 bytes.
@@ -246,15 +252,12 @@ static bool channelKey(uint32_t hz, uint8_t key[DMR_CRYPT_KEY_BYTES],
                        uint8_t *keyId)
 {
 #ifdef CONFIG_CHLIST
-    if (state.channel.name[0] == '\0')
+    if (!rxChIsChlist)
         return false;
-    for (size_t i = 0; i < chlist_channelCount(); i++) {
-        struct chlistChannel c;
-        if (chlist_channel(i, &c) && c.mode == OPMODE_DMR && c.rxHz == hz
-            && strncmp(c.name, state.channel.name, sizeof(state.channel.name))
-                   == 0)
-            return chlist_dmrKey(i, key, keyId);
-    }
+    struct chlistChannel c;
+    if (chlist_channel(rxChIndex, &c) && c.mode == OPMODE_DMR
+        && c.rxHz == hz)
+        return chlist_dmrKey(rxChIndex, key, keyId);
 #else
     (void)hz;
     (void)key;
@@ -272,11 +275,6 @@ static bool privacyLogged[3];
 static bool emergencyAlerted[3];
 /* Incoming private call alert sounded, for each timeslot */
 static bool privAlerted[3];
-
-/* Private-call reply window (DMR-11): 10 s after receiving a private call */
-#define PRIV_REPLY_MS 10000LL
-static uint32_t privRxSrc;
-static long long privRxTick;
 
 /* Repeater/BS frequency ring (DMR-01): 4 entries, 10 min TTL, persists across reset */
 #define BS_RING_SIZE 4u
@@ -348,8 +346,6 @@ static void callSeen(const struct dmrEvent *ev)
 
     uint32_t myId = state.settings.dmrTxId;
     if (c->ids && !c->group && myId != 0u && c->dst == myId) {
-        privRxSrc = c->src;
-        privRxTick = getTick();
         if (!privAlerted[c->slot]) {
             privAlerted[c->slot] = true;
             DLOG("dmr TS%u private call from %lu", c->slot,
@@ -476,7 +472,7 @@ OpMode_DMR::~OpMode_DMR()
 void OpMode_DMR::reset()
 {
     settle = SETTLE_SAMPLES;
-    privRxSrc = 0u;
+    dmrSpeech_drop();
     dmrLink_reset(&receiver);
     dmrStatus_reset(freq);
 #ifdef CONFIG_TETRA_LOG
@@ -496,6 +492,11 @@ void OpMode_DMR::enable()
         initialised = true;
     }
     freq = 0;
+    lastChannelSeq = 0u;
+#ifdef CONFIG_CHLIST
+    rxChIndex = 0u;
+    rxChIsChlist = false;
+#endif
     reset();
     startRx = true;
 #ifdef CONFIG_DMR_TX
@@ -724,6 +725,8 @@ static bool txWanted(const rtxStatus_t *rtx)
         return false;
 
     if (rtx->txDisable != 0u) {
+        if (rtx->txMenuLock != 0u)
+            return false; /* The UI is about to leave the menu */
         txFailed = true;
         rtx_setTxRefuse(TX_REFUSE_RX_ONLY);
         dmrTxBonk();
@@ -821,8 +824,12 @@ void dmrTxTalkPermit(uint8_t style)
 }
 #endif
 
-/** Start a call: the transmitter on, the modulator's output stream open */
-static bool txBegin(const rtxStatus_t *rtx)
+/**
+ * Start a call: the transmitter on, the modulator's output stream open.
+ *
+ * @param replyTo: the radio called back, 0 for the channel's own call.
+ */
+static bool txBegin(const rtxStatus_t *rtx, uint32_t replyTo)
 {
     float dc = 0;
     for (size_t i = 0; i < M17::rrc_taps_48k.size(); i += DMR_MOD_SPS)
@@ -836,11 +843,10 @@ static bool txBegin(const rtxStatus_t *rtx)
 
     struct dmrStatus st;
     dmr_getStatus(&st);
-    long long now = getTick();
 
-    if (privRxSrc != 0u && (now - privRxTick) < PRIV_REPLY_MS) {
+    if (replyTo != 0u) {
         txCall.group = false;
-        txCall.dst = privRxSrc;
+        txCall.dst = replyTo;
     } else {
         txCall.dst = dmrTx_chTalkgroup(&state.channel);
         txCall.group = !dmrTx_chPrivate(&state.channel);
@@ -893,11 +899,11 @@ static bool txBegin(const rtxStatus_t *rtx)
     txIdle = outputStream_getIdleBuffer(txStream);
     if (txIdle == NULL)
         return false;
-    DLOG("dmr tx on %lu.%05lu: TG %lu from %lu, CC%u, %s",
+    DLOG("dmr tx on %lu.%05lu: %s %lu from %lu, CC%u, %s",
          (unsigned long)(rtx->txFrequency / 1000000),
          (unsigned long)(rtx->txFrequency % 1000000 / 10),
-         (unsigned long)txCall.dst, (unsigned long)txCall.src, txCc,
-         voice ? "speech" : "silence");
+         txCall.group ? "TG" : "to", (unsigned long)txCall.dst,
+         (unsigned long)txCall.src, txCc, voice ? "speech" : "silence");
     if (txEncrypted)
         DLOG("dmr tx encrypted: Enhanced Privacy, key ID %u, MI %08lx", txKeyId,
              (unsigned long)txMi);
@@ -1010,6 +1016,10 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
 #ifndef CONFIG_DMR_TX
     (void)newCfg;
 #endif
+#ifdef CONFIG_CHLIST
+    rxChIndex = rtx->channelIndex;
+    rxChIsChlist = (rtx->channelIsChlist != 0u);
+#endif
     switch (rtx->opStatus) {
         case OFF:
             radio_disableRtx();
@@ -1059,13 +1069,14 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
             }
             if (startTx) {
                 startTx = false;
+                uint32_t replyTo = dmrStatus_startReply(getTick());
 #ifdef CONFIG_ROGER_BEEP
                 /* Not for VOX: it would delay the start of what is said */
                 if (txByPtt)
                     playTalkPermit(state.settings.talkPermit);
 #endif
                 platform_ledOn(RED);
-                if (!txBegin(rtx)) {
+                if (!txBegin(rtx, replyTo)) {
                     DLOG("dmr tx: no output stream");
                     txFailed = true;
                     txEnd();
@@ -1104,9 +1115,10 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
         startRx = false;
     }
 
-    /* A new frequency: a new signal */
-    if (rtx->rxFrequency != freq) {
+    /* A new frequency or channel/routing change: a new signal */
+    if (rtx->rxFrequency != freq || rtx->channelSeq != lastChannelSeq) {
         freq = rtx->rxFrequency;
+        lastChannelSeq = rtx->channelSeq;
         reset();
     }
     rxHz = freq;

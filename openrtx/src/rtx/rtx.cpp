@@ -175,7 +175,7 @@ void rtx_task()
             #endif
             #ifdef CONFIG_AIRBAND_AM
             // Never key up while listening to the airband, split or not
-            if(airband_contains(rtxStatus.rxFrequency))
+            if(airband_isAm(rtxStatus.rxFrequency))
                 rtxStatus.txDisable = 1;
             #endif
             cfgTxDisable = rtxStatus.txDisable;

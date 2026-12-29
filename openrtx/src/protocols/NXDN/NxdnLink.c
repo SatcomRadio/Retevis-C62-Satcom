@@ -98,6 +98,10 @@ static void vcall(struct nxdnLink *l, const uint8_t *msg, bool late)
 /** A layer 3 message from a FACCH1 */
 static void message(struct nxdnLink *l, const uint8_t *msg)
 {
+    /* Its 12-bit CRC passed: the polarity found is the receiver's. Not from
+     * a SACCH alone: noise passes 6 bits now and then, and the wrong
+     * polarity held is a deaf receiver */
+    l->demod.polarityKnown = true;
     switch (msg[0] & 0x3F) {
         case NXDN_MSG_VCALL:
             vcall(l, msg, false);
@@ -207,6 +211,7 @@ void nxdnLink_frame(void *link, const struct nxdnFrame *f)
     bool decoded = sacchOk;
     if (l->control && nxdn_cac(l->bits, soft, l->cac)) {
         decoded = true;
+        l->demod.polarityKnown = true;
         l->ran = l->cac[0] & 0x3F;
         l->ranKnown = true;
         struct nxdnEvent ev;
@@ -303,8 +308,10 @@ void nxdnLink_reset(struct nxdnLink *l)
     nxdnLinkEventFn fn = l->onEvent;
     void *user = l->user;
     bool inverted = l->demod.inverted;
+    bool polarityKnown = l->demod.polarityKnown;
     nxdnLink_init(l, fn, user);
     l->demod.inverted = inverted;
+    l->demod.polarityKnown = polarityKnown;
 }
 
 void nxdnLink_process(struct nxdnLink *l, const int16_t *samples, unsigned n)

@@ -142,11 +142,11 @@ TEST_CASE("Noise squelch: all three open it, any one closes it", "[squelch]")
 
 TEST_CASE("Airband limits", "[airband]")
 {
-    REQUIRE_FALSE(airband_contains(117974999));
-    REQUIRE(airband_contains(117975000));
-    REQUIRE(airband_contains(121500000));
-    REQUIRE(airband_contains(136999999));
-    REQUIRE_FALSE(airband_contains(137000000));
+    REQUIRE_FALSE(airband_isAm(107999999));
+    REQUIRE(airband_isAm(108000000));
+    REQUIRE(airband_isAm(121500000));
+    REQUIRE(airband_isAm(136999999));
+    REQUIRE_FALSE(airband_isAm(137000000));
 }
 
 /* A journal as the OEM firmware writes it, with made-up figures */

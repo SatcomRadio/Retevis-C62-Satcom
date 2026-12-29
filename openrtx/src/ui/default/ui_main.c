@@ -12,6 +12,7 @@
 #include "ui/ui_default.h"
 #include <string.h>
 #include "ui/ui_strings.h"
+#include "core/airband.h"
 #include "core/utils.h"
 #include "ui/utils.h"
 #include "rtx/rtx.h"
@@ -2303,15 +2304,18 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
         case OPMODE_FM:
         {
             // Get Bandwidth string
-            if(last_state.channel.bandwidth == BW_12_5)
+            bool am = airband_isAm(last_state.channel.rx_frequency);
+            if(am)
+                sniprintf(bw_str, sizeof(bw_str), "AM");
+            else if(last_state.channel.bandwidth == BW_12_5)
                 sniprintf(bw_str, sizeof(bw_str), "NFM");
             else if(last_state.channel.bandwidth == BW_25)
                 sniprintf(bw_str, sizeof(bw_str), "FM");
             else
                 sniprintf(bw_str, sizeof(bw_str), "FM");
 
-            bool tone_tx_enable = last_state.channel.fm.txToneEn;
-            bool tone_rx_enable = last_state.channel.fm.rxToneEn;
+            bool tone_tx_enable = !am && last_state.channel.fm.txToneEn;
+            bool tone_rx_enable = !am && last_state.channel.fm.rxToneEn;
 #if CONFIG_SCREEN_HEIGHT > 127
             const char *texts[4];
             uint8_t kinds[4];
@@ -2352,7 +2356,7 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
                 kinds[n++] = UI_BADGE_WARN;
             }
 
-            if (last_state.channel.rx_only) {
+            if (last_state.channel.rx_only || am) {
                 texts[n] = "RX";
                 kinds[n++] = UI_BADGE_NEUTRAL;
             } else if (last_state.channel.power > 0) {

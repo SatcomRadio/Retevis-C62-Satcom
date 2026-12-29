@@ -115,16 +115,36 @@ static float rrc(float t)
          / (PI_F * t * (1.0f - (4.0f * a * t) * (4.0f * a * t)));
 }
 
+/*
+ * The transmit pulse (NXDN TS 1-A 3.4): the root raised cosine H(f) times
+ * P(f) = sin(pi f T) / (pi f T), the spectrum of a symbol held for its
+ * period; in time, the root raised cosine averaged over one symbol. The
+ * receivers take it through H(f) times the inverse sinc (MMDVM, dsd-neo):
+ * together a raised cosine, no intersymbol interference. Without P(f),
+ * their inverse sinc lifts the band edge by up to 6 dB.
+ */
+#define PULSE_STEPS 32
+
+static float pulse(float t)
+{
+    float sum = 0;
+    for (int k = 0; k < PULSE_STEPS; k++)
+        sum += rrc(t - 0.5f + ((float)k + 0.5f) / PULSE_STEPS);
+    return sum / PULSE_STEPS;
+}
+
 void nxdnMod_init(struct nxdnMod *m, float outer)
 {
     memset(m, 0, sizeof(*m));
+    /* A sustained symbol's deviation: its mean over a symbol, what any
+     * receive filter passes (the pulse is not Nyquist: its samples a
+     * symbol apart sum to about 2% more) */
     float dc = 0;
     for (int i = 0; i < NXDN_MOD_TAPS; i++) {
-        m->h[i] = rrc((float)(i - NXDN_MOD_TAPS / 2) / NXDN_MOD_SPS);
-        if (i % NXDN_MOD_SPS == 0)
-            dc += m->h[i];
+        m->h[i] = pulse((float)(i - NXDN_MOD_TAPS / 2) / NXDN_MOD_SPS);
+        dc += m->h[i];
     }
-    m->gain = outer / (3.0f * dc);
+    m->gain = outer / (3.0f * dc / NXDN_MOD_SPS);
 }
 
 /** A dibit to its symbol: 01 +3, 00 +1, 10 -1, 11 -3 */

@@ -77,7 +77,7 @@ static long long rfSqlCloseTick;
 static bool amReceive(const rtxStatus_t *status)
 {
 #ifdef CONFIG_AIRBAND_AM
-    return airband_contains(status->rxFrequency);
+    return airband_isAm(status->rxFrequency);
 #else
     (void) status;
     return false;
@@ -608,7 +608,11 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     if(!keyed)
         txRefused = false;
 
-    if(keyed && (status->opStatus != TX))
+    // Pressed in a menu: the UI goes back to the main screen and lifts its
+    // lock, nothing is refused until then
+    bool menuWait = (status->txDisable != 0) && (status->txMenuLock != 0);
+
+    if(keyed && (status->opStatus != TX) && !menuWait)
     {
         if(status->txDisable != 0)
         {
@@ -732,7 +736,8 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         #endif
     }
 
-    prevKeyed = keyed;
+    // Still a new press if something else refuses it after the menu
+    prevKeyed = keyed && !menuWait;
 
     // Led control logic
     switch(status->opStatus)

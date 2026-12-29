@@ -24,8 +24,8 @@
     || defined(CONFIG_PAGER) || defined(CONFIG_SPECTRUM) \
     || defined(CONFIG_BCAST_FM) || defined(CONFIG_FAST_COPY)
 
-#include "core/utils.h"
 #include "core/airband.h"
+#include "core/utils.h"
 #ifdef CONFIG_TX_BAND_CHECK
 #include "interfaces/radio.h"
 #endif
@@ -707,13 +707,9 @@ static void _ui_drawFmInfo(bool rx, bool tx)
     struct mdBadge b[5];
     size_t n = 0;
     char t[10], r[10];
+    bool am = airband_isAm(ch->rx_frequency); /* Receive only, no tones */
 
-    bool am = false;
-    bool rxOnly = ch->rx_only;
-#ifdef CONFIG_AIRBAND_AM
-    am = airband_contains(ch->rx_frequency);
-    rxOnly = rxOnly || am;
-#endif
+    bool rxOnly = ch->rx_only || am;
 #ifdef CONFIG_TX_BAND_CHECK
     rxOnly = rxOnly || !radio_txFreqAllowed(ch->tx_frequency);
 #endif
@@ -737,7 +733,9 @@ static void _ui_drawFmInfo(bool rx, bool tx)
     _ui_toneName(r, sizeof(r), ch->fm.rxTone, ch->rxDcs, ch->rxDcsInv);
     bool same = (ch->fm.txTone == ch->fm.rxTone) && (ch->txDcs == ch->rxDcs)
              && (!ch->txDcs || ch->txDcsInv == ch->rxDcsInv);
-    if (ch->fm.txToneEn && ch->fm.rxToneEn && same)
+    if (am)
+        b[n].text[0] = '\0';
+    else if (ch->fm.txToneEn && ch->fm.rxToneEn && same)
         snprintf(b[n].text, sizeof(b[n].text), "%s%s", ch->txDcs ? "" : "TSQ ",
                  t);
     else if (ch->fm.txToneEn && ch->fm.rxToneEn)
@@ -2561,19 +2559,22 @@ static void _ui_drawDmrTx(bool memory, long long since)
     bool encrypted = false;
 #ifdef CONFIG_CHLIST
     uint8_t key[5], keyId;
-    encrypted = memory && chlist_dmrKey(last_state.channel_index, key, &keyId);
+    encrypted = memory && !last_state.bank_enabled
+             && (last_state.channel_index < chlist_channelCount())
+             && chlist_dmrKey(last_state.channel_index, key, &keyId);
 #endif
 
+    struct dmrStatus ds;
+    dmr_getStatus(&ds);
+    /* Back to who called this radio, or the channel's own call */
     char id[24];
-    _ui_mdId(id, sizeof(id), dmrTx_chTalkgroup(ch));
-    snprintf(hero, sizeof(hero), "%s %s", dmrTx_chPrivate(ch) ? "PC" : "TG",
-             id);
+    _ui_mdId(id, sizeof(id), ds.replyTo ? ds.replyTo : dmrTx_chTalkgroup(ch));
+    bool priv = (ds.replyTo != 0) || dmrTx_chPrivate(ch);
+    snprintf(hero, sizeof(hero), "%s %s", priv ? "PC" : "TG", id);
 
     _ui_mdId(src, sizeof(src), dmrTx_radioId(last_state.settings.dmrTxId));
 
     _ui_mdFreq(freq, sizeof(freq), ch->tx_frequency);
-    struct dmrStatus ds;
-    dmr_getStatus(&ds);
     uint8_t txCc = dmrTx_chColourCode(ch, last_state.settings.dmrTxCcFollowRx,
                                       ds.ccKnown ? ds.colourCode : -1);
     snprintf(meta, sizeof(meta), "%s  CC %u", memory ? ch->name : freq, txCc);
@@ -2768,15 +2769,23 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
             snprintf(text, sizeof(text), memory ? "Ch%u RX only" : "RX only",
                      last_state.channel_number);
         } else if (last_state.settings.dmrTxId == 0) {
-            snprintf(text, sizeof(text), "Set ID");
+            snprintf(text, sizeof(text), memory ? "Ch%u Set ID" : "Set ID",
+                     last_state.channel_number);
             sCol = UI_COLOR_WARN;
         } else {
             char pwr[10];
             _ui_mdPowerStr(pwr, sizeof(pwr), &last_state.channel);
-            snprintf(text, sizeof(text), "%s%lu  %s",
-                     dmrTx_chPrivate(&last_state.channel) ? "PC" : "TG",
-                     (unsigned long)dmrTx_chTalkgroup(&last_state.channel),
-                     pwr);
+            if (memory)
+                snprintf(text, sizeof(text), "Ch%u %s%lu %s",
+                         last_state.channel_number,
+                         dmrTx_chPrivate(&last_state.channel) ? "PC" : "TG",
+                         (unsigned long)dmrTx_chTalkgroup(&last_state.channel),
+                         pwr);
+            else
+                snprintf(text, sizeof(text), "%s%lu  %s",
+                         dmrTx_chPrivate(&last_state.channel) ? "PC" : "TG",
+                         (unsigned long)dmrTx_chTalkgroup(&last_state.channel),
+                         pwr);
         }
 #else
         if (memory)
@@ -2787,7 +2796,9 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
 #endif
 #ifdef CONFIG_CHLIST
         uint8_t key[5], keyId;
-        if (memory && chlist_dmrKey(last_state.channel_index, key, &keyId)) {
+        if (memory && !last_state.bank_enabled
+            && (last_state.channel_index < chlist_channelCount())
+            && chlist_dmrKey(last_state.channel_index, key, &keyId)) {
             badge = "KEY";
             bKind = UI_BADGE_WARN;
         }
@@ -3011,13 +3022,18 @@ void _ui_drawNxdnMain(ui_state_t *ui_state, bool memory)
             snprintf(text, sizeof(text), memory ? "Ch%u RX only" : "RX only",
                      last_state.channel_number);
         } else if (last_state.settings.nxdnTxId == 0) {
-            snprintf(text, sizeof(text), "Set ID");
+            snprintf(text, sizeof(text), memory ? "Ch%u Set ID" : "Set ID",
+                     last_state.channel_number);
             sCol = UI_COLOR_WARN;
         } else {
             char pwr[10];
             _ui_mdPowerStr(pwr, sizeof(pwr), &last_state.channel);
             uint16_t tg = nxdnTx_chTalkgroup(&last_state.channel);
-            snprintf(text, sizeof(text), "TG%u  %s", (unsigned)tg, pwr);
+            if (memory)
+                snprintf(text, sizeof(text), "Ch%u TG%u %s",
+                         last_state.channel_number, (unsigned)tg, pwr);
+            else
+                snprintf(text, sizeof(text), "TG%u  %s", (unsigned)tg, pwr);
         }
 #else
         if (memory)
@@ -3332,15 +3348,23 @@ void _ui_drawP25Main(ui_state_t *ui_state, bool memory)
                      last_state.channel_number);
         } else if (last_state.settings.p25TxId == 0
                    && last_state.settings.dmrTxId == 0) {
-            snprintf(text, sizeof(text), "Set ID");
+            snprintf(text, sizeof(text), memory ? "Ch%u Set ID" : "Set ID",
+                     last_state.channel_number);
             sCol = UI_COLOR_WARN;
         } else {
             char pwr[10];
             _ui_mdPowerStr(pwr, sizeof(pwr), &last_state.channel);
-            snprintf(text, sizeof(text), "TG%u  %03X  %s",
-                     (unsigned)p25Tx_chTalkgroup(&last_state.channel),
-                     (unsigned)p25Tx_effectiveNac(&last_state.channel),
-                     pwr);
+            if (memory)
+                snprintf(text, sizeof(text), "Ch%u TG%u %03X %s",
+                         last_state.channel_number,
+                         (unsigned)p25Tx_chTalkgroup(&last_state.channel),
+                         (unsigned)p25Tx_effectiveNac(&last_state.channel),
+                         pwr);
+            else
+                snprintf(text, sizeof(text), "TG%u  %03X  %s",
+                         (unsigned)p25Tx_chTalkgroup(&last_state.channel),
+                         (unsigned)p25Tx_effectiveNac(&last_state.channel),
+                         pwr);
         }
 #else
         if (memory)
@@ -3751,7 +3775,10 @@ void _ui_drawYsfMain(ui_state_t *ui_state, bool memory)
         uint8_t txDg = ysfTx_effectiveDgId(&last_state.channel);
         snprintf(b[n].text, sizeof(b[n].text), "DG %02u/%02u",
                  (unsigned)(rxDg % 100u), (unsigned)(txDg % 100u));
-        b[n++].kind = (rxDg != 0) ? UI_BADGE_RX : UI_BADGE_NEUTRAL;
+        /* Sent on another DG-ID than heard: this badge is always drawn */
+        b[n++].kind = (rxDg != txDg) ? UI_BADGE_WARN :
+                      (rxDg != 0)    ? UI_BADGE_RX :
+                                       UI_BADGE_NEUTRAL;
     }
     _ui_mdBadgeRow((int16_t)(UI_CONTENT_Y + 6), b, n);
 
@@ -3774,7 +3801,9 @@ void _ui_drawYsfMain(ui_state_t *ui_state, bool memory)
             snprintf(text, sizeof(text), memory ? "Ch%u RX only" : "RX only",
                      last_state.channel_number);
         } else if (!callsign_isSet(last_state.settings.callsign)) {
-            snprintf(text, sizeof(text), "Set callsign");
+            snprintf(text, sizeof(text),
+                     memory ? "Ch%u Set call" : "Set callsign",
+                     last_state.channel_number);
             sCol = UI_COLOR_WARN;
         } else {
             char pwr[10];
@@ -4106,7 +4135,9 @@ void _ui_drawDstarMain(ui_state_t *ui_state, bool memory)
             snprintf(text, sizeof(text), memory ? "Ch%u RX only" : "RX only",
                      last_state.channel_number);
         } else if (!callsign_isSet(last_state.settings.callsign)) {
-            snprintf(text, sizeof(text), "Set callsign");
+            snprintf(text, sizeof(text),
+                     memory ? "Ch%u Set call" : "Set callsign",
+                     last_state.channel_number);
             sCol = UI_COLOR_WARN;
         } else if (hasCmd) {
             const char *disp = oneUr;
@@ -4119,7 +4150,11 @@ void _ui_drawDstarMain(ui_state_t *ui_state, bool memory)
             _ui_mdPowerStr(pwr, sizeof(pwr), &last_state.channel);
             const char *ur = last_state.settings.dstarTxUr[0]
                                  ? last_state.settings.dstarTxUr : "CQCQCQ";
-            snprintf(text, sizeof(text), "%s  %s", ur, pwr);
+            if (memory)
+                snprintf(text, sizeof(text), "Ch%u %s %s",
+                         last_state.channel_number, ur, pwr);
+            else
+                snprintf(text, sizeof(text), "%s  %s", ur, pwr);
         }
 #else
         if (memory)

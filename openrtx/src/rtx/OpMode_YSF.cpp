@@ -258,8 +258,8 @@ static const struct ysfLinkCallbacks linkCallbacks = {
 /*
  * Outer deviation, scaled from M17's 2400 Hz (OpMode_DMR.cpp). C4FM is
  * +-2700 Hz, but the filter's peaks are 1.83 times the outer level: above
- * 1980 Hz they clip in 16 bits. 2700 Hz needs more deviation from the
- * BK4819 (REG_40, radio_C62.cpp), not larger samples.
+ * 1980 Hz they clip in 16 bits. The BK4819 makes 2700 Hz of these 1944
+ * (C62_YSF_TX_REG40, radio_C62.cpp), not larger samples.
  */
 #define M17_RRC_GAIN 23000.0f
 #define YSF_OVER_M17 (1944.0f / 2400.0f)
@@ -327,6 +327,8 @@ static bool txWanted(const rtxStatus_t *rtx)
     if (!keyed || txFailed)
         return false;
     if (rtx->txDisable) {
+        if (rtx->txMenuLock)
+            return false; /* The UI is about to leave the menu */
         txFailed = true;
         rtx_setTxRefuse(TX_REFUSE_RX_ONLY);
         return false;
@@ -542,6 +544,8 @@ void OpMode_YSF::reset()
 #endif
 }
 
+static uint16_t lastChannelSeq;
+
 void OpMode_YSF::enable()
 {
     /* PSRAM is NOLOAD (not zeroed at boot): clear explicitly on enable */
@@ -550,6 +554,7 @@ void OpMode_YSF::enable()
     ysfLink_init(&receiver.link, &linkCallbacks, NULL);
 
     freq = 0u;
+    lastChannelSeq = 0u;
     reset();
     enabled = true;
     startRx = true;
@@ -743,8 +748,9 @@ void OpMode_YSF::update(rtxStatus_t *const rtx, const bool newCfg)
         startRx = false;
     }
 
-    if (rtx->rxFrequency != freq) {
+    if (rtx->rxFrequency != freq || rtx->channelSeq != lastChannelSeq) {
         freq = rtx->rxFrequency;
+        lastChannelSeq = rtx->channelSeq;
         reset();
     }
     rxHz = freq;

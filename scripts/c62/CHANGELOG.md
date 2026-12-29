@@ -26,7 +26,7 @@ trained weights, the calibration records and the squelch table were worked out
 from the binary; the web tools' part comes from the CPS.
 
 ### Firmware Highlights
-- **Airband AM:** FM mode receives 117.975-137 MHz as AM. Receive only, no
+- **Airband AM:** FM mode receives 108-137 MHz as AM. Receive only, no
   tones; the main screen shows `AM`.
 - **Noise reduction** for received FM and AM, 0-10 each (**Settings > FM >
   DNS RX** and **AM DNS RX**). Off by default. Adds 17 ms of delay. In FM a
@@ -71,6 +71,173 @@ from the binary; the web tools' part comes from the CPS.
 - **Flash Radio:** *Verify Only* reads back and compares, writing nothing. A
   4 MB image is refused unless it is the release's own.
 - PC Link settings `sqlv`, `sqlu`, `aidns` and `amdns` replace `sql`.
+
+---
+
+## v2.6.1 (2026-12-29)
+
+- **DSP changed?** No (`dsp_firmware.bin` unchanged).
+- **Channel-list format changed?** No. Settings, zones and channels are kept.
+- **Tested on the radio?** The channel/zone routing fixes (`channels_fix`) passed
+  a full hardware and RF bench test on 439.125 MHz / 1 W (0 crashes/reboots
+  across all menus, 14 Settings submenus, zones, Channel Edit, FM, Band Scope,
+  Airband RX UI, all 7 digital modes, APRS and Pager). The 8 audit and bench
+  fixes below pass 44/44 unit tests and emulator checks, and the final Full Voice
+  v2.6.1 image was flashed and readback-MD5 verified on COM17 (2026-12-29);
+  on-radio bench retest of the 8 fixes is pending. The No-Voice build was not
+  flashed.
+
+### Channels, zones and routing
+- **Mixed-protocol zones:** Up/Down and direct keypad jumps step through every
+  valid channel in the active zone regardless of protocol, showing the 1-based
+  zone slot number (including `Ch<N>` prefixes on digital screens). Pressing
+  **Red** from VFO enters digital-only zones cleanly, and switching to a mode
+  not present in the active zone returns cleanly to VFO without keeping a stale
+  channel name.
+- **Stable boot channel persistence:** saved zone channels are persisted by
+  zone slot (`MEMCH_PERSIST_FLAG`) so external channel-list or zone edits never
+  shift the active channel onto the wrong slot or mode on reboot.
+- **Same-frequency digital channel changes:** DMR, NXDN, P25, YSF and D-STAR
+  reset their decoders cleanly on channel or routing changes even on the same
+  frequency, and DMR Enhanced Privacy key lookups only apply to read-only
+  channel-list entries (never zone channels or VFO).
+- **Channel-list safety:** incompatible Super62 channel lists (mode 6 or `TGFM`
+  extension) are rejected safely on boot, and invalid channels are hidden from
+  **Menu > Channels**.
+- **Held-key repeat:** `event_t.payload` widened to 31 bits so `kbd_msg_t.repeat`
+  (bit 30) is preserved and blocked cleanly on non-repeat screens.
+
+### Fixes from audit and hardware bench (2026-12-29)
+- **Settings > FM and Tone Picker on digital channels:** channel-specific FM
+  settings (`Width`, `TX tone`, `RX tone`, `TSQ`) now display `FM only` and
+  refuse edits whenever a digital mode is active, preventing corruption of the
+  shared digital `channel_t` union and accidental flash writes. Global items
+  (`Squelch`, `TX #`, `Save calls`) remain editable.
+- **Settings > P25 > Private calls:** fixed inverted `On` / `Skip` label so it
+  matches the receiver (`p25FollowUu`: `0` = follow / `On`, `1` = `Skip`).
+- **Settings > Reset to defaults:** now resets VFO/memory state, bank, reverse,
+  step index, mode caches, backlight, NXDN/APRS runtime filters, requests a
+  quick save, and syncs RTX so leaving menus lands cleanly in VFO mode.
+- **Receive-only (`rx_only`) consistency:** airband (108–137 MHz), out-of-TX-band,
+  TETRA, P25 site, and receive-only D-STAR VFO channels keep `rx_only` set
+  across mode switches, keypad/step tuning, `Edit VFO`, Band Scope, and Range
+  Scan, and clear it when tuning back into a transmit band.
+- **Settings > Repeater > Offset:** syncs RTX when a valid offset is applied,
+  and exits edit mode with a warning toast (`Airband RX only` / `Offset out of
+  band`) when rejected.
+- **Channel edit save:** saving into a later slot preserves the remembered
+  active slot (`lastMemoryIndex`) across VFO/memory toggles.
+- **Settings > Radio:** `P1`/`P2` short and long key rows show their action
+  names on builds without `CONFIG_TORCH` or `CONFIG_REPLAY` instead of `0Hz`.
+- **M17 VFO/memory toggle:** short **Red** (`ESC`) while idle in M17 now
+  toggles VFO ↔ memory mode instead of always triggering `Skipped`; active
+  decoded calls (`lsfOk`) still skip.
+
+---
+
+## v2.6.0 (2026-12-24)
+
+- **DSP changed?** No (`dsp_firmware.bin` unchanged).
+- **Channel-list format changed?** No. Settings, zones and channels are kept.
+- **Tested on the radio?** Yes, on the bench with a HackRF on 439.125 MHz: FM,
+  DMR, NXDN, P25, YSF, D-STAR, APRS, receive in M17, TETRA and the pager, the
+  menus, zones and scans. **Not tested on the radio:** airband audio (there
+  was no signal to hear), M17 transmit and the microphone noise gate (both need
+  the radio's own microphone), the time-out timer and the low battery screen.
+  The No-Voice build was not flashed.
+
+**Update from v2.5.0 if you use memory mode:** v2.5.0 can overwrite saved
+channels (see below).
+
+### New
+- **AM airband receive, 108 to 137 MHz:** in FM mode, a receive frequency in
+  the airband is demodulated as AM by itself, in the VFO, saved channels,
+  scans, dual watch and the band scope. **Receive only:** transmit is refused
+  there in every mode. **Step** gains 8.33 kHz.
+- **Zones for P1 / P2:** a new action in **Menu > Settings > Radio** opens the
+  zone list from the main screen. **Red** or the same key closes it. The key
+  choices already saved stay as they are.
+
+### Fixes found on the bench
+- **Saved channels overwritten (also in v2.5.0):** in memory mode, changing to a
+  mode the zone has no channel for wrote the new mode over the saved channel
+  a few seconds later. Range scan and Band scope could do it too, when they
+  passed the channel's frequency. Now only your own edit of a channel is saved.
+  A channel already overwritten does not come back: check your zones, and
+  restore them from a backup.
+- **CTCSS above 208 Hz (wrong since v2.0.1):** tones from 210.7 to 254.1 Hz were
+  sent and received as another tone.
+- **PTT in a menu:** transmits at once, as intended. Before, it often showed
+  **RX only**. Receive-only channels stay refused.
+- **Low battery screen:** PTT is refused there, as intended, and the screen goes
+  away by itself once the battery is charged. Any key still skips it.
+- **Tone picker:** all digits of a tone can be typed, such as 2541 for 254.1.
+- **TETRA keypad:** keys work again on a channel without a signal. Before,
+  almost every press was lost.
+- **DMR talkgroup hold:** calls to other talkgroups and private calls are now
+  silent too, not only hidden on the screen.
+- **DMR private reply:** the 10 seconds to answer with PTT run from the end of
+  the call, not from its start, and the screen shows the station you call.
+- **YSF:**
+  - **Red** during a call also stops its sound.
+  - A transmit DG-ID that differs from the receive one shows as a yellow **DG**
+    badge.
+  - Transmit deviation raised from 1965 Hz to 2550 Hz (standard: 2700 Hz).
+- **Self test:** holding `#` or `*` moves one page, not two.
+- **Info:** **Used heap** shows the real value, not always 0.
+- **TETRA log:** the `signal` line is no longer cut before the `cpu` time, which
+  is now the longest of the last 10 seconds, not since power on.
+
+### Other fixes
+- **FM receive after a short PTT:** the radio no longer stays deaf.
+- **Channel changes within a mode:** M17 and P25 take over the new channel's CAN
+  or NAC at once, also on the same frequency. DMR, NXDN and YSF try again when
+  receiving does not start the first time.
+- **Zones:**
+  - The channel in use stays right when a slot is saved, overwritten or deleted.
+  - Up / Down no longer stick on receive-only or out-of-band channels.
+  - An empty zone goes back to the VFO with a message.
+  - Zone scan also starts from a mode it cannot scan, and shows **SCAN** while
+    it holds on a signal.
+  - Lists of more than 255 channels work in **Menu > Channels**.
+- **Saving:** a channel edit still waiting is written when the radio is turned
+  off, and a zone change only counts once it is in the flash.
+- **M17 microphone:** the audio now goes through a low-pass filter before the
+  voice codec. Before, sound above 4 kHz folded into the speech. Loud peaks
+  are rounded off instead of cut.
+- **Microphone noise gate (Full build):** with the digital mic gain on
+  **Auto**, DMR, NXDN, P25, YSF and D-STAR send silence while nobody speaks,
+  not amplified microphone noise.
+- **NXDN:** transmit and receive use the pulse shape of the NXDN standard.
+  Receive also follows the DC offset within a frame, and keeps the signal
+  polarity once a message has decoded.
+- **DMR:** the default talkgroup is 9, not 37270, when the channel sets none.
+- **TETRA:**
+  - A call whose setup was missed no longer shows the talkgroup and talker of
+    the call before.
+  - Direct mode (DMO) speech is no longer dropped.
+  - The radio stays on a VFO frequency with no known neighbour cell, and on a
+    direct mode channel, unless you ask for a search.
+  - Automatic frequency correction is steadier on weak signals.
+- **Repeater offset:** a new offset keeps the direction in use. Before, it
+  always went up.
+- **PC Link:** sends silence, not noise, while the broadcast FM radio plays.
+- **Channel lists:** a channel with a mode this firmware does not know is never
+  selected.
+- **Memory:** about 290 kB of PSRAM freed. The Full build now uses 65.6%
+  (81.8% before).
+
+### Known Limits
+- **TETRA without a signal:** the screen refreshes slowly while the radio looks
+  for one.
+- **Range scan** does not show a CTCSS tone of 254.1 Hz. Tone squelch on 254.1 Hz
+  works.
+
+### Credits
+- From or based on [Super62](https://github.com/jkzh0u/Super62) by jkzh0u: the
+  M17 microphone filter, the noise gate, the NXDN changes, the PSRAM saving, the
+  quiet PC Link, and the TETRA fixes for missed call setups, staying on the
+  frequency and frequency correction. The idea of AM receive too.
 
 ---
 

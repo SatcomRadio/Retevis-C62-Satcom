@@ -137,7 +137,7 @@ TG_WRAP_RE = re.compile(r"^\s*TG\s*\((.+)\)\s*$")
 def warn_band(freq_hz, line, label="frequency"):
     """Warn (non-fatally) when a channel frequency lies outside C62 RX/TX bands."""
     if label.startswith("TX"):
-        bands, name = ((100, 117.975), (137, 180), (200, 600)), "transmit"
+        bands, name = ((100, 107.999999), (137, 180), (200, 600)), "transmit"
     else:
         bands, name = ((100, 180), (200, 600)), "receive"
     if not any(lo * 1_000_000 <= freq_hz <= hi * 1_000_000 for lo, hi in bands):

@@ -51,7 +51,7 @@ extern "C" {
 static inline bool spectrum_sqlOnNoise(uint8_t level, uint32_t hz)
 {
 #ifdef CONFIG_NOISE_SQUELCH
-    if (!airband_contains(hz))
+    if (!airband_isAm(hz))
         return level == 0;
 #endif
     (void)hz;

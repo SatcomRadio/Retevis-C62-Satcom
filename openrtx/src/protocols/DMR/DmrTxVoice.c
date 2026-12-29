@@ -66,6 +66,13 @@
 #define AGC_START 8.0f
 #define AGC_RISE 1.02f
 #define AGC_PEAKS 25
+/*
+ * Noise gate, with the automatic gain: while the loudest of that last half
+ * second is below this (-50 dBFS before the gain: the microphone's own
+ * noise), silence is sent and the gain stays. Without it the gain climbs to
+ * AGC_MAX on the noise and the vocoder makes a watery sound of it.
+ */
+#define GATE_PEAK 0.003f
 #define QUEUE_FRAMES \
     48 /* 960 ms: the speech left at the end and a roger beep */
 /*
@@ -121,6 +128,8 @@ extern void mbe_openrtxInitOnce(void);
 #else
 static mbe_parms curMp LARGE, prevMp LARGE, prevMpEnhanced LARGE;
 #endif
+extern void mbe_openrtxLock(void);
+extern void mbe_openrtxUnlock(void);
 static float in[FRAME_SAMPLES] LARGE;
 static stream_sample_t micBuf[2 * MIC_FRAME] LARGE __attribute__((aligned(4)));
 /* In RAM: the filter runs on every sample (about 1.3 M multiplies a second) */
@@ -165,9 +174,7 @@ static float agcGain;
 static pthread_t thread;
 static pthread_attr_t attr;
 static pathId micPath = -1;
-#ifdef CONFIG_REMOTE_AUDIO
 static bool remote; /* This call's speech is the computer's, at 8 kHz */
-#endif
 static volatile bool running;
 static volatile bool stopRequest;
 
@@ -299,6 +306,12 @@ static void encode(void)
         for (unsigned i = 0; i < AGC_PEAKS; i++)
             if (agcPeaks[i] > max)
                 max = agcPeaks[i];
+        /* The computer's speech is taken as it is, however quiet */
+        if (!remote && max < GATE_PEAK) {
+            memset(in, 0, sizeof(in));
+            encodeRaw(false);
+            return;
+        }
         float want = (max > 0) ? AGC_PEAK / max : AGC_MAX;
         if (want > AGC_MAX)
             want = AGC_MAX;

@@ -8,6 +8,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <inttypes.h>
+#include "core/airband.h"
 #include "core/utils.h"
 #include "ui/ui_default.h"
 #include "core/roger_beep.h"
@@ -919,7 +920,6 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
                       last_state.settings.keyBeep ? currentLanguage->on
                                                   : currentLanguage->off);
             return 0;
-#if defined(CONFIG_TORCH) || defined(CONFIG_REPLAY)
         case R_P1_SHORT:
             sniprintf(buf, max_len, "%s",
                       _ui_progKeyName(last_state.settings.keyP1Short));
@@ -936,7 +936,6 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s",
                       _ui_progKeyName(last_state.settings.keyP2Long));
             return 0;
-#endif
         default:
             break;
     }
@@ -1195,8 +1194,7 @@ int _ui_tonePickFind(uint8_t kind, const char *digits)
     for (uint16_t p = _ui_tonePickStart(kind); p < _ui_tonePickEnd(kind);
          p++) {
         if (p < TP_DCS)
-            sniprintf(text, sizeof(text), "%u",
-                      ctcss_tone[p - TP_CTCSS] / 10);
+            sniprintf(text, sizeof(text), "%u", ctcss_tone[p - TP_CTCSS]);
 #ifdef CONFIG_DCS
         else
             sniprintf(text, sizeof(text), "%03o",
@@ -1664,12 +1662,17 @@ int _ui_getFMValueName(char* buf, uint8_t max_len, uint8_t index)
 #endif
 
         case FM_WIDTH:
-            sniprintf(buf, max_len, "%s",
-                      (ch->bandwidth == BW_12_5) ? "12.5 kHz" : "25 kHz");
+            if (ch->mode != OPMODE_FM)
+                sniprintf(buf, max_len, "FM only");
+            else
+                sniprintf(buf, max_len, "%s",
+                          (ch->bandwidth == BW_12_5) ? "12.5 kHz" : "25 kHz");
             break;
 
         case FM_TSQ:
-            if (ch->fm.txToneEn && ch->fm.rxToneEn
+            if (ch->mode != OPMODE_FM)
+                sniprintf(buf, max_len, "FM only");
+            else if (ch->fm.txToneEn && ch->fm.rxToneEn
                 && (ch->fm.txTone == ch->fm.rxTone)
                 && (ch->txDcs == ch->rxDcs)
                 && (!ch->txDcs || (ch->txDcsInv == ch->rxDcsInv)))
@@ -1697,7 +1700,9 @@ int _ui_getFMValueName(char* buf, uint8_t max_len, uint8_t index)
 
         case FM_TX_TONE:
         case FM_RX_TONE: {
-            if (index == FM_TX_TONE && !ch->fm.txToneEn)
+            if (ch->mode != OPMODE_FM)
+                sniprintf(buf, max_len, "FM only");
+            else if (index == FM_TX_TONE && !ch->fm.txToneEn)
                 sniprintf(buf, max_len, "%s", currentLanguage->off);
             else if (index == FM_RX_TONE && !ch->fm.rxToneEn)
                 sniprintf(buf, max_len, "%s", currentLanguage->off);
@@ -2037,6 +2042,9 @@ static const char *channelModeNames[] = { "Analog", "DMR", "M17", "TETRA",
 /* Channels looked at, at most: the list, then the saved FM channels */
 #define CHANNELS_MAX 4096
 
+/* Channel validity check (ui.c) */
+extern bool _ui_channel_valid(const channel_t *channel);
+
 static int channelModeCounts[CHANNEL_MODES];
 static bool channelCacheValid;
 
@@ -2052,6 +2060,8 @@ static void _ui_channelCacheEnsure(void)
     memset(channelModeCounts, 0, sizeof(channelModeCounts));
     channel_t ch;
     for (int i = 0; i < CHANNELS_MAX && cps_readChannel(&ch, i) != -1; i++) {
+        if (!_ui_channel_valid(&ch))
+            continue;
         for (size_t m = 0; m < CHANNEL_MODES; m++) {
             if (channelModes[m] == ch.mode) {
                 channelModeCounts[m]++;
@@ -2087,7 +2097,7 @@ int _ui_channelOfMode(uint8_t mode, uint16_t n)
     channel_t ch;
     unsigned seen = 0;
     for (int i = 0; i < CHANNELS_MAX && cps_readChannel(&ch, i) != -1; i++) {
-        if (ch.mode != mode)
+        if (ch.mode != mode || !_ui_channel_valid(&ch))
             continue;
         if (seen++ == n)
             return i;
@@ -2988,7 +2998,7 @@ static int _ui_getP25EntryName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-static int _ui_getP25ValueName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getP25ValueName(char *buf, uint8_t max_len, uint8_t index)
 {
     if (index >= settings_p25_num)
         return -1;
@@ -3023,8 +3033,8 @@ static int _ui_getP25ValueName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case P25_S_PRIV:
             sniprintf(buf, max_len, "%s",
-                      last_state.settings.p25FollowUu ? currentLanguage->on
-                                                      : "Skip");
+                      last_state.settings.p25FollowUu ? "Skip"
+                                                      : currentLanguage->on);
             break;
 #ifdef CONFIG_P25_TX
         case P25_S_TX_ID:
@@ -4109,7 +4119,9 @@ static bool _ui_drawMacroGrid(ui_state_t *ui_state)
 
     switch(ch->mode)
     {
-        case OPMODE_FM:    mode = "FM";    break;
+        case OPMODE_FM:
+            mode = airband_isAm(ch->rx_frequency) ? "AM" : "FM";
+            break;
         case OPMODE_DMR:   mode = "DMR";   break;
 #ifdef CONFIG_NXDN_RX
         case OPMODE_NXDN:  mode = "NXDN";  break;

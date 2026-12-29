@@ -88,7 +88,8 @@ static struct tetra_dmo_rx dmo DMO_SECTION;
 static long long tmoLastCrc, dmoLastCrc;
 static uint32_t dmoCrc;
 static bool tmoRuns, dmoRuns;
-static volatile uint32_t updateMax; /* Longest processing of a block, ms */
+/* Longest processing of a block, ms, since the last signal line logged */
+static volatile uint32_t updateMax;
 static struct tetraFollow follower;
 static struct tetraFilter filter;
 static uint8_t filterSelection; // tetraIds_selection() applied to filter
@@ -1601,14 +1602,15 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
 #ifdef CONFIG_TETRA_AFC
         correction = afcApplied;
 #endif
-        TLOG("signal %d dBm on %s, %s, phase error %u%%, offset %+d Hz, "
-             "correction %+d Hz, crc ok %lu, reacquired %lu, realigned %lu, "
-             "input %d..%d, cpu %lu ms",
+        /* Short, to fit in TETRA_LOG_LINE_MAX: a longer line is cut */
+        TLOG("signal %d dBm on %s, %s, cpu %lu ms, error %u%%, offset %+d, "
+             "corr %+d Hz, crc ok %lu, reacq %lu, realign %lu, input %d..%d",
              radio_getRssi(), mhz(rtxCfg->rxFrequency),
-             tetraStatus_sync() ? "locked" : "no lock", d.phaseErr, d.carrierHz,
-             correction, (unsigned long)d.crcOk, (unsigned long)d.reacquired,
-             (unsigned long)d.realigned, inLo, inHi,
-             (unsigned long)d.updateMax);
+             tetraStatus_sync() ? "locked" : "no lock",
+             (unsigned long)d.updateMax, d.phaseErr, d.carrierHz, correction,
+             (unsigned long)d.crcOk, (unsigned long)d.reacquired,
+             (unsigned long)d.realigned, inLo, inHi);
+        updateMax = 0;
     }
 #endif
 

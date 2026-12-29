@@ -9,18 +9,47 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "hwconfig.h" /* TARGET_C62 */
 
-/*
- * Civil aviation voice band, AM: 117.975 MHz up to, not including, 137 MHz.
- * FM channels tuned in it are received as AM. Receive only.
+#define AIRBAND_MIN_HZ 108000000u
+#define AIRBAND_MAX_HZ 137000000u /* First frequency above it */
+
+/* The 8.33 kHz step of freq_steps[]: a third of 25 kHz, see airband_step() */
+#define AIRBAND_STEP_HZ 8333u
+
+/**
+ * \brief Is a receive frequency in the airband? There the FM mode
+ * demodulates AM, and no mode transmits. Radios without the BK4819's AM
+ * demodulator have no airband.
+ *
+ * @param rxHz: receive frequency, Hz.
+ * @return true in the airband.
  */
-#define AIRBAND_MIN_HZ 117975000U
-#define AIRBAND_MAX_HZ 137000000U
-
-/** @return true if the frequency, Hz, is in the AM airband. */
-static inline bool airband_contains(uint32_t hz)
+static inline bool airband_isAm(uint32_t rxHz)
 {
-    return (hz >= AIRBAND_MIN_HZ) && (hz < AIRBAND_MAX_HZ);
+#if defined(TARGET_C62) || defined(PLATFORM_LINUX)
+    return (rxHz >= AIRBAND_MIN_HZ) && (rxHz < AIRBAND_MAX_HZ);
+#else
+    (void)rxHz;
+    return false;
+#endif
+}
+
+/**
+ * \brief One tuning step up or down. The 8.33 kHz step lands on the nearest
+ * multiple of 25/3 kHz, so that three make 25 kHz and nothing accumulates.
+ *
+ * @param hz: frequency, Hz, up to 1300 MHz.
+ * @param step: an entry of freq_steps[], Hz.
+ * @param up: true for up, false for down.
+ * @return the new frequency, Hz.
+ */
+static inline uint32_t airband_step(uint32_t hz, uint32_t step, bool up)
+{
+    hz = up ? hz + step : hz - step;
+    if (step == AIRBAND_STEP_HZ)
+        hz = ((hz * 3u + 12500u) / 25000u * 25000u + 1u) / 3u;
+    return hz;
 }
 
 #endif /* AIRBAND_H */

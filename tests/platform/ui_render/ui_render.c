@@ -111,7 +111,8 @@ static int scale = 4;
 state_t state;
 bool macro_latched;
 const uint32_t freq_steps[] = { 1000,  5000,  6250,  10000, 12500,
-                                15000, 20000, 25000, 50000, 100000 };
+                                15000, 20000, 25000, 50000, 100000,
+                                8333 };
 
 unsigned int getHeapSize()
 {

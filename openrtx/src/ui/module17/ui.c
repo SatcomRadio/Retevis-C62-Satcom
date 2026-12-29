@@ -953,6 +953,11 @@ bool ui_dwActive(void)
     return false;
 }
 
+bool ui_pttToMain(void)
+{
+    return false;
+}
+
 void ui_terminate()
 {
 }

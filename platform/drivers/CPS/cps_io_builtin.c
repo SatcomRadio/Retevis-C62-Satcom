@@ -26,9 +26,7 @@
 #include "interfaces/cps_io.h"
 #include "rtx/rtx.h"
 
-#ifdef CONFIG_MEMCH
 #include "core/memch.h"
-#endif
 #ifdef CONFIG_CHLIST
 #include "core/chlist.h"
 #elif !defined(CPS_BUILTIN_LIST)
@@ -119,6 +117,14 @@ int cps_readChannel(channel_t *channel, uint16_t pos)
         return -1;
 
     memset(channel, 0, sizeof(*channel));
+    strncpy(channel->name, c.name, sizeof(channel->name) - 1);
+    /*
+     * A mode no channel can have (a list of another firmware): not -1, which
+     * ends the list, but a channel of no mode and frequency, never selected
+     */
+    if (!memch_validMode(c.mode))
+        return 0;
+
     channel->mode = c.mode;
     channel->bandwidth = c.bandwidth & 1;
     channel->rx_only = (c.flags & CHLIST_RX_ONLY) ? 1 : 0;
@@ -171,7 +177,6 @@ int cps_readChannel(channel_t *channel, uint16_t pos)
         channel->ysf.rxDgId = (c.rxTone <= 99u) ? c.rxTone : 0u;
         channel->ysf.txDgId = (c.txTone <= 100u) ? c.txTone : 0u;
     }
-    strncpy(channel->name, c.name, sizeof(channel->name) - 1);
 #else
     if (pos >= NUM_CHANNELS)
         return -1;

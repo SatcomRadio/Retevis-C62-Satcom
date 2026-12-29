@@ -127,6 +127,8 @@ static void channelListInit(void)
                (unsigned)chlist_channelCount(), (unsigned)chlist_idCount());
     else if (ret == -1)
         printk("Channel list: none flashed\n");
+    else if (ret == CHLIST_ERR_SUPER62)
+        printk("Channel list: rejected incompatible Super62 image\n");
     else
         printk("Channel list: not used, damaged or other version (%d)\n", ret);
 }

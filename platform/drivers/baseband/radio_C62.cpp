@@ -12,6 +12,7 @@
 #include <interfaces/radio.h>
 #include <interfaces/delays.h>
 #include <core/utils.h>
+#include <core/airband.h>
 
 #include <algorithm>
 #include <string>
@@ -23,7 +24,6 @@
 #ifdef CONFIG_APRS
 #include "core/aprs.h"
 #endif
-#include "core/airband.h"
 #include "core/cps.h"
 #include "core/noise_squelch.h"
 #include "rf_cal_c62.h"
@@ -157,15 +157,6 @@ static bool vhfLna(uint32_t freq)
     return freq <= 190000000u;
 }
 
-/**
- * @return true if the frequency is to be received as AM: FM mode in the
- * airband.
- */
-static bool amReceive(freq_t freq)
-{
-    return (radioMode == OPMODE_FM) && airband_contains(freq);
-}
-
 /*
  * BK4819 REG_43 for M17 RX, written whole (see the V3 register list):
  *   <14:12> RF filter bandwidth, 7 = 4.5 kHz (the widest)
@@ -254,6 +245,15 @@ static const struct {
     { BK4819_REG_7E, 0x8000, 0x0000, 0x8000, 0x0000 }, // AGC fix mode in TX
 };
 
+/*
+ * YSF TX deviation: C4FM's outer symbols are +-2700 Hz, its samples cannot be
+ * larger (OpMode_YSF.cpp). Bits 11:0 are a logarithmic gain: every 256 counts
+ * double the deviation. Measured on the C62: 0x582, as in the other modes,
+ * gives 1965 Hz, 0x5f7 2547 Hz, and 0x791 6840 Hz. To correct from d Hz, add
+ * 256 * log2(2700 / d). Bit 12 turns the deviation on.
+ */
+#define C62_YSF_TX_REG40 0x15f7
+
 static uint16_t fmFields[ARRAY_SIZE(m17Fields)];
 static bool flatFieldsApplied;
 
@@ -311,6 +311,11 @@ static void applyM17Fields(bool transmit)
         uint16_t value = BK4819_readReg(&c62_bk4819, field.reg) & ~field.mask;
         value |= transmit ? field.tx | (fmFields[i] & field.txFm) : field.rx;
         BK4819_writeReg(&c62_bk4819, field.reg, value);
+    }
+
+    if (transmit && (radioMode == OPMODE_YSF)) {
+        uint16_t value = BK4819_readReg(&c62_bk4819, BK4819_REG_40) & ~0x1fff;
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_40, value | C62_YSF_TX_REG40);
     }
 
     if (!transmit)
@@ -459,12 +464,20 @@ bool radio_checkRxDigitalSquelch()
     return bk4819_get_ctcss(&c62_bk4819);
 }
 
+/**
+ * The FM mode receives AM in the airband (core/airband.h).
+ */
+static bool amRx()
+{
+    return (radioMode == OPMODE_FM) && airband_isAm(config->rxFrequency);
+}
+
 void radio_enableAfOutput()
 {
     if (flatMode(radioMode))
         BK4819_SetAF(&c62_bk4819, BK4819_AF_TYPE_BYPASS);
     else
-        bk4819_set_modulation(&c62_bk4819, !amReceive(config->rxFrequency));
+        bk4819_set_modulation(&c62_bk4819, !amRx());
 }
 
 void radio_disableAfOutput()
@@ -515,19 +528,18 @@ void radio_enableRx()
     } else {
         if (flatFieldsApplied)
             restoreFmFields();
+        /* Retuned with the audio on: AM or FM as the new frequency needs.
+         * With it off (0), radio_enableAfOutput() sees to it */
+        uint8_t af = (BK4819_readReg(&c62_bk4819, BK4819_REG_47) >> 8) & 0x0f;
+        if (af == BK4819_AF_TYPE_FM || af == BK4819_AF_TYPE_AM)
+            bk4819_set_modulation(&c62_bk4819, !amRx());
         bk4819_SetFilterBandwidth(&c62_bk4819, config->bandwidth);
-        bool am = amReceive(config->rxFrequency);
         /* No tones on AM */
-        if (config->rxToneEn && !am)
+        if (config->rxToneEn && !amRx())
             setTone(config->rxTone, false);
         else
             BK4819_writeReg(&c62_bk4819, BK4819_REG_51, 0);
 
-        /* Retuned across the edge of the airband with the audio on (a scan,
-         * the monitor): the other demodulator, at once */
-        uint16_t af = (BK4819_readReg(&c62_bk4819, BK4819_REG_47) >> 8) & 0x0f;
-        if (af == (am ? BK4819_AF_TYPE_FM : BK4819_AF_TYPE_AM))
-            bk4819_set_modulation(&c62_bk4819, !am);
         writeSquelch();
     }
 
@@ -544,7 +556,7 @@ void radio_enableRx()
 bool radio_txFreqAllowed(freq_t freq)
 {
     const hwInfo_t *hw = platform_getHwInfo();
-    if (hw == NULL || airband_contains(freq))
+    if (hw == NULL || airband_isAm(freq))
         return false;
 
     return (hw->vhf_band && freq >= (freq_t)hw->vhf_minFreq * 1000000u
@@ -555,8 +567,9 @@ bool radio_txFreqAllowed(freq_t freq)
 
 void radio_enableTx()
 {
-    /* The pager mode is receive only */
-    if (config->txDisable == 1 || radioMode == OPMODE_TETRA
+    /* The pager mode and the airband are receive only */
+    if (config->txDisable == 1 || airband_isAm(config->rxFrequency)
+        || radioMode == OPMODE_TETRA
         || radioMode == OPMODE_PAGER)
         return;
 #ifndef CONFIG_P25_TX
@@ -863,8 +876,7 @@ bool radio_fastCopyToneResult(uint16_t *tone)
 
 uint16_t radio_readRxTone(void)
 {
-    if (radioStatus != RX || flatMode(radioMode)
-        || amReceive(config->rxFrequency))
+    if (radioStatus != RX || flatMode(radioMode) || amRx())
         return 0;
 
     uint16_t tone = 0;

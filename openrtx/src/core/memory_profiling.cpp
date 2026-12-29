@@ -46,9 +46,14 @@ unsigned int getCurrentFreeHeap()
 
 #else
 
+#ifdef __ZEPHYR__
+#include <malloc.h>
+#endif
+
 /*
  * No memory profiling is possible on x86/64 machines, thus all the functions
- * return 0.
+ * return 0. Zephyr has newlib's account of the malloc() heap: its size is
+ * what malloc() took from the system so far.
  */
 
 unsigned int getStackSize()
@@ -68,7 +73,11 @@ unsigned int getCurrentFreeStack()
 
 unsigned int getHeapSize()
 {
+#ifdef __ZEPHYR__
+    return mallinfo().arena;
+#else
     return 0;
+#endif
 }
 
 unsigned int getAbsoluteFreeHeap()
@@ -78,7 +87,11 @@ unsigned int getAbsoluteFreeHeap()
 
 unsigned int getCurrentFreeHeap()
 {
+#ifdef __ZEPHYR__
+    return mallinfo().fordblks;
+#else
     return 0;
+#endif
 }
 
 #endif

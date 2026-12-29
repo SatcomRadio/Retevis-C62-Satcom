@@ -135,6 +135,32 @@ double rrcPulse(double t)
          / (M_PI * t * (1.0 - (4.0 * a * t) * (4.0 * a * t)));
 }
 
+/*
+ * A transmitter's pulse (NXDN TS 1-A 3.4): the root raised cosine times
+ * the sinc of a held symbol, i.e. the root raised cosine averaged over one
+ * symbol. Tabled every 1/480 symbol over +-5.5 symbols, interpolated
+ */
+double txPulse(double t)
+{
+    static const int res = 480, half = 11 * res / 2;
+    static std::vector<double> table;
+    if (table.empty()) {
+        table.resize(2 * half + 1);
+        for (int i = 0; i <= 2 * half; i++) {
+            double u = (double)(i - half) / res, s = 0;
+            for (int k = 0; k < 64; k++)
+                s += rrcPulse(u - 0.5 + (k + 0.5) / 64);
+            table[i] = s / 64;
+        }
+    }
+    double x = t * res + half;
+    if (x < 0 || x >= 2 * half)
+        return 0;
+    int i = (int)x;
+    double f = x - i;
+    return table[i] * (1 - f) + table[i + 1] * f;
+}
+
 /* Discriminator output at 48 kHz: lead samples first, 2400 symbols/s off
  * by ppm, outer symbols at +-outer */
 std::vector<int16_t> modulate(const std::vector<uint8_t> &bits, int lead,
@@ -160,7 +186,7 @@ std::vector<int16_t> modulate(const std::vector<uint8_t> &bits, int lead,
             for (long k = k0 - 5; k <= k0 + 5; k++) {
                 if (k < 0 || k >= (long)sym.size())
                     continue;
-                v += sym[k] * rrcPulse(t - (double)k);
+                v += sym[k] * txPulse(t - (double)k);
             }
         }
         v = v * outer / 3.0 * (invert ? -1 : 1) + dc + noise * gauss(rng);
@@ -1049,4 +1075,105 @@ TEST_CASE("NXDN transmitter: silence is DMR's AMBE+2 silence frame",
     dmrTx_silence(three);
     for (unsigned i = 0; i < 4; i++)
         REQUIRE(memcmp(&vch[i * NXDN_VCH_BITS], three, NXDN_VCH_BITS) == 0);
+}
+
+TEST_CASE("NXDN receiver follows the DC wandering within frames",
+          "[nxdn][link]")
+{
+    /*
+     * The C62's discriminator DC moves within a frame's 80 ms: a DC taken
+     * from the FSW alone left a few hundred bit errors here
+     */
+    Call c = { 2001, 100, true, 0, NXDN_CIPHER_NONE };
+    std::vector<uint8_t> sent;
+    auto s = modulate(callBits(c, 4, &sent), 7777, 0, 3000, 0, 150, false);
+    for (size_t n = 0; n < s.size(); n++) {
+        double v = s[n] + 900.0 * std::sin(2 * M_PI * 10.0 * n / 48000.0);
+        s[n] = (int16_t)std::max(-32768.0, std::min(32767.0, v));
+    }
+    Rx rx;
+    rx.run(s);
+    REQUIRE(rx.count(NXDN_CALL_START) == 1);
+    REQUIRE(rx.voice.size() == sent.size());
+    REQUIRE(bitErrors(rx.voice, sent) <= sent.size() / 100);
+}
+
+TEST_CASE("NXDN receiver keeps the polarity of a decoded frame", "[nxdn][link]")
+{
+    /* A call decodes the right way up: the search no longer looks for the
+     * FSW upside down, which noise matched now and then */
+    Call c = { 2001, 100, true, 0, NXDN_CIPHER_NONE };
+    Rx rx;
+    rx.run(modulate(callBits(c, 2, nullptr), 3000, 0, 3000, 0, 150, false));
+    REQUIRE(rx.count(NXDN_CALL_START) == 1);
+    REQUIRE(rx.link.demod.polarityKnown);
+    REQUIRE_FALSE(rx.link.demod.inverted);
+
+    /* Kept through a retune */
+    nxdnLink_reset(&rx.link);
+    REQUIRE(rx.link.demod.polarityKnown);
+    REQUIRE_FALSE(rx.link.demod.inverted);
+
+    /* The same call upside down is not taken */
+    rx.run(modulate(callBits(c, 2, nullptr), 3000, 0, 3000, 0, 150, true));
+    REQUIRE(rx.count(NXDN_CALL_START) == 1);
+}
+
+TEST_CASE("NXDN receiver: SACCHs alone do not hold the polarity",
+          "[nxdn][link]")
+{
+    /* Voice frames only, no FACCH1: noise passes a SACCH's 6-bit CRC */
+    Call c = { 2001, 100, true, 0, NXDN_CIPHER_NONE };
+    auto bits = callBits(c, 2, nullptr, false);
+    bits.resize(bits.size() - 384);
+    Rx rx;
+    rx.run(modulate(bits, 3000, 0, 3000, 0, 150, true));
+    REQUIRE(rx.count(NXDN_CALL_START) == 1);
+    REQUIRE_FALSE(rx.link.demod.polarityKnown);
+}
+
+TEST_CASE("NXDN transmitter through the receive filter of the spec: no ISI",
+          "[nxdn][tx]")
+{
+    /*
+     * Random symbols read at their centres after H(f) D(f) (NXDN TS 1-A
+     * 3.5, cut at 6 symbols). A root raised cosine alone left up to 0.48 of
+     * the outer level here; a level step is 0.67
+     */
+    const float outer = 3000.0f;
+    const int sps = NXDN_MOD_SPS, half = 6 * sps, steps = 600;
+    std::vector<double> h(2 * half + 1);
+    double sum = 0;
+    for (int i = 0; i <= 2 * half; i++) {
+        double t = (double)(i - half) / sps;
+        for (int k = 0; k < steps; k++) {
+            double f = (k + 0.5) * 0.6 / steps;
+            double H = (f <= 0.4) ? 1.0 : std::cos(M_PI * (f - 0.4) / 0.4);
+            h[i] += H * M_PI * f / std::sin(M_PI * f)
+                  * std::cos(2 * M_PI * f * t);
+        }
+        sum += h[i];
+    }
+
+    std::mt19937 rng(5);
+    std::vector<uint8_t> bits(20 * 192);
+    for (auto &b : bits)
+        b = (uint8_t)(rng() & 1);
+    struct nxdnMod m;
+    nxdnMod_init(&m, outer);
+    std::vector<int16_t> s(20 * NXDN_MOD_SAMPLES);
+    for (int p = 0; p < 20; p++)
+        nxdnMod_period(&m, &bits[192 * p], &s[p * NXDN_MOD_SAMPLES]);
+
+    double worst = 0;
+    for (size_t j = 16; j + 16 < bits.size() / 2; j++) {
+        /* Symbol j peaks at sample 20 (j + 4) */
+        double y = 0;
+        for (int i = 0; i <= 2 * half; i++)
+            y += h[i] / sum * s[sps * (j + 4) + half - i];
+        double v = (bits[2 * j + 1] ? 1.0 : 1.0 / 3) * (bits[2 * j] ? -1 : 1);
+        worst = std::max(worst, std::fabs(y / outer - v));
+    }
+    INFO("worst " << worst << " of the outer level");
+    REQUIRE(worst < 0.06);
 }

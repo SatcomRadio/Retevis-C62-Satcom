@@ -285,6 +285,7 @@ enum progKeyAction
     PKEY_LOCK,
     PKEY_DUAL_WATCH,
     PKEY_NONE,
+    PKEY_ZONES,                   // saved values: only add before COUNT
     PKEY_COUNT
 };
 
@@ -603,6 +604,7 @@ typedef struct ui_state_t
     char new_name[16];
     uint16_t chedit_slot;         // 0..1999: its zone is the one listed
     bool chedit_pick;             // Menu > Zone: CHEDIT_ZONES picks one
+    bool chedit_from_key;         // opened by P1 / P2: back to main
     uint8_t chedit_action;
     uint8_t chedit_row;
     bool chedit_delete_armed;
@@ -622,7 +624,7 @@ typedef struct ui_state_t
     uint8_t tone_pick_kind;
     bool tone_pick_list;
     uint16_t tone_pick_pos;
-    char tone_pick_digits[4];
+    char tone_pick_digits[5]; // 2541 for 254.1 Hz
     long long tone_pick_tick;
     // Mode picker selection
     uint8_t mode_pick_sel;

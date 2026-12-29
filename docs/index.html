@@ -284,7 +284,7 @@
               </div>
               <div class="variant-tagline" id="variant-full-tagline">All Modes + Digital Voice + TX</div>
               <p class="variant-desc" id="variant-full-desc">
-                FM, Band Scope, APRS RX/TX, P25 Phase 1 + Trunking + TX, D-STAR RX/TX, YSF DN/VW + TX, DMR Voice/TX, NXDN48 TX, TETRA, and M17.
+                FM, AM Airband RX, Mixed-Protocol Zones, Pager, Band Scope, APRS RX/TX, P25 Phase 1 + Trunking + TX, D-STAR RX/TX, YSF DN/VW + TX, DMR Voice/TX, NXDN48 TX, TETRA, and M17.
               </p>
               <div class="variant-meta mono-muted" id="variant-full-meta">ultra62-full.bin</div>
             </label>
@@ -297,7 +297,7 @@
               </div>
               <div class="variant-tagline" id="variant-novoice-tagline">All Modes without AMBE/IMBE Vocoders</div>
               <p class="variant-desc" id="variant-novoice-desc">
-                FM, Band Scope, APRS RX/TX, M17, TETRA, plus P25, D-STAR, YSF, DMR, and NXDN digital metadata without vocoder audio.
+                FM, AM Airband RX, Mixed-Protocol Zones, Pager, Band Scope, APRS RX/TX, M17, TETRA, plus P25, D-STAR, YSF, DMR, and NXDN digital metadata without vocoder audio.
               </p>
               <div class="variant-meta mono-muted" id="variant-novoice-meta">ultra62-novoice.bin</div>
             </label>
@@ -894,6 +894,26 @@
         <h2 class="section-heading">What's New in Ultra 62</h2>
         <div class="mini-grid">
           <article class="mini-card">
+            <h3>Mixed-Protocol Zones &amp; Channel Routing</h3>
+            <p>Step through mixed-protocol zones with Up/Down or direct keypad jumps, keep saved boot slots stable across edits, reset digital decoders cleanly even on the same frequency, and reject incompatible Super62 channel lists on boot. New in v2.6.1.</p>
+          </article>
+          <article class="mini-card">
+            <h3>Settings, RX-Only &amp; M17 Fixes</h3>
+            <p>FM settings and Tone Picker now protect digital channels, P25 Private Calls shows the right On/Skip state, Reset to Defaults lands cleanly in VFO, receive-only stays consistent across bands and scans, Repeater Offset syncs and warns if rejected, and idle short Red in M17 toggles VFO/memory. Fixed in v2.6.1.</p>
+          </article>
+          <article class="mini-card">
+            <h3>Saved Channels Stay Saved</h3>
+            <p>In v2.5.0, changing mode in memory mode could overwrite a saved channel. Fixed in v2.6.0, with many other fixes for DMR, YSF, TETRA, tones and zones. Channels already overwritten do not come back: check your zones.</p>
+          </article>
+          <article class="mini-card">
+            <h3>AM Airband Receive</h3>
+            <p>Listen from 108 to 137&nbsp;MHz in FM mode, with 8.33&nbsp;kHz steps. Receive only. New in v2.6.0, not yet tried on a live signal.</p>
+          </article>
+          <article class="mini-card">
+            <h3>Zones Shortcut</h3>
+            <p>Set the P1 or P2 key to open the zone list, in Menu &gt; Settings &gt; Radio. New in v2.6.0.</p>
+          </article>
+          <article class="mini-card">
             <h3>Updated Dark UI &amp; Splash Screen</h3>
             <p>Unified dark theme across every screen with rounded cards, cyan focus rail, tinted RX/TX/status badges, vector icons, segmented meters, bottom hint bars, and a new gold beacon splash screen. New in v2.5.0.</p>
           </article>
@@ -921,20 +941,6 @@
             <h3>Browser Live Monitor &amp; Audio</h3>
             <p>Mirror your radio's 160&times;128 screen, listen to live speaker audio, decode APRS packets, and press keypad buttons straight from Chrome or Edge.</p>
           </article>
-        </div>
-      </div>
-
-      <div class="info-block">
-        <h2 class="section-heading">In Testing, Not in the Download Yet</h2>
-        <div class="inline-warn">
-          <strong>The firmware on this page does not have these changes.</strong> They pass our tests on a computer, but nobody has tried them on a radio yet.
-          <ul>
-            <li><strong>AM airband:</strong> listen from 108 to 137&nbsp;MHz. Receive only.</li>
-            <li><strong>Zones shortcut:</strong> set the P1 or P2 key to open Zones.</li>
-            <li><strong>Digital voice transmit:</strong> better M17, NXDN and DMR voice handling.</li>
-            <li><strong>TETRA fixes:</strong> direct mode speech, the right talkgroup names, and staying on the frequency you tuned.</li>
-          </ul>
-          <a href="https://github.com/ralfstingervip/Retevis-C62-Ultra62/tree/super62-fixes" target="_blank" rel="noopener noreferrer">See the test branch on GitHub</a>
         </div>
       </div>
 

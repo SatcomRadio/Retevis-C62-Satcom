@@ -274,6 +274,9 @@ int chlist_open(const void *image, size_t maxSize)
     for (unsigned i = 0; i < nc; i++, at += cs) {
         if (!strOk(strAt, size, rd32(p + at + 8)))
             return -5;
+        /* Mode 6 is OPMODE_APRS here (never a channel) and P25 in Super62 */
+        if (p[at + 12] == 6u)
+            return CHLIST_ERR_SUPER62;
         if (cs == CHANNEL_SIZE_V3 && !powerOk(p + at + CHANNEL_SIZE_V2))
             return -5;
     }
@@ -317,6 +320,12 @@ int chlist_open(const void *image, size_t maxSize)
             size_t step = ((size_t)dmrSize + 3u) & ~(size_t)3u;
             extAt = (step <= maxSize - extAt) ? (extAt + step) : maxSize;
         }
+    }
+    /* Super62 places a TGFM extension after DMRC (or OCHL): reject whole list
+     * so channels with shifted Super62 mode numbers never load wrong. */
+    if (extAt + 4u <= maxSize && memcmp(p + extAt, "TGFM", 4) == 0) {
+        chlist_close();
+        return CHLIST_ERR_SUPER62;
     }
     if (extAt < maxSize)
         openP25(p + extAt, maxSize - extAt);

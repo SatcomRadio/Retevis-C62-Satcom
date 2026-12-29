@@ -182,11 +182,16 @@ subdir('lib/miosix-kernel')
 ##
 ## Current git commit or tag
 ##
-r = run_command('git', 'describe', '--tags', '--dirty', '--always')
-if r.returncode() != 0
-  # it failed
+git_ver_opt = get_option('git_version')
+if git_ver_opt != ''
+  git_version = '"'+git_ver_opt+'"'
+else
+  r = run_command('git', 'describe', '--tags', '--dirty', '--always')
+  if r.returncode() != 0
+    # it failed
+  endif
+  git_version  = '"'+r.stdout().strip()+'"'
 endif
-git_version  = '"'+r.stdout().strip()+'"'
 openrtx_def += {'GIT_VERSION': git_version}
 
 ##
@@ -1310,6 +1315,22 @@ dsp_oversampling_test = executable('dsp_oversampling_test',
                                     sources : unit_test_src + ['tests/unit/dsp_oversampling.cpp'],
                                     kwargs  : unit_test_opts)
 
+dsp_fir_test = executable('dsp_fir_test',
+                          sources : ['openrtx/src/core/dsp.cpp',
+                                     'tests/unit/dsp_fir.cpp'],
+                          kwargs  : unit_test_opts)
+
+# Microphone noise gate of the vocoder's encoder, the vocoder stubbed
+dmr_gate_test = executable('dmr_gate_test',
+                           sources : ['openrtx/src/protocols/DMR/DmrTxVoice.c',
+                                      'tests/unit/dmr_gate.cpp'],
+                           kwargs  : unit_test_opts + {
+                               'c_args' : linux_c_args +
+                                   ['-DCONFIG_DMR_TX_VOICE', '-DCONFIG_DMR_VOICE',
+                                    '-DCONFIG_REMOTE_AUDIO'],
+                               'include_directories' : linux_inc +
+                                   ['lib/mbelib-neo/include']})
+
 gfx_text_test = executable('gfx_text_test',
                             sources : unit_test_src + ['tests/unit/gfx_text.cpp'],
                             kwargs  : unit_test_opts)
@@ -1396,8 +1417,10 @@ cps_image_args = linux_cpp_args + ['-DCONFIG_CHLIST',
 
 chlist_test = executable('chlist_test',
                          sources : ['openrtx/src/core/chlist.c',
+                                    'platform/drivers/CPS/cps_io_builtin.c',
                                     'tests/unit/chlist.cpp'],
                          kwargs  : unit_test_opts + {
+                             'c_args'   : chlist_c_args + ['-UCONFIG_MEMCH'],
                              'cpp_args' : ids_image_args})
 
 tetra_ids_image_test = executable('tetra_ids_image_test',
@@ -1432,6 +1455,65 @@ memch_test = executable('memch_test',
                                    'tests/unit/memch.cpp'],
                         kwargs  : unit_test_opts + {
                             'c_args' : linux_c_args + ['-DCONFIG_MEMCH']})
+
+airband_test = executable('airband_test',
+                          sources : ['tests/unit/airband.cpp'],
+                          kwargs  : unit_test_opts)
+
+airband_vfo_test = executable('airband_vfo_test',
+                              sources : unit_test_src + ['tests/unit/airband_vfo.cpp'],
+                              kwargs  : unit_test_opts)
+
+ui_keys_test = executable('ui_keys_test',
+                          sources : unit_test_src + ['tests/unit/ui_keys.cpp'],
+                          kwargs  : unit_test_opts)
+
+# Memory mode, with every mode of the C62 but TETRA (libtetra)
+memory_mode_args = ['-DCONFIG_MEMCH', '-DCONFIG_CHEDITS', '-DCONFIG_SCAN',
+                    '-DCONFIG_SPECTRUM', '-DCONFIG_UI_FM_SCREEN',
+                    '-DCONFIG_DMR_RX', '-DCONFIG_NXDN_RX', '-DCONFIG_P25',
+                    '-DCONFIG_YSF', '-DCONFIG_DSTAR']
+memory_mode_test = executable('memory_mode_test',
+                              sources : unit_test_src +
+                                        ['openrtx/src/core/chedits.c',
+                                         'openrtx/src/protocols/DMR/DmrFec.c',
+                                         'openrtx/src/protocols/DMR/DmrDemod.c',
+                                         'openrtx/src/protocols/DMR/DmrLink.c',
+                                         'openrtx/src/protocols/DMR/DmrStatus.c',
+                                         'openrtx/src/protocols/DMR/DmrVoice.c',
+                                         'openrtx/src/protocols/DMR/DmrSpeech.c',
+                                         'openrtx/src/protocols/DMR/DmrCrypt.c',
+                                         'openrtx/src/protocols/NXDN/NxdnDemod.c',
+                                         'openrtx/src/protocols/NXDN/NxdnCoding.c',
+                                         'openrtx/src/protocols/NXDN/NxdnLink.c',
+                                         'openrtx/src/protocols/NXDN/NxdnStatus.c',
+                                         'openrtx/src/protocols/NXDN/NxdnTrunk.c',
+                                         'openrtx/src/rtx/OpMode_DMR.cpp',
+                                         'openrtx/src/rtx/OpMode_NXDN.cpp',
+                                         'tests/unit/memory_mode.cpp'],
+                              kwargs  : unit_test_opts + {
+                                  'c_args'   : linux_c_args + memory_mode_args,
+                                  'cpp_args' : linux_cpp_args + memory_mode_args})
+
+bk4819_ctcss_test = executable('bk4819_ctcss_test',
+                               sources : ['openrtx/src/core/cps.c',
+                                          'platform/drivers/baseband/BK4819.c',
+                                          'tests/unit/bk4819_ctcss.cpp'],
+                               kwargs  : unit_test_opts)
+
+# The C62's radio driver, included by its test
+radio_c62_args = linux_cpp_args + ['-DCONFIG_DMR_TX', '-DCONFIG_NXDN_TX',
+                                   '-DCONFIG_P25_TX', '-DCONFIG_YSF_TX',
+                                   '-DCONFIG_DSTAR_TX']
+radio_c62_test = executable('radio_c62_test',
+                            sources : ['openrtx/src/core/cps.c',
+                                       'platform/drivers/baseband/BK4819.c',
+                                       'tests/unit/radio_c62.cpp'],
+                            kwargs  : unit_test_opts + {
+                                'include_directories' :
+                                    ['tests/unit/c62_stub'] + linux_inc
+                                    + ['platform/targets/c62'],
+                                'cpp_args' : radio_c62_args})
 
 tetra_calls_test = executable('tetra_calls_test',
                               sources : ['openrtx/src/protocols/TETRA/TetraCalls.c',
@@ -1475,7 +1557,9 @@ dmr_rx_test = executable('dmr_rx_test',
                                     'openrtx/src/protocols/DMR/DmrMod.c',
                                     'openrtx/src/protocols/DMR/DmrCrypt.c',
                                     'tests/unit/dmr_rx.cpp'],
-                         kwargs  : unit_test_opts)
+                         kwargs  : unit_test_opts + {
+                             'c_args'   : linux_c_args + ['-DCONFIG_DMR_RX'],
+                             'cpp_args' : linux_cpp_args + ['-DCONFIG_DMR_RX']})
 
 # NXDN receiver: coding, physical and link layers, with a simulated
 # transmitter
@@ -1563,6 +1647,8 @@ test('minmea conversion Test', minmea_conversion_test)
 test('UI Check Standby Test', ui_check_standby_test)
 test('M17 Packet Frame Test', m17_packet_test)
 test('DSP Oversampling Test', dsp_oversampling_test)
+test('DSP FIR Decimator Test', dsp_fir_test)
+test('Vocoder Mic Gate Test', dmr_gate_test)
 test('GFX Text Test',        gfx_text_test)
 test('TETRA Follow Test',    tetra_follow_test)
 test('APRS Test',            aprs_test)
@@ -1578,6 +1664,12 @@ test('TETRA Filter Image Test', tetra_filter_image_test,
 test('CPS Builtin Image Test', cps_builtin_image_test,
      depends : cps_builtin_image)
 test('Memory Zones Test',    memch_test)
+test('Airband Test',         airband_test)
+test('Airband VFO Test',     airband_vfo_test)
+test('UI Keys and PTT Test', ui_keys_test)
+test('Memory Mode Test',     memory_mode_test)
+test('BK4819 CTCSS Test',    bk4819_ctcss_test)
+test('C62 Radio Test',       radio_c62_test)
 test('TETRA Calls Test',     tetra_calls_test)
 test('TETRA Roam Test',      tetra_roam_test)
 test('Startup Sound Test',   startup_sound_test)
