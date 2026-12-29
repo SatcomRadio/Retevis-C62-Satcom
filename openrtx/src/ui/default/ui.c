@@ -1795,13 +1795,36 @@ static bool _ui_vfoPairValid(freq_t rx, freq_t tx)
     return _ui_freq_check_limits(rx) && _ui_freq_check_limits(tx);
 }
 
-static bool _ui_channel_valid(const channel_t *channel)
+bool _ui_channel_valid(const channel_t *channel)
 {
     if(channel->rx_only || (channel->mode == OPMODE_TETRA))
         return _ui_freq_check_rx_limits(channel->rx_frequency);
 
     return _ui_freq_check_limits(channel->rx_frequency)
         && _ui_freq_check_limits(channel->tx_frequency);
+}
+
+/**
+ * Set ch->rx_only consistently for a VFO channel from its mode and RX
+ * frequency (airband, out-of-TX-band, TETRA, D-STAR without TX, P25 site).
+ */
+static void _ui_updateVfoRxOnly(channel_t *ch)
+{
+    bool rxOnly = airband_isAm(ch->rx_frequency)
+               || !_ui_freq_check_limits(ch->rx_frequency)
+               || (ch->mode == OPMODE_TETRA);
+#ifdef CONFIG_DSTAR
+#ifndef CONFIG_DSTAR_TX
+    if(ch->mode == OPMODE_DSTAR)
+        rxOnly = true;
+#endif
+#endif
+#ifdef CONFIG_P25
+    if((ch->mode == OPMODE_P25)
+       && ((ch->p25.flags & CHLIST_P25_CH_SITE) != 0))
+        rxOnly = true;
+#endif
+    ch->rx_only = rxOnly ? 1 : 0;
 }
 
 static bool _ui_drawDarkOverlay()
@@ -1825,61 +1848,94 @@ static int32_t editedIndex = -1;
 static channel_t editedChannel;
 #endif
 
+#ifdef CONFIG_MEMCH
+int32_t _ui_zoneBase(void);
+#endif
+
 /**
- * The number memory mode shows for a channel: its place among the channels
- * of its mode, from 1 (FM channels 20 to 30 of the list are FM 1 to 11).
- * Without memory by mode (no FM screen), its place in the list.
+ * The channel number shown in memory mode: for a zone channel, its 1-based
+ * slot number in the active zone (1..100, matching Zx-N in Channel edit);
+ * for a channel list or bank entry, its 1-based index.
  *
  * @param idx: its index in memory mode (in the bank, if one is active).
  */
-static uint16_t _ui_numberInMode(int32_t idx, uint8_t mode)
+static uint16_t _ui_channelDisplayNumber(int32_t idx)
 {
-#ifdef CONFIG_UI_FM_SCREEN
-    channel_t ch;
-    uint16_t n = 0;
-    for (int32_t i = 0; i <= idx; i++) {
-        int32_t k = state.bank_enabled ? cps_readBankData(state.bank, i) : i;
-        if (cps_readChannel(&ch, k) == -1)
-            break;
-        if (ch.mode == mode)
-            n++;
+#ifdef CONFIG_MEMCH
+    if(!state.bank_enabled)
+    {
+        int32_t base = _ui_zoneBase();
+        if(idx >= base)
+        {
+            int slot = memch_indexToSlot((uint16_t)(idx - base));
+            if(slot >= 0)
+                return (uint16_t)((slot % MEMCH_ZONE_SLOTS) + 1);
+        }
     }
-    return n;
-#else
-    (void) mode;
-    return (uint16_t)(idx + 1);
 #endif
+    return (uint16_t)(idx + 1);
 }
 
 /**
- * The index of a mode's channel from its number (_ui_numberInMode()).
+ * Resolve a typed channel number in memory mode to its memory index.
+ * On a zone channel, matches the 1-based slot number in the active zone;
+ * on a channel list or bank entry, matches its 1-based index.
  *
- * @return -1 if the mode has fewer channels.
+ * @return -1 if no channel exists at that number.
  */
-static int32_t _ui_indexOfNumber(uint16_t number, uint8_t mode)
+static int32_t _ui_channelIndexFromNumber(uint16_t number)
 {
-#ifdef CONFIG_UI_FM_SCREEN
-    channel_t ch;
-    uint16_t n = 0;
-    uint16_t count = 4096;
-    if (state.bank_enabled) {
-        bankHdr_t bank = { 0 };
-        cps_readBankHeader(&bank, state.bank);
-        count = bank.ch_count;
+    if(number == 0)
+        return -1;
+#ifdef CONFIG_MEMCH
+    if(!state.bank_enabled)
+    {
+        int32_t base = _ui_zoneBase();
+        if((int32_t)state.channel_index >= base)
+        {
+            if(number > MEMCH_ZONE_SLOTS)
+                return -1;
+            uint16_t slot =
+                (uint16_t)(memch_zone() * MEMCH_ZONE_SLOTS + (number - 1u));
+            int n = memch_slotToIndex(slot);
+            return (n >= 0) ? (base + n) : -1;
+        }
+        return ((int32_t)(number - 1u) < base) ? (int32_t)(number - 1u) : -1;
     }
-    for (int32_t i = 0; i < count; i++) {
-        int32_t k = state.bank_enabled ? cps_readBankData(state.bank, i) : i;
-        if (cps_readChannel(&ch, k) == -1)
-            break;
-        if ((ch.mode == mode) && (++n == number))
-            return i;
-    }
-    return -1;
-#else
-    (void) mode;
-    return (int32_t)number - 1;
 #endif
+    return (int32_t)number - 1;
 }
+
+/**
+ * Encode a memory-mode channel index for settings.memChannel persistence:
+ * zone channels use MEMCH_PERSIST_FLAG | slot so external chlist or zone
+ * edits never shift them; chlist/bank entries use 1-based index (1..0x7FFF).
+ */
+static uint16_t _ui_encodeMemChannel(int32_t idx)
+{
+    if(idx < 0)
+        return 0;
+#ifdef CONFIG_MEMCH
+    if(!state.bank_enabled)
+    {
+        int32_t base = _ui_zoneBase();
+        if(idx >= base)
+        {
+            int slot = memch_indexToSlot((uint16_t)(idx - base));
+            if((slot >= 0) && ((uint16_t)slot < MEMCH_SLOTS))
+                return (uint16_t)(MEMCH_PERSIST_FLAG | (uint16_t)slot);
+            return 0;
+        }
+    }
+#endif
+    if((uint32_t)idx + 1u < 0x8000u)
+        return (uint16_t)(idx + 1);
+    return 0;
+}
+
+#if defined(CONFIG_SCAN) && defined(CONFIG_UI_FM_SCREEN)
+static void _ui_memoryNoteLoaded(int32_t idx, uint8_t mode);
+#endif
 
 #ifdef CONFIG_DMR_RX
 static void _ui_dmrApplySettings(void);
@@ -1968,8 +2024,10 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
 #endif
         // Set new channel index
         state.channel_index = selected_channel;
-        state.channel_number = _ui_numberInMode(selected_channel,
-                                                channel.mode);
+        state.channel_number = _ui_channelDisplayNumber(selected_channel);
+#if defined(CONFIG_SCAN) && defined(CONFIG_UI_FM_SCREEN)
+        _ui_memoryNoteLoaded(selected_channel, channel.mode);
+#endif
         // Copy channel read to state
         state.channel = channel;
         state.reverse = false;
@@ -2060,6 +2118,7 @@ static void _ui_fsm_confirmVFOInput(bool *sync_rtx)
         {
             state.channel.rx_frequency = ui_state.new_rx_frequency;
             state.channel.tx_frequency = ui_state.new_tx_frequency;
+            _ui_updateVfoRxOnly(&state.channel);
 #ifdef CONFIG_P25
             _ui_p25VfoFreqChanged(&state.channel);
 #endif
@@ -2848,12 +2907,14 @@ static void _ui_p25VfoFreqChanged(channel_t *ch)
 
     ch->p25.flags &= (uint8_t)~CHLIST_P25_CH_SITE;
     ch->p25.siteIdx = 0xFFu;
+    bool isSite = false;
 #ifdef CONFIG_CHLIST
-    ch->rx_only =
-        (chlist_p25SiteCcsForFreq(ch->rx_frequency, NULL, 0u) > 0u) ? 1 : 0;
-#else
-    ch->rx_only = 0;
+    isSite = (chlist_p25SiteCcsForFreq(ch->rx_frequency, NULL, 0u) > 0u);
 #endif
+    ch->rx_only = (isSite || airband_isAm(ch->rx_frequency)
+                   || !_ui_freq_check_limits(ch->rx_frequency))
+                      ? 1
+                      : 0;
 }
 
 /**
@@ -3489,12 +3550,24 @@ static void _ui_selfTestKey(kbd_msg_t msg)
 /* Tone picker: digits typed to jump are forgotten after this long */
 #define TONE_PICK_DIGITS_MS 2000
 
+static bool _ui_fmSettingNeedsFmMode(uint8_t item)
+{
+    return (item == FM_WIDTH) || (item == FM_TX_TONE)
+        || (item == FM_RX_TONE) || (item == FM_TSQ);
+}
+
 /**
  * Green on TX tone or RX tone in Settings > FM: the kinds of tone, on the
  * one in use.
  */
 static void _ui_tonePickOpen(bool tx, bool both)
 {
+    if(state.channel.mode != OPMODE_FM)
+    {
+        ui_toast("FM mode only", 1500, UI_TOAST_WARN);
+        return;
+    }
+
     const channel_t *ch = &state.channel;
 
     ui_state.tone_pick_tx = tx;
@@ -3516,6 +3589,9 @@ static void _ui_tonePickOpen(bool tx, bool both)
 /** The choice selected becomes the channel's TX, RX, or both (TSQ) tone */
 static void _ui_tonePickApply(bool both)
 {
+    if(state.channel.mode != OPMODE_FM)
+        return;
+
     bool en, dcs, inv;
     uint8_t idx;
 
@@ -3793,6 +3869,12 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
 
 static void _ui_changeFmSetting(uint8_t item, int step)
 {
+    if(_ui_fmSettingNeedsFmMode(item) && (state.channel.mode != OPMODE_FM))
+    {
+        ui_toast("FM mode only", 1500, UI_TOAST_WARN);
+        return;
+    }
+
     enum vpQueueFlags queueFlags = vp_getVoiceLevelQueueFlags();
 
     switch(item)
@@ -4053,23 +4135,84 @@ static int _ui_readMemoryChannel(int32_t idx, channel_t *ch)
 }
 
 /**
- * The first memory channel of a mode from one on, in a direction, wrapping
- * around: memory mode keeps to the channels of the mode it is in, FM or T
- * mode.
- *
- * @param from: index to look at first.
- * @param dir: +1 or -1.
- * @param mode: the mode.
- * @return its index, or -1 if no channel has that mode.
+ * Half-open range [lo, hi) scoped to the active zone (if idx is in the zone),
+ * the channel list (if idx is in chlist), or the active bank.
  */
-static int32_t _ui_memoryChannelOfMode(int32_t from, int dir, uint8_t mode)
+static void _ui_memoryRange(int32_t idx, int32_t *lo, int32_t *hi)
 {
-    uint16_t count = _ui_scanChannelCount();
+    if(state.bank_enabled)
+    {
+        bankHdr_t bank = { 0 };
+        cps_readBankHeader(&bank, state.bank);
+        *lo = 0;
+        *hi = bank.ch_count;
+        return;
+    }
+#ifdef CONFIG_MEMCH
+    int32_t base = _ui_zoneBase();
+    int32_t total = base + (int32_t)memch_count();
+    if((idx >= base) && (memch_count() > 0))
+    {
+        *lo = base;
+        *hi = total;
+    }
+    else if(base > 0)
+    {
+        *lo = 0;
+        *hi = base;
+    }
+    else
+    {
+        *lo = 0;
+        *hi = total;
+    }
+#else
+    (void)idx;
+    *lo = 0;
+    *hi = (int32_t)_ui_scanChannelCount();
+#endif
+}
+
+/**
+ * First valid memory channel of ANY mode in [lo, hi), starting at from and
+ * stepping by dir (+1 or -1), wrapping cleanly within [lo, hi).
+ */
+static int32_t _ui_memoryChannelInRange(int32_t lo, int32_t hi,
+                                        int32_t from, int dir)
+{
+    int32_t count = hi - lo;
+    if(count <= 0)
+        return -1;
+    int32_t rel = ((from - lo) % count + count) % count;
     channel_t ch;
 
-    for(uint16_t tries = 0; tries < count; tries++)
+    for(int32_t tries = 0; tries < count; tries++)
     {
-        int32_t idx = ((from + dir * (int32_t)tries) % count + count) % count;
+        int32_t idx = lo + ((rel + dir * tries) % count + count) % count;
+        if((_ui_readMemoryChannel(idx, &ch) != -1) && _ui_channel_valid(&ch))
+            return idx;
+    }
+
+    return -1;
+}
+
+/**
+ * First valid memory channel of a given mode in [lo, hi), starting at from
+ * and stepping by dir (+1 or -1), wrapping within [lo, hi).
+ */
+static int32_t _ui_memoryChannelOfModeInRange(int32_t lo, int32_t hi,
+                                              int32_t from, int dir,
+                                              uint8_t mode)
+{
+    int32_t count = hi - lo;
+    if(count <= 0)
+        return -1;
+    int32_t rel = ((from - lo) % count + count) % count;
+    channel_t ch;
+
+    for(int32_t tries = 0; tries < count; tries++)
+    {
+        int32_t idx = lo + ((rel + dir * tries) % count + count) % count;
         if((_ui_readMemoryChannel(idx, &ch) != -1) && (ch.mode == mode)
            && _ui_channel_valid(&ch))
             return idx;
@@ -4078,13 +4221,32 @@ static int32_t _ui_memoryChannelOfMode(int32_t from, int dir, uint8_t mode)
     return -1;
 }
 
-/* Last memory channel used in each mode, -1 for none yet */
+/**
+ * The first memory channel of a mode from one on, in a direction, wrapping
+ * around across all memory channels.
+ */
+static int32_t _ui_memoryChannelOfMode(int32_t from, int dir, uint8_t mode)
+{
+    uint16_t count = _ui_scanChannelCount();
+    return _ui_memoryChannelOfModeInRange(0, (int32_t)count, from, dir, mode);
+}
+
+/* Last memory channel used overall and per mode, -1 for none yet */
+static int16_t lastMemoryIndex = -1;
 static int16_t memoryIndexOfMode[OPMODE_DSTAR + 1] = {
     -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
 };
 
+static void _ui_memoryNoteLoaded(int32_t idx, uint8_t mode)
+{
+    lastMemoryIndex = (int16_t)idx;
+    if(mode <= OPMODE_DSTAR)
+        memoryIndexOfMode[mode] = (int16_t)idx;
+}
+
 static void _ui_memoryIndicesInvalidate(void)
 {
+    lastMemoryIndex = -1;
     for(size_t i = 0; i < sizeof(memoryIndexOfMode) / sizeof(memoryIndexOfMode[0]); i++)
         memoryIndexOfMode[i] = -1;
 }
@@ -4092,6 +4254,11 @@ static void _ui_memoryIndicesInvalidate(void)
 /* Last VFO of each mode: red keeps to the mode it is in, both ways */
 static channel_t vfoOfMode[OPMODE_DSTAR + 1];
 static bool vfoOfModeSet[OPMODE_DSTAR + 1];
+
+static void _ui_vfoModeCacheReset(void)
+{
+    memset(vfoOfModeSet, 0, sizeof(vfoOfModeSet));
+}
 
 /**
  * The VFO to go back to from memory mode: the last one of the memory
@@ -4112,33 +4279,82 @@ static void _ui_fsm_vfoOfMode(void)
     state.vfo_channel = state.channel;
     state.vfo_channel.name[0] = '\0';
     _ui_seedVfo(&state.vfo_channel, mode);
-#ifdef CONFIG_P25
-    state.vfo_channel.rx_only =
-        (state.vfo_channel.mode == OPMODE_P25
-         && (state.vfo_channel.p25.flags & CHLIST_P25_CH_SITE) != 0)
-            ? 1
-            : 0;
-#else
-    state.vfo_channel.rx_only = 0;
-#endif
+    if(airband_isAm(state.vfo_channel.rx_frequency))
+        state.vfo_channel.tx_frequency = state.vfo_channel.rx_frequency;
+    _ui_updateVfoRxOnly(&state.vfo_channel);
 }
 
 /**
- * Memory mode from the VFO: on the last channel used in the VFO's mode, or
- * the first one of that mode. Without a channel of that mode the VFO stays:
- * the last channel used would be of another mode (an M17 VFO went to the
- * DMR channel at the top of the list).
+ * Memory mode from the VFO: enters MAIN_MEM whenever any valid channel exists.
+ * Prefers the last active memory channel (if matching mode), then a matching-
+ * mode channel in the active zone, then the last/first valid channel of ANY
+ * mode in the active zone, then falls back to the channel list.
  *
- * @return as _ui_fsm_loadChannel(), -1 with no channel of the mode.
+ * @return as _ui_fsm_loadChannel(), -1 only when no valid channel exists.
  */
 static int _ui_fsm_enterMemory(bool *sync_rtx)
 {
     uint8_t mode = state.channel.mode;
+    channel_t ch;
+
+    /* Exact match to the channel we just left for VFO (same mode) */
+    if((lastMemoryIndex >= 0)
+       && (_ui_readMemoryChannel(lastMemoryIndex, &ch) != -1)
+       && (ch.mode == mode) && _ui_channel_valid(&ch))
+        return _ui_fsm_loadChannel(lastMemoryIndex, sync_rtx);
+
+#ifdef CONFIG_MEMCH
+    if(!state.bank_enabled)
+    {
+        int32_t base = _ui_zoneBase();
+        int32_t total = base + (int32_t)memch_count();
+        int32_t idx = -1;
+
+        /* 1. Active zone: matching mode (from last-used), then last/any valid */
+        if(total > base)
+        {
+            int32_t start = base;
+            if((mode <= OPMODE_DSTAR) && (memoryIndexOfMode[mode] >= base)
+               && (memoryIndexOfMode[mode] < total))
+                start = memoryIndexOfMode[mode];
+            idx = _ui_memoryChannelOfModeInRange(base, total, start, 1, mode);
+            if((idx < 0) && (lastMemoryIndex >= base)
+               && (lastMemoryIndex < total))
+                idx = _ui_memoryChannelInRange(base, total, lastMemoryIndex, 1);
+            if(idx < 0)
+                idx = _ui_memoryChannelInRange(base, total, base, 1);
+        }
+
+        /* 2. Fallback to chlist if active zone has no valid channel */
+        if((idx < 0) && (base > 0))
+        {
+            int32_t start = 0;
+            if((mode <= OPMODE_DSTAR) && (memoryIndexOfMode[mode] >= 0)
+               && (memoryIndexOfMode[mode] < base))
+                start = memoryIndexOfMode[mode];
+            idx = _ui_memoryChannelOfModeInRange(0, base, start, 1, mode);
+            if((idx < 0) && (lastMemoryIndex >= 0) && (lastMemoryIndex < base))
+                idx = _ui_memoryChannelInRange(0, base, lastMemoryIndex, 1);
+            if(idx < 0)
+                idx = _ui_memoryChannelInRange(0, base, 0, 1);
+        }
+
+        if(idx < 0)
+            return -1;
+        return _ui_fsm_loadChannel((int16_t)idx, sync_rtx);
+    }
+#endif
+
+    int32_t count = (int32_t)_ui_scanChannelCount();
     int32_t from = state.channel_index;
     if((mode <= OPMODE_DSTAR) && (memoryIndexOfMode[mode] >= 0))
         from = memoryIndexOfMode[mode];
 
-    int32_t idx = _ui_memoryChannelOfMode(from, 1, mode);
+    int32_t idx = _ui_memoryChannelOfModeInRange(0, count, from, 1, mode);
+    if((idx < 0) && (lastMemoryIndex >= 0) && (lastMemoryIndex < count))
+        idx = _ui_memoryChannelInRange(0, count, lastMemoryIndex, 1);
+    if(idx < 0)
+        idx = _ui_memoryChannelInRange(0, count, 0, 1);
     if(idx < 0)
         return -1;
 
@@ -4146,102 +4362,72 @@ static int _ui_fsm_enterMemory(bool *sync_rtx)
 }
 
 /**
- * A mode change on the main screens goes to the new mode's own place, not
- * the frequency in use (GMRS 1 in T mode, a TETRA carrier in FM): in memory
- * mode its last channel, or its first; in VFO mode its last VFO, or the
- * frequency of its first channel.
- *
- * @return false if the mode has no place of its own (M17, or no channel
- * of that mode): the frequency in use is kept.
+ * Configure state.channel as a clean VFO channel in mode `to` on its current
+ * rx_frequency, clearing any stale memory channel name.
+ */
+static void _ui_seedCleanVfo(uint8_t to)
+{
+    _ui_seedVfo(&state.channel, to);
+    if((to != OPMODE_FM) && (to != OPMODE_TETRA))
+        state.channel.bandwidth = BW_12_5;
+    state.channel.tx_frequency = state.channel.rx_frequency;
+    state.channel.name[0] = '\0';
+    _ui_updateVfoRxOnly(&state.channel);
+#ifdef CONFIG_P25
+    if(to == OPMODE_P25)
+        _ui_p25VfoFreqChanged(&state.channel);
+#endif
+    state.vfo_channel = state.channel;
+}
+
+/**
+ * A mode change on the main screens goes to the new mode's own place:
+ * - In memory mode: searches the current zone (or chlist, if on chlist) for a
+ *   stored channel of mode `to`. If none exists, transitions cleanly to
+ *   MAIN_VFO with cleared channel name so MAIN_MEM never shows a stale
+ *   channel name under the wrong protocol.
+ * - In VFO mode: restores the last VFO of mode `to`, else seeds from a stored
+ *   channel of mode `to`, else keeps the current frequency in MAIN_VFO.
  */
 static bool _ui_fsm_toModePlace(uint8_t from, uint8_t to, bool *sync_rtx)
 {
     if((from > OPMODE_DSTAR) || (to > OPMODE_DSTAR))
         return false;
+    if(from == to)
+        return true;
 
     if(state.ui_screen == MAIN_MEM)
     {
         memoryIndexOfMode[from] = state.channel_index;
-        int32_t start = (memoryIndexOfMode[to] >= 0) ? memoryIndexOfMode[to]
-                                                     : 0;
-        int32_t idx = _ui_memoryChannelOfMode(start, 1, to);
-        if(idx < 0)
+        lastMemoryIndex = state.channel_index;
+
+        int32_t lo = 0, hi = 0;
+        _ui_memoryRange(state.channel_index, &lo, &hi);
+        int32_t start = ((memoryIndexOfMode[to] >= lo)
+                         && (memoryIndexOfMode[to] < hi))
+                            ? memoryIndexOfMode[to]
+                            : lo;
+        int32_t idx = _ui_memoryChannelOfModeInRange(lo, hi, start, 1, to);
+        if(idx >= 0)
+            return _ui_fsm_loadChannel((int16_t)idx, sync_rtx) != -1;
+
+        /* No stored channel of target mode in this zone/list: switch cleanly
+         * to MAIN_VFO for ALL modes (never keep a stale channel name). */
+        if(vfoOfModeSet[to])
         {
-#ifdef CONFIG_P25
-            if(to == OPMODE_P25)
-            {
-                /* Zero-programming VFO mode when no P25 channels exist */
-                if(vfoOfModeSet[to])
-                {
-                    state.channel = vfoOfMode[to];
-                }
-                else
-                {
-                    _ui_seedVfo(&state.channel, OPMODE_P25);
-                    state.channel.bandwidth = BW_12_5;
-                    state.channel.rx_only = 0;
-                    state.channel.name[0] = '\0';
-                    state.channel.tx_frequency = state.channel.rx_frequency;
-                }
-                state.vfo_channel = state.channel;
-                state.ui_screen = MAIN_VFO;
-                _ui_p25ApplySettings();
-                *sync_rtx = true;
-                return true;
-            }
-#endif
-#ifdef CONFIG_YSF
-            if(to == OPMODE_YSF)
-            {
-                /* Zero-programming VFO mode when no YSF channels exist */
-                if(vfoOfModeSet[to])
-                {
-                    state.channel = vfoOfMode[to];
-                }
-                else
-                {
-                    _ui_seedVfo(&state.channel, OPMODE_YSF);
-                    state.channel.bandwidth = BW_12_5;
-                    state.channel.rx_only = 0;
-                    state.channel.name[0] = '\0';
-                    state.channel.tx_frequency = state.channel.rx_frequency;
-                }
-                state.vfo_channel = state.channel;
-                state.ui_screen = MAIN_VFO;
-                _ui_ysfApplySettings();
-                *sync_rtx = true;
-                return true;
-            }
-#endif
-#ifdef CONFIG_DSTAR
-            if(to == OPMODE_DSTAR)
-            {
-                /* Zero-programming VFO mode when no D-STAR channels exist */
-                if(vfoOfModeSet[to])
-                {
-                    state.channel = vfoOfMode[to];
-                }
-                else
-                {
-                    _ui_seedVfo(&state.channel, OPMODE_DSTAR);
-                    state.channel.bandwidth = BW_12_5;
-#ifdef CONFIG_DSTAR_TX
-                    state.channel.rx_only = 0;
-#else
-                    state.channel.rx_only = 1;
-#endif
-                    state.channel.name[0] = '\0';
-                    state.channel.tx_frequency = state.channel.rx_frequency;
-                }
-                state.vfo_channel = state.channel;
-                state.ui_screen = MAIN_VFO;
-                *sync_rtx = true;
-                return true;
-            }
-#endif
-            return false;
+            state.channel = vfoOfMode[to];
+            state.channel.name[0] = '\0';
+            state.vfo_channel = state.channel;
         }
-        return _ui_fsm_loadChannel((int16_t)idx, sync_rtx) != -1;
+        else
+        {
+            _ui_seedCleanVfo(to);
+        }
+        state.ui_screen = MAIN_VFO;
+        ui_state.last_main_state = MAIN_VFO;
+        _ui_applyChannelFilters();
+        *sync_rtx = true;
+        return true;
     }
 
     vfoOfMode[from] = state.channel;
@@ -4249,75 +4435,40 @@ static bool _ui_fsm_toModePlace(uint8_t from, uint8_t to, bool *sync_rtx)
     if(vfoOfModeSet[to])
     {
         state.channel = vfoOfMode[to];
+        state.channel.name[0] = '\0';
     }
     else
     {
         channel_t ch;
-        int32_t idx = _ui_memoryChannelOfMode(0, 1, to);
+        int32_t idx = -1;
+#ifdef CONFIG_MEMCH
+        if(!state.bank_enabled)
+        {
+            int32_t base = _ui_zoneBase();
+            int32_t total = base + (int32_t)memch_count();
+            if(total > base)
+                idx = _ui_memoryChannelOfModeInRange(base, total, base, 1, to);
+            if((idx < 0) && (base > 0))
+                idx = _ui_memoryChannelOfModeInRange(0, base, 0, 1, to);
+        }
+        else
+#endif
+        {
+            idx = _ui_memoryChannelOfMode(0, 1, to);
+        }
         if((idx < 0) || (_ui_readMemoryChannel(idx, &ch) == -1))
         {
-#ifdef CONFIG_P25
-            if(to == OPMODE_P25)
-            {
-                /* Stay in MAIN_VFO with zero-programming P25 defaults */
-                _ui_seedVfo(&state.channel, OPMODE_P25);
-                state.channel.bandwidth = BW_12_5;
-                state.channel.rx_only = 0;
-                state.channel.name[0] = '\0';
-                state.channel.tx_frequency = state.channel.rx_frequency;
-                state.vfo_channel = state.channel;
-                _ui_p25ApplySettings();
-                *sync_rtx = true;
-                return true;
-            }
-#endif
-#ifdef CONFIG_YSF
-            if(to == OPMODE_YSF)
-            {
-                /* Stay in MAIN_VFO with zero-programming YSF defaults */
-                _ui_seedVfo(&state.channel, OPMODE_YSF);
-                state.channel.bandwidth = BW_12_5;
-                state.channel.rx_only = 0;
-                state.channel.name[0] = '\0';
-                state.channel.tx_frequency = state.channel.rx_frequency;
-                state.vfo_channel = state.channel;
-                _ui_ysfApplySettings();
-                *sync_rtx = true;
-                return true;
-            }
-#endif
-#ifdef CONFIG_DSTAR
-            if(to == OPMODE_DSTAR)
-            {
-                /* Stay in MAIN_VFO with zero-programming D-STAR defaults */
-                _ui_seedVfo(&state.channel, OPMODE_DSTAR);
-                state.channel.bandwidth = BW_12_5;
-#ifdef CONFIG_DSTAR_TX
-                state.channel.rx_only = 0;
-#else
-                state.channel.rx_only = 1;
-#endif
-                state.channel.name[0] = '\0';
-                state.channel.tx_frequency = state.channel.rx_frequency;
-                state.vfo_channel = state.channel;
-                *sync_rtx = true;
-                return true;
-            }
-#endif
-            return false;
+            _ui_seedCleanVfo(to);
+            _ui_applyChannelFilters();
+            *sync_rtx = true;
+            return true;
         }
         state.channel = ch;
         state.channel.name[0] = '\0';
         _ui_seedVfo(&state.channel, to);
-#ifdef CONFIG_P25
-        state.channel.rx_only =
-            (state.channel.mode == OPMODE_P25
-             && (state.channel.p25.flags & CHLIST_P25_CH_SITE) != 0)
-                ? 1
-                : 0;
-#else
-        state.channel.rx_only = 0;
-#endif
+        if(airband_isAm(state.channel.rx_frequency))
+            state.channel.tx_frequency = state.channel.rx_frequency;
+        _ui_updateVfoRxOnly(&state.channel);
     }
     state.vfo_channel = state.channel;
     _ui_applyChannelFilters();
@@ -4359,19 +4510,25 @@ static void _ui_checkStartChannel(void)
         return;
     state.channel = ch;
     state.channel.name[0] = '\0';
-    state.channel.rx_only = 0;
+    if(airband_isAm(state.channel.rx_frequency))
+        state.channel.tx_frequency = state.channel.rx_frequency;
+    _ui_updateVfoRxOnly(&state.channel);
     state.vfo_channel = state.channel;
 }
 
 /**
- * Up or down in memory mode: the next channel of the same mode.
+ * Up or down in memory mode: steps through all valid channels of the active
+ * zone (or channel list/bank) regardless of protocol, wrapping cleanly.
  *
  * @param dir: +1 or -1.
  */
 static void _ui_fsm_stepMemory(int dir, bool *sync_rtx)
 {
-    int32_t idx = _ui_memoryChannelOfMode(state.channel_index + dir, dir,
-                                          state.channel.mode);
+    int32_t lo = 0, hi = 0;
+    _ui_memoryRange(state.channel_index, &lo, &hi);
+    int32_t idx = _ui_memoryChannelInRange(lo, hi,
+                                           (int32_t)state.channel_index + dir,
+                                           dir);
     if(idx >= 0)
         _ui_fsm_loadChannel((int16_t)idx, sync_rtx);
 }
@@ -5530,6 +5687,7 @@ static void _ui_spectrumTune(bool *sync_rtx)
     state.channel.tx_frequency = hz;
     state.channel.name[0] = '\0';
     state.reverse = false;
+    _ui_updateVfoRxOnly(&state.channel);
 #ifdef CONFIG_P25
     if(state.channel.mode == OPMODE_P25)
         _ui_p25VfoFreqChanged(&state.channel);
@@ -6409,6 +6567,7 @@ static void _ui_fsm_applyVfoFreq(bool *sync_rtx)
     state.channel.rx_frequency = rx;
     state.channel.tx_frequency = tx;
     state.reverse = false;
+    _ui_updateVfoRxOnly(&state.channel);
 #ifdef CONFIG_P25
     _ui_p25VfoFreqChanged(&state.channel);
 #endif
@@ -6478,6 +6637,7 @@ static void _ui_fsm_insertVFONumber(kbd_msg_t msg, bool *sync_rtx)
             {
                 state.channel.rx_frequency = ui_state.new_rx_frequency;
                 state.channel.tx_frequency = ui_state.new_tx_frequency;
+                _ui_updateVfoRxOnly(&state.channel);
 #ifdef CONFIG_P25
                 _ui_p25VfoFreqChanged(&state.channel);
 #endif
@@ -6803,19 +6963,29 @@ static void _ui_setMode(uint8_t next, bool *sync_rtx,
     #endif
     /* A block of the new mode's own, seeded: nothing of the old one left */
     if(next != state.channel.mode)
+    {
+        if(state.ui_screen == MAIN_MEM)
+        {
+            state.channel.name[0] = '\0';
+            state.channel.tx_frequency = state.channel.rx_frequency;
+            state.ui_screen = MAIN_VFO;
+            ui_state.last_main_state = MAIN_VFO;
+        }
         _ui_seedVfo(&state.channel, next);
-    if(state.ui_screen == MAIN_VFO)
-        state.channel.rx_only = 0;
+    }
     if((next == OPMODE_P25) || (next == OPMODE_YSF) || (next == OPMODE_DSTAR))
         state.channel.bandwidth = BW_12_5;
-#ifdef CONFIG_DSTAR
-    if(next == OPMODE_DSTAR)
-#ifdef CONFIG_DSTAR_TX
-        state.channel.rx_only = 0;
-#else
-        state.channel.rx_only = 1;
+    if(state.ui_screen == MAIN_VFO)
+    {
+        if(airband_isAm(state.channel.rx_frequency))
+            state.channel.tx_frequency = state.channel.rx_frequency;
+        _ui_updateVfoRxOnly(&state.channel);
+#ifdef CONFIG_P25
+        if(next == OPMODE_P25)
+            _ui_p25VfoFreqChanged(&state.channel);
 #endif
-#endif
+        state.vfo_channel = state.channel;
+    }
     _ui_applyChannelFilters();
     *sync_rtx = true;
     vp_announceRadioMode(state.channel.mode, queueFlags);
@@ -7054,8 +7224,8 @@ static void _ui_chEntryConfirm(bool *sync_rtx)
     if(number == 0)
         return;
 
-    // The number among the channels of the mode in use, as shown
-    int32_t idx = _ui_indexOfNumber(number, state.channel.mode);
+    // Zone slot number (when on a zone channel) or list index (on chlist)
+    int32_t idx = _ui_channelIndexFromNumber(number);
     if(idx < 0)
         return;
     if((_ui_fsm_loadChannel((int16_t)idx, sync_rtx) != -1)
@@ -7750,6 +7920,8 @@ void ui_init()
     }
 #endif
 #ifdef UI_MEMORY_BY_MODE
+    _ui_memoryIndicesInvalidate();
+    _ui_vfoModeCacheReset();
     _ui_checkStartChannel();
 #endif
     /* The VFO's routing is kept in the settings (and a VFO stored by
@@ -7783,18 +7955,37 @@ void ui_init()
 
     // Turned off on a memory channel: start on it again, the VFO kept
     state.vfo_channel = state.channel;
+    state.ui_screen = MAIN_VFO;
+    ui_state.last_main_state = MAIN_VFO;
     if(state.settings.memChannel != 0)
     {
         bool sync = false;
-        if(_ui_fsm_loadChannel((int16_t)(state.settings.memChannel - 1),
-                               &sync) != -1)
+        uint16_t saved = state.settings.memChannel;
+        int16_t loadIdx = -1;
+#ifdef CONFIG_MEMCH
+        if((saved & MEMCH_PERSIST_FLAG) != 0)
+        {
+            uint16_t slot = (uint16_t)(saved & MEMCH_PERSIST_MASK);
+            int n = (slot < MEMCH_SLOTS) ? memch_slotToIndex(slot) : -1;
+            if(n >= 0)
+                loadIdx = (int16_t)(_ui_zoneBase() + n);
+        }
+        else
+#endif
+        {
+            loadIdx = (int16_t)(saved - 1);
+        }
+        if((loadIdx >= 0) && (_ui_fsm_loadChannel(loadIdx, &sync) != -1))
         {
             state.ui_screen = MAIN_MEM;
             ui_state.last_main_state = MAIN_MEM;
+            // Upgrade legacy flat index encoding to stable slot encoding
+            state.settings.memChannel =
+                _ui_encodeMemChannel(state.channel_index);
         }
         else
         {
-            // Not in the channel list any more
+            // Not in the channel list or active zone any more
             state.settings.memChannel = 0;
         }
     }
@@ -8070,7 +8261,7 @@ static void _ui_rememberMemory(void)
 {
     uint16_t want;
     if(state.ui_screen == MAIN_MEM)
-        want = (uint16_t)(state.channel_index + 1);
+        want = _ui_encodeMemChannel(state.channel_index);
     else if(state.ui_screen == MAIN_VFO)
         want = 0;
     else
@@ -8318,18 +8509,24 @@ static void _ui_afterZoneSave(int prevSlot, uint16_t savedSlot, bool *sync_rtx)
     {
         /* Earlier slot inserted: keep active channel, shift index/number */
         state.channel_index = (uint16_t)newIdx;
-        state.channel_number = _ui_numberInMode(newIdx, state.channel.mode);
+        state.channel_number = _ui_channelDisplayNumber(newIdx);
+#ifdef UI_MEMORY_BY_MODE
+        _ui_memoryNoteLoaded(newIdx, state.channel.mode);
+#endif
 #ifdef CONFIG_CHEDITS
         editedIndex = stored ? newIdx : -1;
         editedChannel = state.channel;
 #endif
-        state.settings.memChannel = (uint16_t)(newIdx + 1);
+        state.settings.memChannel = _ui_encodeMemChannel(newIdx);
 #ifdef CONFIG_NVM_SAVE_ON_CHANGE
         state_requestQuickSave();
 #endif
     }
     else
     {
+#ifdef UI_MEMORY_BY_MODE
+        _ui_memoryNoteLoaded(newIdx, state.channel.mode);
+#endif
 #ifdef CONFIG_CHEDITS
         editedIndex = stored ? newIdx : -1;
         editedChannel = state.channel;
@@ -8388,7 +8585,7 @@ static void _ui_zoneUse(uint8_t zone, bool *sync_rtx)
     {
         ui_state.last_main_state = MAIN_MEM;
         state.ui_screen = MAIN_MEM;
-        state.settings.memChannel = (uint16_t)(state.channel_index + 1);
+        state.settings.memChannel = _ui_encodeMemChannel(state.channel_index);
     }
     else if(ui_state.last_main_state == MAIN_MEM)
     {
@@ -8949,14 +9146,18 @@ static void _ui_cheditActionKeys(kbd_msg_t msg, bool *sync_rtx)
                                 {
                                     int32_t newIdx = _ui_zoneBase() + newN;
                                     state.channel_index = (uint16_t)newIdx;
-                                    state.channel_number = _ui_numberInMode(
-                                        newIdx, state.channel.mode);
+                                    state.channel_number =
+                                        _ui_channelDisplayNumber(newIdx);
+#ifdef UI_MEMORY_BY_MODE
+                                    _ui_memoryNoteLoaded(newIdx,
+                                                         state.channel.mode);
+#endif
 #ifdef CONFIG_CHEDITS
                                     editedIndex = stored ? newIdx : -1;
                                     editedChannel = state.channel;
 #endif
                                     state.settings.memChannel =
-                                        (uint16_t)(newIdx + 1);
+                                        _ui_encodeMemChannel(newIdx);
 #ifdef CONFIG_NVM_SAVE_ON_CHANGE
                                     state_requestQuickSave();
 #endif
@@ -8996,7 +9197,8 @@ static void _ui_cheditActionKeys(kbd_msg_t msg, bool *sync_rtx)
                                 if(loaded)
                                 {
                                     state.settings.memChannel =
-                                        (uint16_t)(state.channel_index + 1);
+                                        _ui_encodeMemChannel(
+                                            state.channel_index);
                                 }
                                 else
                                 {
@@ -9207,8 +9409,11 @@ static void _ui_cheditFormKeys(kbd_msg_t msg, bool *sync_rtx)
             {
                 // No transmit frequency of another band left there
                 rxOnly = true;
+                ui_chedit_ch.rx_only = 1;
                 ui_chedit_ch.tx_frequency = ui_chedit_ch.rx_frequency;
             }
+            if(ui_chedit_ch.mode == OPMODE_TETRA)
+                ui_chedit_ch.rx_only = 1;
             if(!(rxOnly ? _ui_freq_check_rx_limits(ui_chedit_ch.rx_frequency)
                         : _ui_freq_check_limits(ui_chedit_ch.rx_frequency)))
             {
@@ -10158,12 +10363,15 @@ void ui_updateFSM(bool *sync_rtx)
                     {
 #ifdef CONFIG_M17
                         if((state.channel.mode == OPMODE_M17)
-                           && !msg.long_press
-                           && (rtx_getCurrentStatus().opStatus == RX))
+                           && !msg.long_press)
                         {
-                            m17_skipCall();
-                            ui_toast("Skipped", 1000, UI_TOAST_INFO);
-                            break;
+                            rtxStatus_t st = rtx_getCurrentStatus();
+                            if((st.opStatus == RX) && st.lsfOk)
+                            {
+                                m17_skipCall();
+                                ui_toast("Skipped", 1000, UI_TOAST_INFO);
+                                break;
+                            }
                         }
 #endif
                         // Save VFO channel
@@ -10225,6 +10433,7 @@ void ui_updateFSM(bool *sync_rtx)
                             state.channel.rx_frequency = rx;
                             state.channel.tx_frequency = tx;
                             state.reverse = false;
+                            _ui_updateVfoRxOnly(&state.channel);
 #ifdef CONFIG_P25
                             _ui_p25VfoFreqChanged(&state.channel);
 #endif
@@ -10247,6 +10456,7 @@ void ui_updateFSM(bool *sync_rtx)
                             state.channel.rx_frequency = rx;
                             state.channel.tx_frequency = tx;
                             state.reverse = false;
+                            _ui_updateVfoRxOnly(&state.channel);
 #ifdef CONFIG_P25
                             _ui_p25VfoFreqChanged(&state.channel);
 #endif
@@ -10516,19 +10726,21 @@ void ui_updateFSM(bool *sync_rtx)
                     {
 #ifdef CONFIG_M17
                         if((state.channel.mode == OPMODE_M17)
-                           && !msg.long_press
-                           && (rtx_getCurrentStatus().opStatus == RX))
+                           && !msg.long_press)
                         {
-                            m17_skipCall();
-                            ui_toast("Skipped", 1000, UI_TOAST_INFO);
-                            break;
+                            rtxStatus_t st = rtx_getCurrentStatus();
+                            if((st.opStatus == RX) && st.lsfOk)
+                            {
+                                m17_skipCall();
+                                ui_toast("Skipped", 1000, UI_TOAST_INFO);
+                                break;
+                            }
                         }
 #endif
                         #ifdef UI_MEMORY_BY_MODE
-                        // Remembered for coming back in this mode
-                        if(state.channel.mode <= OPMODE_DSTAR)
-                            memoryIndexOfMode[state.channel.mode] =
-                                state.channel_index;
+                        // Remembered for coming back to memory mode
+                        _ui_memoryNoteLoaded(state.channel_index,
+                                             state.channel.mode);
                         _ui_fsm_vfoOfMode();
                         #endif
                         // Restore VFO channel
@@ -11449,7 +11661,7 @@ void ui_updateFSM(bool *sync_rtx)
                     state.channel.mode = OPMODE_FM;
                     state.channel.rx_frequency = hz;
                     state.channel.tx_frequency = hz;
-                    state.channel.rx_only = 0;
+                    _ui_updateVfoRxOnly(&state.channel);
                     state.channel.name[0] = '\0';
                     _ui_rscanApplyToneToChannel(&state.channel, tone);
                     state.vfo_channel = state.channel;
@@ -12268,14 +12480,27 @@ void ui_updateFSM(bool *sync_rtx)
                                     new_freq -= ui_state.new_offset;
                                 else
                                     new_freq += ui_state.new_offset;
-                                if (!airband_isAm(state.channel.rx_frequency)
-                                    && (new_freq >= 0) && (new_freq <= UINT32_MAX)
-                                    && _ui_freq_check_limits((freq_t)new_freq))
+                                if (airband_isAm(state.channel.rx_frequency))
+                                {
+                                    ui_toast("Airband RX only", 1500,
+                                             UI_TOAST_WARN);
+                                    ui_state.edit_mode = false;
+                                }
+                                else if ((new_freq >= 0)
+                                         && (new_freq <= UINT32_MAX)
+                                         && _ui_freq_check_limits((freq_t)new_freq))
                                 {
                                     state.channel.tx_frequency =
                                         (freq_t)new_freq;
+                                    *sync_rtx = true;
                                     vp_queueStringTableEntry(&currentLanguage->offset);
                                     vp_queueFrequency(ui_state.new_offset);
+                                    ui_state.edit_mode = false;
+                                }
+                                else
+                                {
+                                    ui_toast("Offset out of band", 1500,
+                                             UI_TOAST_WARN);
                                     ui_state.edit_mode = false;
                                 }
                             }
@@ -12569,10 +12794,19 @@ void ui_updateFSM(bool *sync_rtx)
                    (msg.keys & (KEY_UP | KEY_DOWN | KNOB_LEFT | KNOB_RIGHT |
                                 KEY_LEFT | KEY_RIGHT)))
                 {
-                    int step = (msg.keys & (KEY_UP | KNOB_RIGHT | KEY_RIGHT))
-                             ? 1 : -1;
-                    _ui_changeFmSetting(ui_state.menu_selected, step);
-                    *sync_rtx = true;
+                    if(_ui_fmSettingNeedsFmMode(ui_state.menu_selected)
+                       && (state.channel.mode != OPMODE_FM))
+                    {
+                        ui_state.edit_mode = false;
+                        ui_toast("FM mode only", 1500, UI_TOAST_WARN);
+                    }
+                    else
+                    {
+                        int step = (msg.keys & (KEY_UP | KNOB_RIGHT | KEY_RIGHT))
+                                 ? 1 : -1;
+                        _ui_changeFmSetting(ui_state.menu_selected, step);
+                        *sync_rtx = true;
+                    }
                 }
                 else if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
                     _ui_menuUp(settings_fm_num);
@@ -12584,6 +12818,10 @@ void ui_updateFSM(bool *sync_rtx)
                             || (ui_state.menu_selected == FM_TSQ)))
                     _ui_tonePickOpen(ui_state.menu_selected == FM_TX_TONE,
                                      ui_state.menu_selected == FM_TSQ);
+                else if((msg.keys & KEY_ENTER) && !ui_state.edit_mode
+                        && (ui_state.menu_selected == FM_WIDTH)
+                        && (state.channel.mode != OPMODE_FM))
+                    ui_toast("FM mode only", 1500, UI_TOAST_WARN);
                 else if((msg.keys & KEY_ENTER) && !ui_state.edit_mode
                         && (false
 #ifdef CONFIG_DTMF
@@ -13064,11 +13302,34 @@ void ui_updateFSM(bool *sync_rtx)
                     {
                         ui_state.edit_mode = false;
                         state_resetSettingsAndVfo();
+                        state.vfo_channel = state.channel;
+                        state.bank_enabled = false;
+                        state.reverse = false;
+                        state.channel_index = 0;
+                        state.channel_number = 0;
+                        state.step_index =
+                            ((state.settings.stepIndex > 0)
+                             && ((size_t)(state.settings.stepIndex - 1u)
+                                 < n_freq_steps))
+                                ? (uint8_t)(state.settings.stepIndex - 1u)
+                                : 4;
+                        ui_state.last_main_state = MAIN_VFO;
+#ifdef CONFIG_CHEDITS
+                        editedIndex = -1;
+#endif
+#ifdef UI_MEMORY_BY_MODE
+                        _ui_memoryIndicesInvalidate();
+                        _ui_vfoModeCacheReset();
+#endif
+                        display_setBacklightLevel(state.settings.brightness);
 #ifdef CONFIG_TETRA
                         _ui_tetraApplySettings();
 #endif
 #ifdef CONFIG_DMR_RX
                         _ui_dmrApplySettings();
+#endif
+#ifdef CONFIG_NXDN_RX
+                        _ui_nxdnApplySettings();
 #endif
 #ifdef CONFIG_P25
                         _ui_p25ApplySettings();
@@ -13078,7 +13339,14 @@ void ui_updateFSM(bool *sync_rtx)
 #endif
 #ifdef CONFIG_APRS
                         aprs_setFrequency(state.settings.aprsFreq);
+                        aprs_setMyCall(state.settings.callsign,
+                                       state.settings.aprsSsid);
+                        aprs_setPath(state.settings.aprsPath);
 #endif
+#ifdef CONFIG_NVM_SAVE_ON_CHANGE
+                        state_requestQuickSave();
+#endif
+                        *sync_rtx = true;
                         _ui_menuBack(MENU_SETTINGS);
                     }
                     else if(msg.keys & KEY_ESC)
